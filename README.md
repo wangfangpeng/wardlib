@@ -24,6 +24,7 @@ cmake --build build/host
 ctest --test-dir build/host --no-tests=error --output-on-failure
 ```
 
+- [门禁 A 已选方案、签署缺口与回填表](./docs/development/gate_a.md) · 四项产品选择均采用 A，工程签署待补
 - [开发批次与门禁 A](./docs/development/plan.md) · [编码与构建规范](./docs/development/coding_standard.md) · [需求追踪](./docs/development/traceability.md)
 - [兼容差异登记](./docs/development/compatibility.md) · [测试报告](./docs/development/test_report.md) · [DEV-00 联合评审](./docs/development/reviews/dev-00.md)
 
