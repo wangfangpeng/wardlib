@@ -1,0 +1,38 @@
+# Verify the actual compile commands and the standalone (non-injected) archive.
+file(READ "${COMMANDS}" commands)
+string(JSON count LENGTH "${commands}")
+math(EXPR last "${count} - 1")
+set(units 0)
+foreach(index RANGE 0 ${last})
+    string(JSON command GET "${commands}" ${index} command)
+    if(command MATCHES "dev02_common[.]dir/")
+        math(EXPR units "${units} + 1")
+        if(NOT command MATCHES " -fPIC " OR NOT command MATCHES " -fvisibility=hidden "
+           OR command MATCHES "DEV02_REDIRECT|fault[.]h|dev02_get(random|entropy)")
+            message(FATAL_ERROR "Wrong flags or fault injection in dev02_common")
+        endif()
+    endif()
+endforeach()
+if(NOT units EQUAL 6)
+    message(FATAL_ERROR "Expected six DEV-02 implementation units")
+endif()
+
+if(PLATFORM STREQUAL "Darwin")
+    set(inspect "${NM}" -m)
+    set(hidden "private external _")
+else()
+    set(inspect "${READELF}" -Ws)
+    set(hidden "GLOBAL +HIDDEN +[0-9]+ +")
+endif()
+execute_process(COMMAND ${inspect} "${ARCHIVE}" RESULT_VARIABLE rc
+                OUTPUT_VARIABLE symbols ERROR_VARIABLE errors TIMEOUT 10)
+if(NOT rc EQUAL 0 OR symbols MATCHES "fault_|dev02_get(random|entropy)")
+    message(FATAL_ERROR "Archive inspection failed or test hooks found: ${errors}")
+endif()
+foreach(name IN ITEMS fs_directory fs_leaf fs_stat_leaf fs_same_version fs_open_file
+                      fs_read_opened fs_read_file fs_free_names fs_list_conf_d
+                      fs_atomic_write rand_bytes entropy_chunk audit)
+    if(NOT symbols MATCHES "${hidden}ward_${name}([^A-Za-z0-9_]|$)")
+        message(FATAL_ERROR "Missing hidden definition for ward_${name}")
+    endif()
+endforeach()

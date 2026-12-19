@@ -1,6 +1,6 @@
 # DEV-00 宿主工程验证报告
 
-[DEV-01 公共层候选实现、测试与评审](./reviews/dev-01.md)独立记录。下文保留 DEV-00 的原始结果。
+公共层测试和评审分别见 [DEV-01](./reviews/dev-01.md) 和 [DEV-02](./reviews/dev-02.md)。下文保留 DEV-00 的原始结果。
 
 **2026-12-19 · 基线 `86d1f8f` 加本地工程变更**　执行 Codex。复现见[构建规范](./coding_standard.md)，用例来源与复核意见见[评审记录](./reviews/dev-00.md)。
 

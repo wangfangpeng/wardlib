@@ -2,15 +2,15 @@
 
 基线 `86d1f8f`。按[规格清单](../design/specifications.md)逐项分配 58 项 FR，其中 P0 为 44 项，P1 为 12 项，P2 为 2 项。查阅[开发计划](./plan.md)确定前置条件，其他约束和专项判据沿用规格清单末尾的 219 项索引。
 
-**当前 58 项均未完成功能验收。** DEV-00 仅验证工程能力，FR-B-04 只检查配置输入。已试做的公共层见 [DEV-01 实测](./reviews/dev-01.md)，其余目录为计划。阶段一在 DEV-09 汇总复测。交付时将目录细化为实际文件，补上测试名称、构建组合、提交和报告链接，按实现、宿主验证、目标验收分别记录。适配层所需的评分和生成内部能力随 FR-W-13 按 P0，独立原生接口 FR-W-09、10 保持 P1。
+**当前 58 项均未完成功能验收。** DEV-00 仅验证工程能力，FR-B-04 只检查配置输入。已试做的公共层见 [DEV-01 实测](./reviews/dev-01.md)和 [DEV-02 实测](./reviews/dev-02.md)，其余目录为计划。阶段一在 DEV-09 汇总复测。交付时将目录细化为实际文件，补上测试名称、构建组合、提交和报告链接，按实现、宿主验证、目标验收分别记录。适配层所需的评分和生成内部能力随 FR-W-13 按 P0，独立原生接口 FR-W-09、10 保持 P1。
 
 ## 公共层
 
-| 需求 | 规格 | 优先级 | 阶段 | DEV 批次 | 候选实现与宿主用例（`dev01.` 前缀） | 验收入口 |
+| 需求 | 规格 | 优先级 | 阶段 | DEV 批次 | 候选实现与宿主用例（按批次加 `dev01.` 或 `dev02.` 前缀） | 验收入口 |
 | --- | --- | --- | --- | --- | --- | --- |
 | FR-C-01 | 清零 | P0 | 一 | 01 | `src/common/memory.c` · wipe、before_free、wipe_failure | AT-17、AT-18、TST-03 |
 | FR-C-02 | 等时比较 | P0 | 一 | 01 | `src/common/memory.c` · compare、threads | AT-19、AT-09、TST-03 |
-| FR-C-03 | 有界操作 | P0 | 一 | 01、02 | `src/common/error.c`、`bounds.c` · errors、threads、bounds、endian、source.*。DEV-02 待做 | AT-19、AT-12、TST-03 |
+| FR-C-03 | 有界操作 | P0 | 一 | 01、02 | `src/common/error.c`、`bounds.c` · errors、threads、bounds、endian、source.*。`file.c`、`names.c`、`publish.c`、`random.c`、`entropy.c`、`audit.c` · files、events、parallel、faults、source.* | AT-19、AT-12、TST-03 |
 
 ## 口令引擎及适配
 
@@ -30,7 +30,7 @@
 | FR-W-12 | CrackLib 三函数 | P0 | 一 | 08 | `src/wardlib/compat/` | AT-22、AT-11、TST-02 |
 | FR-W-13 | pwquality 九函数 | P0 | 一 | 07、08 | `src/wardlib/compat/` | AT-11、AT-18、AT-05、TST-02 |
 | FR-W-14 | 检查工具 | P1 | 一 | 08 | `src/tools/` | AT-17、AT-22、TST-02 |
-| FR-W-15 | 发布和重载 | P0 | 一 | 02、05 | `src/wardlib/` | AT-12、TST-03 |
+| FR-W-15 | 发布和重载 | P0 | 一 | 02、05 | `src/common/publish.c` · dev02.files、dev02.faults。词库重载待 DEV-05 | AT-12、TST-03 |
 | FR-W-16 | 输入与资源 | P0 | 一 | 03、04、07 | `src/wardlib/` | AT-11、AT-12、AT-20、AT-21、TST-04 |
 
 ## 构建与交付

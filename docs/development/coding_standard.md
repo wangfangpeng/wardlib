@@ -18,6 +18,7 @@
 | `WARD_BUILD_ROLE` | 默认 `HOST`。`TARGET` 使用独立目录、显式工具链、CPU 和 SDK 根目录。禁止在同一构建树切换角色 |
 | `BUILD_TESTING` | 默认 ON。OFF 时只校验配置和工具链，不生成 DEV-00 测试程序 |
 | `WARD_DEV01_PREVIEW` | 默认 OFF。仅 HOST 且 `BUILD_TESTING=ON` 可启用，构建私有归档和 C01～C04 测试。见[验证命令与平台限制](./reviews/dev-01.md) |
+| `WARD_DEV02_PREVIEW` | 默认 OFF。仅 HOST 且 `BUILD_TESTING=ON` 可启用。包含 DEV-01 及其测试，新增 C05～C09 和隔离的故障测试。见[命令及结果](./reviews/dev-02.md) |
 | `CMAKE_BUILD_TYPE` | 默认 `RelWithDebInfo`。它与 `Release` 使用 `-O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2`。`Debug` 用 `-O0 -g` 和显式等级 0，标为 NON_HARDENED。`WARD_REQUIRE_FORTIFY=ON` 拒绝 Debug 或显式 `-O0` |
 | FR-B-04 | `ENABLE_CRACKLIB_COMPAT`、`ENABLE_PWQUALITY_COMPAT`、`ENABLE_PAM_DLOPEN` 默认 ON。`ENABLE_IPMI_CRED`、`ENABLE_GSHADOW` 默认 OFF。`CLI_PROFILE` 可选 `core`、`standard`、`full`，默认 `core` |
 | 静态和共享 | `WARD_BUILD_SHARED` 与 `WARD_BUILD_STATIC` 默认均 ON，至少一项开启。启用动态 PAM 必须保留共享库。配置选择只描述未来产品，内部夹具始终测试两种链接 |
@@ -46,7 +47,7 @@ cmake --build "build/$mode" --verbose
 ctest --test-dir "build/$mode" --no-tests=error --output-on-failure
 ```
 
-覆盖率使用 Clang。macOS 的 LLVM 工具不在 PATH 时给配置命令追加 `-DWARD_LLVM_COV="$(xcrun --find llvm-cov)"` 和 `-DWARD_LLVM_PROFDATA="$(xcrun --find llvm-profdata)"`。用独立的新目录收集本轮数据，避免合入旧计数。静态分析需同时具备 clang-tidy 和 cppcheck。正式验收按核心模块分别统计语句、分支，二者均须达到 85%，不得用行覆盖率代替。
+覆盖率使用 Clang。DEV-02 并发用例使用 `-DCMAKE_C_FLAGS=-fprofile-update=atomic`，另见[覆盖率复现步骤](./reviews/dev-02.md)。macOS 的 LLVM 工具不在 PATH 时给配置命令追加 `-DWARD_LLVM_COV="$(xcrun --find llvm-cov)"` 和 `-DWARD_LLVM_PROFDATA="$(xcrun --find llvm-profdata)"`。用独立的新目录收集本轮数据，避免合入旧计数。静态分析需同时具备 clang-tidy 和 cppcheck。正式验收按核心模块分别统计语句、分支，二者均须达到 85%，不得用行覆盖率代替。
 
 交叉构建前导出 `WARD_CC`（交叉编译器绝对路径）、`WARD_SYSROOT`（SDK 根目录绝对路径）和 `WARD_CPU`（如 `armv7`、`aarch64`、`riscv64` 或 `x86_64`）。模板在首次配置时缓存这三项，切换 SDK 时使用新构建目录。RISC-V 需明确选择 `riscv32` 或 `riscv64` 并与编译器报告的位宽相符。模板适用于编译器已选定目标三元组的 Linux SDK。按实际 SDK 单独管理其他工具链文件。
 
