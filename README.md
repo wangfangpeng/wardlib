@@ -14,6 +14,8 @@
 
 ## 文档目录
 
-- [软件需求分析说明书（SRS v1.5 复审稿）](./docs/requirements_specification.md)（对标 Linux-PAM 1.5.3、shadow 4.14.3、CrackLib 2.9.11）
+- [软件需求分析说明书（SRS v1.6 冻结候选稿）](./docs/requirements_specification.md)（对标 Linux-PAM 1.5.3、shadow 4.14.3、CrackLib 2.9.11、libpwquality 1.4.5）
+- [SRS v1.5 复审报告](./docs/srs_v1.5_review.md)（报告中全部 16 项问题已在 v1.6 中修复）
+- [SRS v1.2 独立技术评审](./docs/srs_v1.2_technical_review.md)（评审中全部 19 项问题已在 v1.4/v1.5 中合入）
 - [SRS v1.1 审查报告](./docs/srs_review.md)（报告中全部 20 项问题已在 v1.2 中修复）
 - [SRS v1.2 决策参考：libcrypt 归属与 IPMI 支持范围](./docs/decision_brief.md)
