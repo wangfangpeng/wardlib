@@ -17,6 +17,7 @@
 | --- | --- |
 | `WARD_BUILD_ROLE` | 默认 `HOST`。`TARGET` 使用独立目录、显式工具链、CPU 和 SDK 根目录。禁止在同一构建树切换角色 |
 | `BUILD_TESTING` | 默认 ON。OFF 时只校验配置和工具链，不生成 DEV-00 测试程序 |
+| `WARD_DEV01_PREVIEW` | 默认 OFF。仅 HOST 且 `BUILD_TESTING=ON` 可启用，构建私有归档和 C01～C04 测试。见[验证命令与平台限制](./reviews/dev-01.md) |
 | `CMAKE_BUILD_TYPE` | 默认 `RelWithDebInfo`。它与 `Release` 使用 `-O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2`。`Debug` 用 `-O0 -g` 和显式等级 0，标为 NON_HARDENED。`WARD_REQUIRE_FORTIFY=ON` 拒绝 Debug 或显式 `-O0` |
 | FR-B-04 | `ENABLE_CRACKLIB_COMPAT`、`ENABLE_PWQUALITY_COMPAT`、`ENABLE_PAM_DLOPEN` 默认 ON。`ENABLE_IPMI_CRED`、`ENABLE_GSHADOW` 默认 OFF。`CLI_PROFILE` 可选 `core`、`standard`、`full`，默认 `core` |
 | 静态和共享 | `WARD_BUILD_SHARED` 与 `WARD_BUILD_STATIC` 默认均 ON，至少一项开启。启用动态 PAM 必须保留共享库。配置选择只描述未来产品，内部夹具始终测试两种链接 |

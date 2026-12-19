@@ -1,6 +1,6 @@
 # 产品源码边界
 
-DEV-00 的可编译样例全部放在 [tests/dev00](../tests/dev00)。本目录按[整体框架](../docs/design/framework.md)随各批次引入真实实现。
+DEV-00 的可编译样例全部放在 [tests/dev00](../tests/dev00)。本目录按[整体框架](../docs/design/framework.md)随各批次引入真实实现。[common](./common/) 的 C01～C04 当前只供 [DEV-01 宿主测试](../docs/development/reviews/dev-01.md)。
 
 | 目录 | 责任 | 首次引入 |
 | --- | --- | --- |
