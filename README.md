@@ -14,6 +14,6 @@
 
 ## 文档目录
 
-- [软件需求分析说明书（SRS v1.2）](./docs/requirements_specification.md)
+- [软件需求分析说明书（SRS v1.3）](./docs/requirements_specification.md)
 - [SRS v1.1 审查报告](./docs/srs_review.md)（报告中全部 20 项问题已在 v1.2 中修复）
 - [SRS v1.2 决策参考：libcrypt 归属与 IPMI 支持范围](./docs/decision_brief.md)
