@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1220" height="683" viewBox="0 0 1220 683" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title id="title">事务提交与恢复判定</title><desc id="desc">上排是正常路径。下排按可核验的持久证据选择处理方式。恢复中再次中断，重新按同一规则判定。</desc>
+<defs><marker id="navy" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#486d81"/></marker><marker id="green" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#08796c"/></marker><marker id="orange" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#b66a2b"/></marker></defs>
+<rect width="100%" height="100%" rx="16" fill="#f9fbfc"/>
+<path d="M34 91 H1186" stroke="#d8e4e9" stroke-width="1.5"/>
+<rect x="34" y="120" width="263" height="134" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="34" y="379" width="263" height="155" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="330" y="120" width="263" height="134" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="330" y="379" width="263" height="155" rx="10" stroke="#d6a460" stroke-width="1.5" fill="#fff2db"/>
+<rect x="626" y="120" width="263" height="134" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="626" y="379" width="263" height="155" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="922" y="120" width="263" height="134" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="922" y="379" width="263" height="155" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="34" y="285" width="1151" height="62" rx="10" stroke="#b8cbd6" stroke-width="1.5" fill="#ffffff"/>
+<rect x="34" y="564" width="1151" height="89" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<path d="M298 187 L328 187" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M594 187 L624 187" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M890 187 L920 187" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M165 347 L165 378" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M461 347 L461 378" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M757 347 L757 378" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M1053 347 L1053 378" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<text x="34" y="41" font-size="22" font-weight="670" fill="#17394d" text-anchor="start" data-max="0">05   /   事务提交与恢复判定</text>
+<text x="34" y="71" font-size="16" font-weight="400" fill="#426176" text-anchor="start" data-max="0">上排是正常路径。下排按可核验的持久证据选择处理方式。恢复中再次中断，重新按同一规则判定。</text>
+<text x="165.5" y="170.3" font-size="18" font-weight="650" fill="#144668" text-anchor="middle" data-max="245">①  PREPARE  准备</text>
+<text x="165.5" y="195.3" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="247">旧代可用，清单与暂存就绪</text>
+<text x="165.5" y="218.3" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="247">逐挂载点同步文件和目录</text>
+<text x="165.5" y="428.3" font-size="18" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="245">能够证明未提交</text>
+<text x="165.5" y="453.3" font-size="15" font-weight="420" fill="#465f72" text-anchor="middle" data-max="247">核对旧代仍然完整</text>
+<text x="165.5" y="476.3" font-size="15" font-weight="420" fill="#465f72" text-anchor="middle" data-max="247">撤销准备并保留旧代</text>
+<text x="165.5" y="499.3" font-size="15" font-weight="420" fill="#465f72" text-anchor="middle" data-max="247">记录回退结论</text>
+<text x="461.5" y="170.3" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="245">②  COMMIT  提交点</text>
+<text x="461.5" y="195.3" font-size="15" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="247">提交标记与定位目录持久化</text>
+<text x="461.5" y="218.3" font-size="15" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="247">整组文件共用一个决定</text>
+<text x="461.5" y="428.3" font-size="18" font-weight="650" fill="#754509" text-anchor="middle" data-max="245">同步结果不明或矛盾</text>
+<text x="461.5" y="453.3" font-size="15" font-weight="420" fill="#714c25" text-anchor="middle" data-max="247">阻断受影响的访问</text>
+<text x="461.5" y="476.3" font-size="15" font-weight="420" fill="#714c25" text-anchor="middle" data-max="247">重验并确定持久决定</text>
+<text x="461.5" y="499.3" font-size="15" font-weight="420" fill="#714c25" text-anchor="middle" data-max="247">不能判定时受控恢复</text>
+<text x="757.5" y="170.3" font-size="18" font-weight="650" fill="#064f48" text-anchor="middle" data-max="245">③  APPLY  应用</text>
+<text x="757.5" y="195.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">同目录逐项替换与同步</text>
+<text x="757.5" y="218.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">复验文件、备份、代次</text>
+<text x="757.5" y="428.3" font-size="18" font-weight="650" fill="#064f48" text-anchor="middle" data-max="245">已证明提交，尚未完成</text>
+<text x="757.5" y="453.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">核对新代，重做未完成项</text>
+<text x="757.5" y="476.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">同步目录，复验后写回执</text>
+<text x="757.5" y="499.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">禁止恢复旧口令</text>
+<text x="1053.5" y="170.3" font-size="18" font-weight="650" fill="#064f48" text-anchor="middle" data-max="245">④  完成并回收</text>
+<text x="1053.5" y="195.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">先持久化独立终态回执</text>
+<text x="1053.5" y="218.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">应答后可清理残留日志</text>
+<text x="1053.5" y="428.3" font-size="18" font-weight="650" fill="#064f48" text-anchor="middle" data-max="245">完成回执与状态一致</text>
+<text x="1053.5" y="453.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">只续清理或按编号查结果</text>
+<text x="1053.5" y="476.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">待投递通知解锁后重试</text>
+<text x="1053.5" y="499.3" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="247">不得反向重放旧日志</text>
+<text x="609.5" y="322.3" font-size="18" font-weight="650" fill="#17394d" text-anchor="middle" data-max="1133">运行期中止或设备重启    /    取得全局锁，先核对操作编号、终态、提交标记和关联代次</text>
+<text x="609.5" y="603.15" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="1133">共同放行条件    ·    目标、身份、状态和配置属于同一有效代次</text>
+<text x="609.5" y="629.15" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="1135">运行期由获准执行端恢复，开机由 acct-fsck 恢复。未通过复验时，相关安全读取等待或明确失败。</text>
+</svg>

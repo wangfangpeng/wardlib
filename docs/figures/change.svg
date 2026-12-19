@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1220" height="1106" viewBox="0 0 1220 1106" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title id="title">两阶段改密与单次提交</title><desc id="desc">交互对话、强度检查和可选载荷准备均在写锁外完成。图中检查由多个模块协作，只有一个本地提交者。</desc>
+<defs><marker id="navy" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#486d81"/></marker><marker id="green" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#08796c"/></marker><marker id="orange" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#b66a2b"/></marker></defs>
+<rect width="100%" height="100%" rx="16" fill="#f9fbfc"/>
+<path d="M34 91 H1186" stroke="#d8e4e9" stroke-width="1.5"/>
+<rect x="24" y="115" width="256" height="76" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="328" y="115" width="256" height="76" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="637" y="115" width="256" height="76" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="940" y="115" width="256" height="76" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="52" y="411" width="1116" height="46" rx="8" stroke="#eed4ac" stroke-width="1.5" fill="#fff2df"/>
+<rect x="52" y="675" width="1116" height="46" rx="8" stroke="#eed4ac" stroke-width="1.5" fill="#fff2df"/>
+<rect x="52" y="807" width="1116" height="46" rx="8" stroke="#eed4ac" stroke-width="1.5" fill="#fff2df"/>
+<rect x="52" y="1005" width="1116" height="46" rx="8" stroke="#b6ded3" stroke-width="1.5" fill="#e4f4ef"/>
+<path d="M152 192 V410" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 458 V674" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 722 V806" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 854 V1004" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 1052 V1081" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 192 V410" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 458 V674" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 722 V806" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 854 V1004" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 1052 V1081" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 192 V271" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 301 V337" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 367 V410" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 458 V674" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 722 V733" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 763 V806" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 854 V865" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 895 V1004" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 1052 V1081" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 192 V410" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 458 V674" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 722 V806" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 854 V1004" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 1052 V1081" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 239 L456 239" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M456 305 L1068 305" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M1068 371 L456 371" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M456 503 L765 503" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M765 569 L1068 569" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M765 635 L456 635" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M456 767 L1068 767" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M1068 899 L456 899" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M456 965 L152 965" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<text x="34" y="41" font-size="22" font-weight="670" fill="#17394d" text-anchor="start" data-max="0">04   /   两阶段改密与单次提交</text>
+<text x="34" y="71" font-size="16" font-weight="400" fill="#426176" text-anchor="start" data-max="0">交互对话、强度检查和可选载荷准备均在写锁外完成。图中检查由多个模块协作，只有一个本地提交者。</text>
+<text x="152" y="148.15" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="238">调用者</text>
+<text x="152" y="173.15" font-size="15" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="240">passwd 或特权代理</text>
+<text x="456" y="148.15" font-size="19" font-weight="650" fill="#144668" text-anchor="middle" data-max="238">PAM 调度器</text>
+<text x="456" y="173.15" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="240">prelim  /  update</text>
+<text x="765" y="148.15" font-size="19" font-weight="650" fill="#144668" text-anchor="middle" data-max="238">内置检查模块</text>
+<text x="765" y="173.15" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="240">质量  /  历史  /  IPMI</text>
+<text x="1068" y="148.15" font-size="19" font-weight="650" fill="#064f48" text-anchor="middle" data-max="238">libacct</text>
+<text x="1068" y="173.15" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="240">权威快照与提交</text>
+<text x="304" y="225" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="291">pam_chauthtok</text>
+<text x="762" y="291" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="599">预检操作者、旧凭据、目标身份、代次及当前策略</text>
+<text x="762" y="357" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="599">预检快照与受限授权绑定，未改动凭据</text>
+<text x="610" y="440" font-size="17" font-weight="580" fill="#7c4b1d" text-anchor="middle" data-max="1098">预检失败或需重试时终止本轮。仅全栈预检通过才进入更新阶段。</text>
+<text x="610.5" y="489" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="296">取得并确认新值，后续模块复用</text>
+<text x="916.5" y="555" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="290">检查历史、通道及受管组</text>
+<text x="610.5" y="621" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="296">交回结果，由调度器签发证明</text>
+<text x="610" y="704" font-size="17" font-weight="580" fill="#7c4b1d" text-anchor="middle" data-max="1098">取消、必经检查失败、证明缺失或失效均不得提交。清除敏感副本，按栈语义返回。</text>
+<text x="762" y="753" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="599">由指定内置更新模块申请一次提交，锁内重验证明和全部绑定</text>
+<text x="610" y="836" font-size="17" font-weight="580" fill="#7c4b1d" text-anchor="middle" data-max="1098">重置、禁用、身份被替换或策略变化导致冲突时，拒绝旧请求，保留并发操作的结果。</text>
+<text x="762" y="885" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="599">同事务更新口令、历史、代次及适用的 IPMI 记录，返回操作编号</text>
+<text x="304" y="951" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="291">标准结果及获准的独立反馈</text>
+<text x="610" y="1034" font-size="17" font-weight="580" fill="#056158" text-anchor="middle" data-max="1098">后置插件失败时保留标准栈结果。按操作编号查本地提交状态，禁止无条件重复改密。</text>
+</svg>

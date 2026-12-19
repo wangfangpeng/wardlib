@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1220" height="656" viewBox="0 0 1220 656" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title id="title">失败事件、锁定与解除条件</title><desc id="desc">以同一稳定身份和账号代次为范围。仅最终有效的本地凭据错误计入窗口，计数与请求去重一起更新。</desc>
+<defs><marker id="navy" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#486d81"/></marker><marker id="green" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#08796c"/></marker><marker id="orange" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#b66a2b"/></marker></defs>
+<rect width="100%" height="100%" rx="16" fill="#f9fbfc"/>
+<path d="M34 91 H1186" stroke="#d8e4e9" stroke-width="1.5"/>
+<rect x="34" y="138" width="298" height="108" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="461" y="138" width="298" height="108" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="888" y="138" width="298" height="108" rx="10" stroke="#d6a460" stroke-width="1.5" fill="#fff2db"/>
+<rect x="514" y="96" width="192" height="32" rx="2" stroke="none" stroke-width="1.5" fill="#f9fbfc"/>
+<rect x="34" y="402" width="557" height="100" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="629" y="402" width="557" height="100" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="34" y="532" width="1152" height="89" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<path d="M332 195 L460 195" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M759 195 L887 195" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M183 138 V110 H514 M706 110 H1037 V137" stroke="#b66a2b" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#orange)"/>
+<path d="M610 246 V301 H251 V247" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M1037 246 V362 H120 V247" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<text x="34" y="41" font-size="22" font-weight="670" fill="#17394d" text-anchor="start" data-max="0">03   /   失败事件、锁定与解除条件</text>
+<text x="34" y="71" font-size="16" font-weight="400" fill="#426176" text-anchor="start" data-max="0">以同一稳定身份和账号代次为范围。仅最终有效的本地凭据错误计入窗口，计数与请求去重一起更新。</text>
+<text x="183" y="174.65" font-size="19" font-weight="650" fill="#064f48" text-anchor="middle" data-max="280">未锁定   ·   0 次</text>
+<text x="183" y="200.65" font-size="16" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="282">无有效事件</text>
+<text x="183" y="224.65" font-size="16" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="282">或已完成合法清除</text>
+<text x="610" y="174.65" font-size="19" font-weight="650" fill="#144668" text-anchor="middle" data-max="280">未锁定   ·   1 至 N−1 次</text>
+<text x="610" y="200.65" font-size="16" font-weight="420" fill="#295472" text-anchor="middle" data-max="282">窗口内仍有有效失败</text>
+<text x="610" y="224.65" font-size="16" font-weight="420" fill="#295472" text-anchor="middle" data-max="282">新错误累加，过期事件剔除</text>
+<text x="1037" y="174.65" font-size="19" font-weight="650" fill="#754509" text-anchor="middle" data-max="280">失败锁定</text>
+<text x="1037" y="200.65" font-size="16" font-weight="420" fill="#714c25" text-anchor="middle" data-max="282">第 N 次即锁定</text>
+<text x="1037" y="224.65" font-size="16" font-weight="420" fill="#714c25" text-anchor="middle" data-max="282">锁定期间拒绝且不顺延</text>
+<text x="396" y="177" font-size="15" font-weight="590" fill="#486d81" text-anchor="middle" data-max="0">首错且 N &gt; 1</text>
+<text x="823" y="177" font-size="15" font-weight="590" fill="#486d81" text-anchor="middle" data-max="0">达到 N 次</text>
+<text x="610" y="116" font-size="15" font-weight="620" fill="#884a1d" text-anchor="middle" data-max="0">N = 1 时首错即锁定</text>
+<text x="431" y="285" font-size="16" font-weight="550" fill="#08796c" text-anchor="middle" data-max="0">有效成功或事件全部过期</text>
+<text x="587" y="348" font-size="16" font-weight="550" fill="#08796c" text-anchor="middle" data-max="0">限时锁到期或授权人工清除。永久失败锁只能人工清除。</text>
+<text x="312.5" y="446.65" font-size="19" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="539">未登记、取消、格式未知、平台故障</text>
+<text x="312.5" y="472.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="541">均不增加或清除失败计数。必要记账失败则拒绝。</text>
+<text x="907.5" y="446.65" font-size="19" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="539">时钟异常或出现连续未授时重启</text>
+<text x="907.5" y="472.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="541">保守核验，达到上限仍未决时限制认证并告警。</text>
+<text x="610" y="571.15" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="1134">解除失败锁后仍须检查管理禁用、口令标记、账号有效期和通道资格</text>
+<text x="610" y="597.15" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="1136">正常登录、改密和 IPMI 使用统一状态。只读自验不产生记账，也不能直接授予会话。</text>
+</svg>

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1220" height="1238" viewBox="0 0 1220 1238" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title id="title">本地登录与会话边界</title><desc id="desc">以特权 SSH 服务或经批准的 Web 代理为例。认证、账号与会话分开处理，失败分支结束本次请求。</desc>
+<defs><marker id="navy" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#486d81"/></marker><marker id="green" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#08796c"/></marker><marker id="orange" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#b66a2b"/></marker></defs>
+<rect width="100%" height="100%" rx="16" fill="#f9fbfc"/>
+<path d="M34 91 H1186" stroke="#d8e4e9" stroke-width="1.5"/>
+<rect x="24" y="115" width="256" height="76" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="328" y="115" width="256" height="76" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="637" y="115" width="256" height="76" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="940" y="115" width="256" height="76" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="52" y="609" width="1116" height="46" rx="8" stroke="#eed4ac" stroke-width="1.5" fill="#fff2df"/>
+<rect x="52" y="939" width="1116" height="46" rx="8" stroke="#eed4ac" stroke-width="1.5" fill="#fff2df"/>
+<rect x="52" y="1137" width="1116" height="46" rx="8" stroke="#b6ded3" stroke-width="1.5" fill="#e4f4ef"/>
+<path d="M152 192 V608" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 656 V938" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 986 V1136" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 1184 V1213" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 192 V608" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 656 V938" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 986 V1136" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M456 1184 V1213" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 192 V535" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 565 V608" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 656 V799" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 829 V938" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 986 V1136" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M765 1184 V1213" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 192 V608" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 656 V938" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 986 V1136" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M1068 1184 V1213" stroke="#acc1cd" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" stroke-dasharray="7 6"/>
+<path d="M152 239 L456 239" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M456 305 L765 305" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M765 371 L1068 371" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M1068 437 L765 437" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M765 503 L456 503" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M456 569 L1068 569" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M456 701 L152 701" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M152 767 L456 767" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M456 833 L1068 833" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M456 899 L152 899" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M152 1031 L456 1031" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M456 1097 L152 1097" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<text x="34" y="41" font-size="22" font-weight="670" fill="#17394d" text-anchor="start" data-max="0">02   /   本地登录与会话边界</text>
+<text x="34" y="71" font-size="16" font-weight="400" fill="#426176" text-anchor="start" data-max="0">以特权 SSH 服务或经批准的 Web 代理为例。认证、账号与会话分开处理，失败分支结束本次请求。</text>
+<text x="152" y="148.15" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="238">服务或代理</text>
+<text x="152" y="173.15" font-size="15" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="240">应用控制流程</text>
+<text x="456" y="148.15" font-size="19" font-weight="650" fill="#144668" text-anchor="middle" data-max="238">libpam</text>
+<text x="456" y="173.15" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="240">句柄与控制栈</text>
+<text x="765" y="148.15" font-size="19" font-weight="650" fill="#144668" text-anchor="middle" data-max="238">内置模块</text>
+<text x="765" y="173.15" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="240">unix  /  faillock</text>
+<text x="1068" y="148.15" font-size="19" font-weight="650" fill="#064f48" text-anchor="middle" data-max="238">libacct</text>
+<text x="1068" y="173.15" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="240">账号状态与事务</text>
+<text x="304" y="225" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="291">启动句柄并调用 pam_authenticate</text>
+<text x="610.5" y="291" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="296">preauth 与本地校验</text>
+<text x="916.5" y="357" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="290">查锁定及代次，校验凭据</text>
+<text x="916.5" y="423" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="290">返回判定，候选留在执行端</text>
+<text x="610.5" y="489" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="296">模块结果交由控制栈汇总</text>
+<text x="762" y="555" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="599">授权执行端按最终原因结算一次，成功清除按栈择一执行</text>
+<text x="610" y="638" font-size="17" font-weight="580" fill="#7c4b1d" text-anchor="middle" data-max="1098">凭据错误只记一次。必要记账未完成则拒绝。退出前清除口令项，失败时结算一次延时。</text>
+<text x="304" y="687" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="291">认证成功，返回应用</text>
+<text x="304" y="753" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="291">单独调用 pam_acct_mgmt</text>
+<text x="762" y="819" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="599">核对账号状态与代次。仅全栈成功且无需强改时可提交升级</text>
+<text x="304" y="885" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="291">账号通过或要求强制改密</text>
+<text x="610" y="968" font-size="17" font-weight="580" fill="#7c4b1d" text-anchor="middle" data-max="1098">强制改密先走图 04，未完成不得开放正常会话。过期、禁用或授权冲突须阻断。</text>
+<text x="304" y="1017" font-size="16" font-weight="520" fill="#08796c" text-anchor="middle" data-max="291">建立凭据并打开会话</text>
+<text x="304" y="1083" font-size="16" font-weight="520" fill="#486d81" text-anchor="middle" data-max="291">会话可用，应用接管</text>
+<text x="610" y="1166" font-size="17" font-weight="580" fill="#056158" text-anchor="middle" data-max="1098">结束或失败时，按已完成步骤关闭会话、撤销凭据、调用 pam_end 并释放句柄。</text>
+</svg>

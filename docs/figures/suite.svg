@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1220" height="912" viewBox="0 0 1220 912" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title id="title">整套架构与调用方向</title><desc id="desc">箭头表示调用或复用。CLI 按操作选择入口。可选组件随构建装配，所有账号写入都经过同一事务内核。</desc>
+<defs><marker id="navy" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#486d81"/></marker><marker id="green" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#08796c"/></marker><marker id="orange" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#b66a2b"/></marker></defs>
+<rect width="100%" height="100%" rx="16" fill="#f9fbfc"/>
+<path d="M34 91 H1186" stroke="#d8e4e9" stroke-width="1.5"/>
+<rect x="34" y="116" width="426" height="88" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="503" y="116" width="339" height="88" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="885" y="116" width="301" height="88" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="34" y="241" width="426" height="117" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="503" y="241" width="339" height="117" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="885" y="241" width="301" height="117" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="34" y="424" width="808" height="126" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="885" y="424" width="301" height="126" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="34" y="599" width="1152" height="76" rx="10" stroke="#b8cbd6" stroke-width="1.5" fill="#ffffff"/>
+<rect x="34" y="727" width="422" height="110" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="493" y="727" width="306" height="110" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="836" y="727" width="350" height="110" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<path d="M247 204 L247 240" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M672 204 L672 240" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M1036 204 L1036 240" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M175 358 L175 423" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M672 358 L672 423" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M1036 358 L1036 423" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M842 490 L884 490" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M393 358 V384 H662 M682 384 H942 V423" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" stroke-dasharray="7 6" marker-end="url(#navy)"/>
+<path d="M1036 550 L1036 598" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M672 550 L672 598" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M245 675 L245 726" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M456 782 L492 782" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M1010 675 L1010 726" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<text x="34" y="41" font-size="22" font-weight="670" fill="#17394d" text-anchor="start" data-max="0">01   /   整套架构与调用方向</text>
+<text x="34" y="71" font-size="16" font-weight="400" fill="#426176" text-anchor="start" data-max="0">箭头表示调用或复用。CLI 按操作选择入口。可选组件随构建装配，所有账号写入都经过同一事务内核。</text>
+<text x="247" y="154.65" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="408">应用与交互式工具</text>
+<text x="247" y="180.65" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="410">sshd  ·  Web 代理  ·  login  ·  su  ·  passwd</text>
+<text x="672.5" y="154.65" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="321">账号管理与授权服务</text>
+<text x="672.5" y="180.65" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="323">本地批处理  ·  管理脚本  ·  IPMI 可选</text>
+<text x="1035.5" y="154.65" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="283">强度检查调用方</text>
+<text x="1035.5" y="180.65" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="285">业务程序  ·  词库工具</text>
+<text x="247" y="282.15" font-size="19" font-weight="650" fill="#144668" text-anchor="middle" data-max="408">第 3 层   ward-pam</text>
+<text x="247" y="308.15" font-size="16" font-weight="420" fill="#295472" text-anchor="middle" data-max="410">libpam.so.0  ·  libpam_misc.so.0</text>
+<text x="247" y="332.15" font-size="16" font-weight="420" fill="#295472" text-anchor="middle" data-max="410">配置调度  /  内置模块  /  受信插件</text>
+<text x="672.5" y="282.15" font-size="19" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="321">直接管理入口</text>
+<text x="672.5" y="308.15" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="323">账号与组命令  /  授权查询与清除</text>
+<text x="672.5" y="332.15" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="323">非 PAM 改密  /  可选凭据适配器</text>
+<text x="1035.5" y="282.15" font-size="19" font-weight="650" fill="#144668" text-anchor="middle" data-max="283">口令库接口</text>
+<text x="1035.5" y="308.15" font-size="16" font-weight="420" fill="#295472" text-anchor="middle" data-max="285">libcrack  /  libpwquality</text>
+<text x="1035.5" y="332.15" font-size="16" font-weight="420" fill="#295472" text-anchor="middle" data-max="285">独立原生接口与命令行</text>
+<text x="438" y="469.65" font-size="19" font-weight="650" fill="#064f48" text-anchor="middle" data-max="790">第 2 层   libacct    ·    本地账号与凭据的统一写入入口</text>
+<text x="438" y="495.65" font-size="16" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="792">账号生命周期  /  权限与代次复核  /  失败计数  /  历史  /  可选 IPMI 同步</text>
+<text x="438" y="519.65" font-size="16" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="792">一致性快照  ·  全序加锁  ·  提交日志  ·  运行期与开机恢复</text>
+<text x="1035.5" y="469.65" font-size="19" font-weight="650" fill="#064f48" text-anchor="middle" data-max="283">第 1 层   wardlib</text>
+<text x="1035.5" y="495.65" font-size="16" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="285">libward  /  词库快照</text>
+<text x="1035.5" y="519.65" font-size="16" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="285">规则、评分与生成</text>
+<text x="500" y="374" font-size="15" font-weight="550" fill="#345875" text-anchor="middle" data-max="0">强度检查直连</text>
+<text x="610" y="631.65" font-size="19" font-weight="650" fill="#17394d" text-anchor="middle" data-max="1134">内部公共库   common</text>
+<text x="610" y="657.65" font-size="16" font-weight="420" fill="#496574" text-anchor="middle" data-max="1136">敏感内存清理  ·  恒定时间比较  ·  文件与时间原语  ·  错误映射与脱敏审计</text>
+<text x="245" y="764.65" font-size="19" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="404">自研 C 库与 libcrypt</text>
+<text x="245" y="790.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="406">glibc 2.34 接口上限  ·  NSS  ·  crypt_r</text>
+<text x="245" y="814.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="406">C 库团队维护 SM3-crypt 扩展</text>
+<text x="646" y="764.65" font-size="19" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="288">公司密码算法库</text>
+<text x="646" y="790.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="290">既有算法与密钥服务接口</text>
+<text x="646" y="814.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="290">可选 IPMI 凭据保护</text>
+<text x="1011" y="764.65" font-size="19" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="332">OS 与设备平台</text>
+<text x="1011" y="790.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="334">文件系统  /  锁  /  时钟  /  随机源</text>
+<text x="1011" y="814.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="334">启动检查  /  独立维护通道</text>
+<text x="34" y="878" font-size="17" font-weight="480" fill="#465f72" text-anchor="start" data-max="0">共同依赖按层复用，图中省略部分连线。第三方 PAM 模块须在受信进程内加载，不能视为安全隔离边界。</text>
+</svg>

@@ -14,7 +14,11 @@
 
 ## 文档目录
 
-- [软件需求分析说明书（SRS v1.6 冻结候选稿）](./docs/requirements_specification.md)（对标 Linux-PAM 1.5.3、shadow 4.14.3、CrackLib 2.9.11、libpwquality 1.4.5）
+- [软件需求分析说明书（SRS v1.7 冻结候选稿）](./docs/requirements_specification.md)（对标 Linux-PAM 1.5.3、shadow 4.14.3、CrackLib 2.9.11、libpwquality 1.4.5）
+- [套件整体架构设计 v0.2](./docs/architecture_design.md)（认证框架、账号事务与工具、口令引擎、可选 IPMI 及迁移恢复）
+- [架构产品决策单](./docs/architecture_decisions.md)（按阶段列出 7 项产品选择）
+- [架构联合评审与验收追踪](./docs/architecture_review.md)（12 组审查意见、22 项专项验收及签署条件）
+- [SRS v1.6 联合技术评审报告](./docs/srs_v1.6_joint_review.md)（14 项建议已纳入 v1.7，逐项对照见需求文档第 10.2 节）
 - [SRS v1.5 复审报告](./docs/srs_v1.5_review.md)（报告中全部 16 项问题已在 v1.6 中修复）
 - [SRS v1.2 独立技术评审](./docs/srs_v1.2_technical_review.md)（评审中全部 19 项问题已在 v1.4/v1.5 中合入）
 - [SRS v1.1 审查报告](./docs/srs_review.md)（报告中全部 20 项问题已在 v1.2 中修复）
