@@ -41,7 +41,7 @@
 | `passwd` | 本人、重置、强改，`-S` 只读七字段，`-d` 按空口令和选装策略。`--stdin` 按设备包调查 | AT-06、AT-08、AT-21 |
 | `login`、`su` | 认证、账号、凭据、会话、终端和启用时的 utmp。区分 util-linux 扩展 | AT-02、AT-20、AT-21 |
 | `-P` 与 `-R` | chage、chpasswd、passwd 逐项验证前缀模式与切根模式，配置根和目标须一致，不能落回宿主 | AT-21 |
-| 特权与运维 | `ward_chkpwd` 只读本人。`acct-fsck` 在多用户服务前运行。FR-A-16 的授权人工清除独立于完整 faillock 工具的优先级 | AT-02、AT-04、AT-15 |
+| 特权与运维 | `ward_chkpwd` 只读本人。`acct-fsck` 在多用户服务前运行。按 D02 A，`faillock` 授权查询与人工清除子集为 P0，完整工具为 P1 | AT-02、AT-04、AT-15 |
 
 独立质量库逐函数规格、兼容诊断和工具用法见[接口与工具](./compatibility.md)。各通道只能提交当前策略与全部必需通道的交集。新值原始字节校验先于提交，未知边界即拒绝，存量认证保持原值。
 
@@ -93,7 +93,7 @@
 | [FR-A-13](https://github.com/wangfangpeng/wardlib/blob/ad9b15df455cb87e6e899a7945a5844248da969d/docs/requirements_specification.md?plain=1#L333) | P2 | [按需工具](../architecture_design.md) | chfn、chsh、expiry、vipw、vigr、newgrp、sg、newusers、newuidmap、newgidmap | AT-05、AT-21、TST-10 |
 | [FR-A-14](https://github.com/wangfangpeng/wardlib/blob/ad9b15df455cb87e6e899a7945a5844248da969d/docs/requirements_specification.md?plain=1#L334) | P0 | [跨文件提交](../architecture_design.md) | 唯一决定、同代读取、提交前复验、回执与中断恢复 | AT-01、AT-06、AT-08、TST-05 |
 | [FR-A-15](https://github.com/wangfangpeng/wardlib/blob/ad9b15df455cb87e6e899a7945a5844248da969d/docs/requirements_specification.md?plain=1#L335) | P0 | [迁移和批量](../architecture_design.md) | 预检存量、逐人 PAM、非 PAM 整批、预哈希导入各有判据 | AT-07、AT-09、AT-21、TST-02 |
-| [FR-A-16](https://github.com/wangfangpeng/wardlib/blob/ad9b15df455cb87e6e899a7945a5844248da969d/docs/requirements_specification.md?plain=1#L336) | P0 | [授权查询与清除](../architecture_design.md) | core 覆盖临时、持久、永久失败锁，不解除管理禁用 | AT-04、AT-02、TST-09 |
+| [FR-A-16](https://github.com/wangfangpeng/wardlib/blob/ad9b15df455cb87e6e899a7945a5844248da969d/docs/requirements_specification.md?plain=1#L336) | P0 | [授权查询与清除](../architecture_design.md) | core 通过 `faillock` 覆盖临时、持久、永久失败锁，不解除管理禁用 | AT-04、AT-02、TST-09 |
 
 ### ward-pam
 
@@ -183,7 +183,7 @@
 | `/etc/security/limits.conf`、`limits.d/*.conf` | 兼容读取 | `pam_limits` 的主文件及分片按 3.3.3 节选择 |
 | `/etc/security/pam_env.conf`、`/etc/environment` | 兼容读取 | `pam_env` |
 | `/etc/security/access.conf`、`/etc/securetty`、`/etc/shells` | 兼容读取 | 对应的内置模块 |
-| faillock 记录文件 | **新格式** | 按 FR-A-07 和 4.3 节确定目录。核心构建按 FR-A-16 提供受控查询和清除。交付 `faillock` 工具时兼容 Linux 的查询和清除用法 |
+| faillock 记录文件 | **新格式** | 按 FR-A-07 和 4.3 节确定目录。核心构建按 FR-A-16 提供 `faillock` 受控查询和清除，兼容 Linux-PAM 1.5.3 对应用法 |
 | cracklib 默认词库 | **新格式** | 用 `ward-pack` 从原明文词表生成 `.wdict`。`GetDefaultCracklibDict()` 返回新路径 |
 | IPMI 可逆凭据库 | **新格式**（可选特性） | 不兼容 OpenBMC 的 `/etc/ipmi_pass`。如有需要，另行提供一次性迁移工具（P2） |
 

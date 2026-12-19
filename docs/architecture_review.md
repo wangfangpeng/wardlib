@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 首稿 | Antigravity 依据 SRS v1.7 全文提出三层架构、特权执行路径、提交协议与产品分支 | Codex 独立审查并提交 R01～R12 |
 | 复核 | Antigravity 逐条判断，Codex 按双方确认的条件整编正文与图示 | 7 组直接采纳，5 组修正后采纳 |
-| 终审 | Antigravity 核对修订正文、决策单、评审表及五张图的文字，Codex 复查关键时序和引用 | 双方达成架构共识，产品选择保持待定 |
+| 终审 | Antigravity 核对修订正文、决策单、评审表及五张图的文字，Codex 复查关键时序和引用 | 双方达成架构共识。终审时产品选择待定，后续已确认 [D02 A 与 D06 A](./architecture_decisions.md) |
 
 三轮均通过 Antigravity CLI 调用 Gemini Neon（XHigh）。下文第 4 节为 Codex 另行开展的有限状态推演，供复核设计依据。
 
