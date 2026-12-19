@@ -4,6 +4,19 @@
 
 [产品决策单](../architecture_decisions.md) · [SRS 第 11 章](../requirements_specification.md) · [开发计划](./plan.md) · [验证设计](../design/validation.md)
 
+## A1、A2 开发基线
+
+2026-12-19 起，开发和宿主验证按以下约定推进，无需等待自研库交付。正式签署仍按第 3 节办理。A3、A4 的产品选择和签署节点保持原定安排。
+
+| 项目 | 开发时采用 | 联调时复核 |
+| --- | --- | --- |
+| A1 | **glibc 2.34** 的头文件、接口、特性宏和行为。新增调用以 SRS §5.2 为准，在真实 2.34 环境复测。DEV-01 在该环境走 [`explicit_bzero`](https://sourceware.org/glibc/manual/2.34/html_node/Erasing-Sensitive-Data.html) | 按接口子集在自研 C 库上重跑 TST-07。单列 `libcrypt`、`$sm3$` 和外部 NSS，逐项核实项目扩展 |
+| A2 | 暂用 **OpenSSL 3.5 LTS** 的 `libcrypto` 和 EVP C 接口作为算法库参照。实际测试记录补丁版本、构建选项和算法提供者 | 对照公司库复核 CRYPTO-01～05 的适用项，包括线程与全局状态、依赖图、早期启动可用性、授权及维护责任 |
+
+**调用边界。** 阶段一的 `common`、口令引擎和两套兼容层均不新增 OpenSSL 链接依赖。阶段二账号层沿用 `crypt_r`。C 库团队维护的 `libcrypt` 负责 `$sm3$` 格式和互通，开发时可经 EVP 调用 [SM3 摘要](https://docs.openssl.org/3.5/man7/EVP_MD-SM3/)。可选 IPMI 模块保持默认关闭，启用时再验证 [SM4](https://docs.openssl.org/3.5/man7/EVP_CIPHER-SM4/) 和 [HMAC](https://docs.openssl.org/3.5/man7/EVP_MAC-HMAC/)。公开头文件不暴露 OpenSSL 类型。
+
+OpenSSL 3.5 的[上游长期支持期](https://openssl-library.org/policies/releasestrat/)至 2030-04-08，采用 [Apache License 2.0](https://openssl-library.org/source/license/)。最终交付库、版本及授权由 A2 责任方确认。
+
 ## 1　已选方案与验证责任
 
 | 编号 | 选择 | 执行范围 | 验证依据 |
