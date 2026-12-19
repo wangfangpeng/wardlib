@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1220" height="707" viewBox="0 0 1220 707" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title id="title">重载期间的快照生命周期</title><desc id="desc">横向表示发生次序。读取旧组和准备新组可以并行，装载和校验期间不持有快照锁。</desc>
+<defs><marker id="navy" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#486d81"/></marker><marker id="green" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#08796c"/></marker><marker id="orange" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#b66a2b"/></marker></defs>
+<rect width="100%" height="100%" rx="16" fill="#f9fbfc"/>
+<path d="M34 91 H1186" stroke="#d8e4e9" stroke-width="1.5"/>
+<rect x="197" y="116" width="229" height="59" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="450" y="116" width="229" height="59" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="703" y="116" width="229" height="59" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="956" y="116" width="229" height="59" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="34" y="205" width="141" height="92" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="34" y="326" width="141" height="92" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="34" y="447" width="141" height="92" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="197" y="205" width="229" height="92" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="450" y="205" width="482" height="92" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="956" y="205" width="229" height="92" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="197" y="326" width="229" height="92" rx="10" stroke="#b8cbd6" stroke-width="1.5" fill="#ffffff"/>
+<rect x="450" y="326" width="229" height="92" rx="10" stroke="#b8cbd6" stroke-width="1.5" fill="#ffffff"/>
+<rect x="703" y="326" width="229" height="92" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="956" y="326" width="229" height="92" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="703" y="447" width="482" height="92" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="197" y="447" width="482" height="92" rx="10" stroke="#d6a460" stroke-width="1.5" fill="#fff2db"/>
+<rect x="34" y="577" width="1151" height="92" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<path d="M426 251 L449 251" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M932 251 L955 251" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M426 372 L449 372" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M679 372 L702 372" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M932 372 L955 372" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M817 418 L817 446" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M564 418 L564 446" stroke="#b66a2b" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#orange)"/>
+<text x="34" y="41" font-size="22" font-weight="670" fill="#17394d" text-anchor="start" data-max="0">02   /   重载期间的快照生命周期</text>
+<text x="34" y="71" font-size="16" font-weight="400" fill="#426176" text-anchor="start" data-max="0">横向表示发生次序。读取旧组和准备新组可以并行，装载和校验期间不持有快照锁。</text>
+<text x="311.5" y="151.45" font-size="17" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="211">① 开始检查</text>
+<text x="564.5" y="151.45" font-size="17" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="211">② 并行装载</text>
+<text x="817.5" y="151.45" font-size="17" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="211">③ 一次切换</text>
+<text x="1070.5" y="151.45" font-size="17" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="211">④ 回收旧组</text>
+<text x="104.5" y="245.8" font-size="18" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="123">读者 A</text>
+<text x="104.5" y="270.8" font-size="15" font-weight="420" fill="#465f72" text-anchor="middle" data-max="125">正在使用旧组</text>
+<text x="104.5" y="366.8" font-size="18" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="123">发布端</text>
+<text x="104.5" y="391.8" font-size="15" font-weight="420" fill="#465f72" text-anchor="middle" data-max="125">串行重载</text>
+<text x="104.5" y="487.8" font-size="18" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="123">读者 B</text>
+<text x="104.5" y="512.8" font-size="15" font-weight="420" fill="#465f72" text-anchor="middle" data-max="125">切换后进入</text>
+<text x="311.5" y="245.95" font-size="17" font-weight="650" fill="#144668" text-anchor="middle" data-max="211">取得旧组引用</text>
+<text x="311.5" y="269.95" font-size="14" font-weight="420" fill="#295472" text-anchor="middle" data-max="213">持快照锁取指针并增计数</text>
+<text x="691" y="245.45" font-size="17" font-weight="650" fill="#144668" text-anchor="middle" data-max="464">检查、评分或生成持续使用旧组</text>
+<text x="691" y="270.45" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="466">包括生成后的复验，不重新读取当前指针</text>
+<text x="1070.5" y="245.95" font-size="17" font-weight="650" fill="#144668" text-anchor="middle" data-max="211">归还旧组引用</text>
+<text x="1070.5" y="269.95" font-size="14" font-weight="420" fill="#295472" text-anchor="middle" data-max="213">最后一个持有者触发释放</text>
+<text x="311.5" y="366.95" font-size="17" font-weight="650" fill="#17394d" text-anchor="middle" data-max="211">旧组正在服务</text>
+<text x="311.5" y="390.95" font-size="14" font-weight="420" fill="#496574" text-anchor="middle" data-max="213">上下文持有一个引用</text>
+<text x="564.5" y="366.95" font-size="17" font-weight="650" fill="#17394d" text-anchor="middle" data-max="211">构造候选组</text>
+<text x="564.5" y="390.95" font-size="14" font-weight="420" fill="#496574" text-anchor="middle" data-max="213">验证配置、文件和预算</text>
+<text x="817.5" y="366.95" font-size="17" font-weight="650" fill="#064f48" text-anchor="middle" data-max="211">交换当前指针</text>
+<text x="817.5" y="390.95" font-size="14" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="213">归还上下文的旧组引用</text>
+<text x="1070.5" y="366.95" font-size="17" font-weight="650" fill="#064f48" text-anchor="middle" data-max="211">新组正在服务</text>
+<text x="1070.5" y="390.95" font-size="14" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="213">旧组零引用才回收</text>
+<text x="944" y="487.45" font-size="17" font-weight="650" fill="#064f48" text-anchor="middle" data-max="464">取得新组引用，使用新组并返回</text>
+<text x="944" y="512.45" font-size="15" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="466">读者 A 的未完成请求不会切换到新组</text>
+<text x="438" y="487.45" font-size="17" font-weight="650" fill="#754509" text-anchor="middle" data-max="464">候选组任一待载文件失败</text>
+<text x="438" y="512.45" font-size="15" font-weight="420" fill="#714c25" text-anchor="middle" data-max="466">销毁候选组并告警，保留原有完整快照</text>
+<text x="609.5" y="617.3" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="1133">销毁前先由服务停止接收新请求，排空检查、评分、生成和重载</text>
+<text x="609.5" y="643.3" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="1135">只有最后引用退出后才能释放映射或读取回退缓冲。回调和资源释放在锁外进行。</text>
+</svg>

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="1220" height="866" viewBox="0 0 1220 866" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title id="title">第一阶段的三个入口与公共能力</title><desc id="desc">入口保留各自的默认值、判定顺序和错误。一次调用始终持有同一份策略和词库快照。</desc>
+<defs><marker id="navy" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#486d81"/></marker><marker id="green" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#08796c"/></marker><marker id="orange" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto-start-reverse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#b66a2b"/></marker></defs>
+<rect width="100%" height="100%" rx="16" fill="#f9fbfc"/>
+<path d="M34 91 H1186" stroke="#d8e4e9" stroke-width="1.5"/>
+<rect x="34" y="117" width="370" height="89" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="34" y="243" width="370" height="85" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="425" y="117" width="370" height="89" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="425" y="243" width="370" height="85" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="816" y="117" width="370" height="89" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<rect x="816" y="243" width="370" height="85" rx="10" stroke="#9fbfd5" stroke-width="1.5" fill="#e4f1f9"/>
+<rect x="34" y="366" width="1152" height="91" rx="10" stroke="#74b4a7" stroke-width="1.5" fill="#dbf2ed"/>
+<rect x="34" y="494" width="370" height="84" rx="10" stroke="#b8cbd6" stroke-width="1.5" fill="#ffffff"/>
+<rect x="425" y="494" width="370" height="84" rx="10" stroke="#b8cbd6" stroke-width="1.5" fill="#ffffff"/>
+<rect x="816" y="494" width="370" height="84" rx="10" stroke="#b8cbd6" stroke-width="1.5" fill="#ffffff"/>
+<rect x="34" y="616" width="1152" height="84" rx="10" stroke="#c2cdd7" stroke-width="1.5" fill="#f0f4f7"/>
+<rect x="34" y="731" width="1152" height="80" rx="10" stroke="#18364a" stroke-width="1.5" fill="#18364a"/>
+<path d="M219 206 L219 242" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M219 328 L219 365" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M610 206 L610 242" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M610 328 L610 365" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M1001 206 L1001 242" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M1001 328 L1001 365" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M219 457 L219 493" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M219 578 L219 615" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M610 457 L610 493" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M610 578 L610 615" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<path d="M1001 457 L1001 493" stroke="#08796c" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#green)"/>
+<path d="M1001 578 L1001 615" stroke="#486d81" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none" marker-end="url(#navy)"/>
+<text x="34" y="41" font-size="22" font-weight="670" fill="#17394d" text-anchor="start" data-max="0">01   /   第一阶段的三个入口与公共能力</text>
+<text x="34" y="71" font-size="16" font-weight="400" fill="#426176" text-anchor="start" data-max="0">入口保留各自的默认值、判定顺序和错误。一次调用始终持有同一份策略和词库快照。</text>
+<text x="219" y="156.15" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="352">原生接口   /   libward</text>
+<text x="219" y="182.15" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="354">业务应用、账号内核、ward-check</text>
+<text x="219" y="280.3" font-size="18" font-weight="650" fill="#144668" text-anchor="middle" data-max="352">原生策略与结构化原因</text>
+<text x="219" y="305.3" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="354">显式长度、上下文与通道限制</text>
+<text x="610" y="156.15" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="352">CrackLib   /   libcrack</text>
+<text x="610" y="182.15" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="354">2.9.11　·　三项兼容接口</text>
+<text x="610" y="280.3" font-size="18" font-weight="650" fill="#144668" text-anchor="middle" data-max="352">CrackLib 语义</text>
+<text x="610" y="305.3" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="354">真实 UID 或显式上下文、路径映射</text>
+<text x="1001" y="156.15" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="352">pwquality   /   libpwquality</text>
+<text x="1001" y="182.15" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="354">1.4.5　·　九项首版函数</text>
+<text x="1001" y="280.3" font-size="18" font-weight="650" fill="#144668" text-anchor="middle" data-max="352">pwquality 语义</text>
+<text x="1001" y="305.3" font-size="15" font-weight="420" fill="#295472" text-anchor="middle" data-max="354">内存设置、credit、错误和辅助信息</text>
+<text x="610" y="406.15" font-size="19" font-weight="650" fill="#064f48" text-anchor="middle" data-max="1134">按入口确定规则与输出契约</text>
+<text x="610" y="432.15" font-size="16" font-weight="420" fill="#1f5a54" text-anchor="middle" data-max="1136">取得快照和引用　 /　 检查输入与上下文　 /　 选择规则顺序　 /　 按对应接口返回</text>
+<text x="219" y="530.8" font-size="18" font-weight="650" fill="#17394d" text-anchor="middle" data-max="352">字符与结构</text>
+<text x="219" y="555.8" font-size="15" font-weight="420" fill="#496574" text-anchor="middle" data-max="354">显式长度、UTF-8、结构约束</text>
+<text x="610" y="530.8" font-size="18" font-weight="650" fill="#17394d" text-anchor="middle" data-max="352">上下文与词库</text>
+<text x="610" y="555.8" font-size="15" font-weight="420" fill="#496574" text-anchor="middle" data-max="354">用户、旧值差异、多库查询</text>
+<text x="1001" y="530.8" font-size="18" font-weight="650" fill="#17394d" text-anchor="middle" data-max="352">评分与生成</text>
+<text x="1001" y="555.8" font-size="15" font-weight="420" fill="#496574" text-anchor="middle" data-max="354">版本化评分、有界生成与复验</text>
+<text x="610" y="652.65" font-size="19" font-weight="650" fill="#1f394c" text-anchor="middle" data-max="1134">只读数据   /   版本化策略、规则与词库组</text>
+<text x="610" y="678.65" font-size="16" font-weight="420" fill="#465f72" text-anchor="middle" data-max="1136">ward-pack 生成新词库文件，装载器验证完整集合。显式重载在短临界区交换引用。</text>
+<text x="610" y="765.65" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" data-max="1134">common   /   进程内基础能力</text>
+<text x="610" y="791.65" font-size="16" font-weight="420" fill="#d5e7f1" text-anchor="middle" data-max="1136">有界内存和整数、清理、文件发布、随机源、错误与脱敏事件。无账号锁和 PAM 状态。</text>
+<text x="36" y="844" font-size="16" font-weight="540" fill="#486d81" text-anchor="start" data-max="0">质量结果只能作为本次检查的依据。账号授权、历史裁剪和最终写入由第二层负责。</text>
+</svg>

@@ -14,6 +14,14 @@
 
 ## 文档目录
 
+### 设计 v0.1　全套框架和规格、第一阶段详细设计
+
+- [整体框架与设计目标](./docs/design/framework.md) · [全套功能与兼容规格](./docs/design/specifications.md)
+- [common 公共层](./docs/design/common.md) · [wardlib 口令引擎](./docs/design/wardlib.md) · [兼容接口与工具](./docs/design/compatibility.md)
+- [阶段一验证与交付判据](./docs/design/validation.md) · [联合评审记录](./docs/design/review.md)
+
+### 需求与架构基线
+
 - [软件需求分析说明书（SRS v1.7 冻结候选稿）](./docs/requirements_specification.md)（对标 Linux-PAM 1.5.3、shadow 4.14.3、CrackLib 2.9.11、libpwquality 1.4.5）
 - [套件整体架构设计 v0.2](./docs/architecture_design.md)（认证框架、账号事务与工具、口令引擎、可选 IPMI 及迁移恢复）
 - [架构产品决策单](./docs/architecture_decisions.md)（按阶段列出 7 项产品选择）
