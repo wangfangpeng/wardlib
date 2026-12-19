@@ -1,0 +1,19 @@
+# wardlib
+
+面向自研嵌入式操作系统（BMC 等大型嵌入式管理控制器场景）的纯 C 认证与账号安全套件，旨在替代开源三件套 **`Linux-PAM` + `shadow` + `cracklib`**（并吸收 `libpwquality` 核心能力），同时保持对 Linux 迁移代码的源码接口级与接口功能级兼容。
+
+## 架构概览
+
+采用“**对内重新分层融合，对外兼容 Linux 接口**”的三层共享内核架构：
+
+1. **公共层 `common`**：安全内存清零、恒定时间比较、原子持久化、审计回调。
+2. **第 1 层 `wardlib`**：口令安全引擎（单文件 `.wdict` 词库、多词库叠加、变形检测、策略与评分、`<crack.h>` / `<pwquality.h>` 兼容层）。
+3. **第 2 层 `libacct` + CLI（暂定名）**：统一账号与凭据事务内核（掉电原子写、依赖自研 C 库 `libcrypt` 与 `$sm3$`、失败锁定、历史口令、Linux 兼容 CLI 工具集）。
+4. **第 3 层 `ward-pam`（暂定名）**：嵌入式 PAM 框架（`libpam` + `libpam_misc`、静态内置核心模块 + `dlopen` 第三方 `.so` 双模式、统一审计）。
+5. **可选特性**：IPMI 凭据支持（默认关闭）。
+
+## 文档目录
+
+- [软件需求分析说明书（SRS v1.2）](./docs/requirements_specification.md)
+- [SRS v1.1 审查报告](./docs/srs_review.md)（报告中全部 20 项问题已在 v1.2 中修复）
+- [SRS v1.2 决策参考：libcrypt 归属与 IPMI 支持范围](./docs/decision_brief.md)
