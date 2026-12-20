@@ -1,5 +1,7 @@
 # 从功能需求到开发批次
 
+[DEV-05 词库与编译工具](./reviews/dev-05.md) 关联 FR-W-01～03、11、15，验证入口为 `tests/dev05/`。
+
 [DEV-04 字符与基础规则](./reviews/dev-04.md) 关联 FR-W-05、07、08、16，验证入口为 `tests/dev04/`。
 
 [DEV-03 原生策略与快照](./reviews/dev-03.md) 关联 FR-W-05、11、15、16，验证入口为 `tests/dev03/`。
@@ -34,7 +36,7 @@
 | FR-W-12 | CrackLib 三函数 | P0 | 一 | 08 | `src/wardlib/compat/` | AT-22、AT-11、TST-02 |
 | FR-W-13 | pwquality 九函数 | P0 | 一 | 07、08 | `src/wardlib/compat/` | AT-11、AT-18、AT-05、TST-02 |
 | FR-W-14 | 检查工具 | P1 | 一 | 08 | `src/tools/` | AT-17、AT-22、TST-02 |
-| FR-W-15 | 发布和重载 | P0 | 一 | 02、05 | `src/common/publish.c` · dev02.files、dev02.faults。词库重载待 DEV-05 | AT-12、TST-03 |
+| FR-W-15 | 发布和重载 | P0 | 一 | 02、05 | `src/common/publish.c` · dev02.files、dev02.faults。词库重载见 dev05.load 和 dev05.fallback | AT-12、TST-03 |
 | FR-W-16 | 输入与资源 | P0 | 一 | 03、04、07 | `src/wardlib/` | AT-11、AT-12、AT-20、AT-21、TST-04 |
 
 ## 构建与交付

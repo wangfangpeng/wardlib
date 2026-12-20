@@ -33,7 +33,7 @@ int main(void)
         "OK",        "INVALID",        "EMBEDDED_NUL", "OVERFLOW",       "TOO_LARGE", "NOMEM",
         "NOENT",     "PERM",           "TRUST",        "CONCURRENT_MOD", "IO",        "NOSPC",
         "UNCERTAIN", "ENTROPY",        "SINK",         "INTERNAL",       "BUSY",      "UNAVAILABLE",
-        "CONFIG",    "RESOURCE_LIMIT", "INVALID_UTF8",
+        "CONFIG",    "RESOURCE_LIMIT", "INVALID_UTF8", "CORRUPT",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
         WARD_CHECK(strcmp(ward_err_name((ward_err_t)i), names[i]) == 0);

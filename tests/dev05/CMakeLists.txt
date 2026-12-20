@@ -1,0 +1,16 @@
+find_package(Threads REQUIRED)
+engine_reject(dev05)
+foreach(name IN ITEMS format load fallback)
+    engine_test(dev05 ${name})
+    target_include_directories(dev05_${name} PRIVATE "${PROJECT_SOURCE_DIR}/src/tools")
+    target_link_libraries(dev05_${name} PRIVATE dev05_pack)
+    if(APPLE)
+        target_compile_definitions(dev05_${name} PRIVATE _DARWIN_C_SOURCE)
+    endif()
+endforeach()
+target_sources(dev05_fallback PRIVATE "${PROJECT_SOURCE_DIR}/src/wardlib/dictionary.c")
+target_compile_definitions(dev05_fallback PRIVATE mmap=test_mmap ward_dictionary_load=test_load)
+add_test(NAME dev05.cli COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:dev05_cli>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake")
+set_tests_properties(dev05.cli PROPERTIES LABELS dev05 TIMEOUT 30
+    ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/cli-%m.profraw")

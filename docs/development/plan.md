@@ -1,5 +1,7 @@
 # wardlib 开发计划
 
+[DEV-05 词库与编译工具](./reviews/dev-05.md) 仅用于 HOST 预览，前序批次随本批启用。
+
 [DEV-04 字符与基础规则](./reviews/dev-04.md) 仅用于 HOST 预览，前序批次随本批启用。
 
 [DEV-03 原生策略与快照](./reviews/dev-03.md) 仅用于 HOST 预览，前序批次随本批启用。
