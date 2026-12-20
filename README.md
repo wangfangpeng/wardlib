@@ -21,6 +21,7 @@
 | `-DWARD_DEV03_PREVIEW=ON` | [DEV-03 原生策略与快照](./docs/development/reviews/dev-03.md) |
 | `-DWARD_DEV04_PREVIEW=ON` | [DEV-04 字符与基础规则](./docs/development/reviews/dev-04.md) |
 | `-DWARD_DEV05_PREVIEW=ON` | [DEV-05 词库与编译工具](./docs/development/reviews/dev-05.md) |
+| `-DWARD_DEV06_PREVIEW=ON` | [DEV-06 原生检查](./docs/development/reviews/dev-06.md) |
 
 默认构建运行 **DEV-00 工程检查**。A1～A4 签署期间，可在独立的 HOST 构建目录启用 `-DWARD_DEV01_PREVIEW=ON`，验证 [DEV-01 公共层 C01～C04](./docs/development/reviews/dev-01.md)。启用 `-DWARD_DEV02_PREVIEW=ON` 可一次构建两批，增加 [DEV-02 文件、随机源和审计 C05～C09](./docs/development/reviews/dev-02.md)。阶段一尚未正式放行，没有可安装的认证库、命令或公开头文件。
 

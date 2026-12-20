@@ -1,0 +1,140 @@
+#include "check.h"
+#include "ward_test.h"
+#include <string.h>
+#define TEXT(s) ((ward_text_t){s, sizeof(s) - 1})
+#define EXPECT(reason) WARD_CHECK(!expect(ctx, &in, reason))
+#define ERROR(code)                                                                                \
+    WARD_CHECK(ward_check(ctx, &in, &out) == code && !out.passed && !out.message && !out.generation)
+static int expect(ward_ctx_t *ctx, const ward_input_t *in, ward_reason_t reason)
+{
+    ward_result_t result;
+    WARD_CHECK(!ward_check(ctx, in, &result));
+    WARD_CHECK(result.passed == (reason == WARD_NONE) && result.finding.reason == reason);
+    WARD_CHECK(result.message == ward_reason_message(reason, 1) && result.generation == 1);
+    WARD_CHECK(result.old_skipped == (in->flags != 0));
+    return 0;
+}
+int main(void)
+{
+    ward_ctx_t *ctx;
+    ward_policy_t p;
+    ward_report_t report;
+    ward_result_t out = {.passed = 1};
+    WARD_CHECK(!ward_policy_init_default(&p, 1, sizeof(p)));
+    p.minclass = 0;
+    p.minlen = 1;
+    p.dictcheck = 0;
+    p.maxsequence = 0;
+    p.maxrepeat = 0;
+    p.palindrome = 0;
+    p.gecoscheck = 1;
+    p.language = 1;
+    WARD_CHECK(!ward_ctx_create(&p, 50000, &ctx));
+    ward_input_t in = {.value = TEXT("mIx"), .flags = WARD_IN_NO_OLD_PW_CONTEXT};
+    ERROR(WARD_UNAVAILABLE);
+    WARD_CHECK(!ward_ctx_finalize_load(ctx, NULL, NULL, &report));
+    ERROR(WARD_CONTEXT_REQUIRED);
+    in.user = TEXT("xIm");
+    ERROR(WARD_CONTEXT_REQUIRED);
+    in.gecos = TEXT("");
+    EXPECT(WARD_USER);
+    in.user = TEXT("xI");
+    EXPECT(WARD_USER);
+    in.user = TEXT("I");
+    EXPECT(WARD_USER);
+    in.user = TEXT("zi");
+    in.gecos = TEXT("xI");
+    EXPECT(WARD_NONE);
+    in.flags = 0;
+    in.old = TEXT("");
+    ERROR(WARD_CONTEXT_REQUIRED);
+    in.flags = 1;
+    ERROR(WARD_INVALID);
+    in.old = (ward_text_t){0};
+    in.gecos = TEXT("pQ, Xim smith");
+    EXPECT(WARD_GECOS);
+    in.gecos = TEXT("ab,中甲P.");
+    in.value = TEXT("!p甲中.");
+    EXPECT(WARD_GECOS);
+    ward_text_t banned = TEXT("P甲");
+    in.badword_count = 1;
+    in.badwords = &banned;
+    EXPECT(WARD_BAD_WORD);
+    banned = (ward_text_t){NULL, 1};
+    ERROR(WARD_INVALID);
+    banned = TEXT("");
+    ERROR(WARD_INVALID);
+    banned = (ward_text_t){"x", 4097};
+    ERROR(WARD_RESOURCE_LIMIT);
+    banned = TEXT("\xfe");
+    ERROR(WARD_INVALID_UTF8);
+    in.badwords = NULL;
+    ERROR(WARD_INVALID);
+    in.badwords = &banned;
+    in.badword_count = WARD_BADWORDS_MAX + 1;
+    ERROR(WARD_RESOURCE_LIMIT);
+    in.badword_count = 0;
+    in.badwords = NULL;
+    in.gecos = TEXT("");
+    in.flags = 2;
+    ERROR(WARD_INVALID);
+    in.flags = 1;
+    in.channel.printable_ascii = -1;
+    ERROR(WARD_INVALID);
+    in.channel.printable_ascii = 0;
+    in.user = TEXT("");
+    ERROR(WARD_CONTEXT_REQUIRED);
+    in.user = TEXT("User");
+    in.value = TEXT("xUSER");
+    EXPECT(WARD_USER);
+    in.gecos = (ward_text_t){NULL, 1};
+    ERROR(WARD_INVALID);
+    in.gecos = TEXT("");
+    in.value = TEXT("A中A");
+    in.flags = 0;
+    ERROR(WARD_CONTEXT_REQUIRED);
+    in.value = TEXT("a中bc");
+    in.old = TEXT("a中bc");
+    EXPECT(WARD_SAME);
+    in.old = TEXT("A中Bc");
+    EXPECT(WARD_CASE_ONLY);
+    in.old = TEXT("中bca");
+    EXPECT(WARD_ROTATED);
+    in.value = TEXT("aa中甲");
+    in.old = TEXT("a中乙乙");
+    EXPECT(WARD_TOO_SIMILAR);
+    in.old = TEXT("a乙乙乙");
+    EXPECT(WARD_NONE);
+    in.flags = 1;
+    ERROR(WARD_INVALID);
+    in.flags = 0;
+    in.old = TEXT("\xc1\xaf");
+    ERROR(WARD_INVALID_UTF8);
+    in.old = (ward_text_t){"x", 4097};
+    ERROR(WARD_INPUT_LIMIT);
+    in.value = TEXT("a\0Z");
+    ERROR(WARD_EMBEDDED_NUL);
+    in.value = (ward_text_t){"a", SIZE_MAX};
+    ERROR(WARD_INPUT_LIMIT);
+    WARD_CHECK(ward_check(NULL, &in, &out) == WARD_INVALID && !out.passed);
+    WARD_CHECK(ward_check(ctx, NULL, &out) == WARD_INVALID);
+    WARD_CHECK(ward_check(ctx, &in, NULL) == WARD_INVALID);
+    const ward_snapshot_t *s;
+    WARD_CHECK(!ward_snapshot_acquire(ctx, &s));
+    ward_counts_t counts;
+    WARD_CHECK(ward_check_view(s, &in, &out, &counts) == WARD_INPUT_LIMIT);
+    WARD_CHECK(ward_check_view(s, NULL, &out, &counts) == WARD_INVALID);
+    WARD_CHECK(ward_check_view(s, &in, &out, NULL) == WARD_INVALID);
+    WARD_CHECK(ward_check_view(NULL, &in, &out, &counts) == WARD_INVALID);
+    WARD_CHECK(ward_check_view(s, &in, NULL, &counts) == WARD_INVALID);
+    ward_finding_t finding;
+    WARD_CHECK(ward_rule_dictionary(s, in.value, &counts, &finding) == WARD_INVALID);
+    WARD_CHECK(ward_rule_dictionary(s, (ward_text_t){0}, &counts, &finding) == WARD_INVALID);
+    WARD_CHECK(ward_rule_dictionary(s, in.value, NULL, &finding) == WARD_INVALID);
+    WARD_CHECK(ward_rule_dictionary(s, in.value, &counts, NULL) == WARD_INVALID);
+    WARD_CHECK(ward_rule_dictionary(NULL, in.value, &counts, &finding) == WARD_INVALID);
+    WARD_CHECK(ward_rule_dictionary(s, TEXT("abc"), &counts, &finding) == WARD_UNAVAILABLE);
+    ward_snapshot_release(s);
+    WARD_CHECK(!ward_ctx_destroy(&ctx));
+    return 0;
+}

@@ -4,11 +4,11 @@
 /* Keep independent run lengths. A pair shared by two rows must not join
  * otherwise unrelated runs. Work on folded scalars without changing input. */
 static const char *const rows[] = {"abcdefghijklmnopqrstuvwxyz",
-                                   "1234567890-=",
+                                   "`1234567890-=",
                                    "qwertyuiop[]\\",
                                    "asdfghjkl;'",
                                    "zxcvbnm,./",
-                                   "!@#$%^&*()_+",
+                                   "~!@#$%^&*()_+",
                                    "qwertyuiop{}|",
                                    "asdfghjkl:\"",
                                    "zxcvbnm<>?",

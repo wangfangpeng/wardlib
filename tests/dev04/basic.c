@@ -19,10 +19,19 @@ int main(void)
                !f.reason && !f.parameter);
     WARD_CHECK(ward_basic(&p, (ward_text_t){"\0", 1}, (ward_channel_t){0}, &f) ==
                WARD_EMBEDDED_NUL);
+    WARD_CHECK(ward_basic(&p, (ward_text_t){"", 0}, (ward_channel_t){0}, NULL) == WARD_INVALID);
+    WARD_CHECK(ward_basic(&p, (ward_text_t){"", 0}, (ward_channel_t){1, 2}, &f) == WARD_INVALID);
+    WARD_CHECK(ward_basic(NULL, (ward_text_t){"", 0}, (ward_channel_t){0}, &f) == WARD_INVALID);
+    WARD_CHECK(!ward_basic(&p, (ward_text_t){"a", 1}, (ward_channel_t){0}, &f) &&
+               f.reason == WARD_TOO_SHORT && f.parameter == 8);
+    WARD_CHECK(!strcmp(ward_reason_message((ward_reason_t)-1, 1), "原因未知"));
     CHECK("", WARD_TOO_SHORT);
     CHECK("aB!x4Z.", WARD_TOO_SHORT);
     p.dcredit = 1;
     CHECK("aB!x4Z.", WARD_NONE);
+    p.maxlen = 8;
+    CHECK("aB!x4Z.?", WARD_NONE);
+    p.maxlen = 128;
     p.dcredit = 20;
     CHECK("aB!x4Z", WARD_TOO_SHORT);
     p.dcredit = -2;
@@ -51,6 +60,10 @@ int main(void)
     WARD_CHECK(!ward_basic(&p, (ward_text_t){" !~", 3}, (ward_channel_t){3, 1}, &f) && !f.reason);
     WARD_CHECK(!ward_basic(&p, (ward_text_t){"abcd", 4}, (ward_channel_t){3, 1}, &f) &&
                f.reason == WARD_TOO_LONG);
+    WARD_CHECK(!ward_basic(&p, (ward_text_t){"\x1f", 1}, (ward_channel_t){0, 1}, &f) &&
+               f.reason == WARD_CHANNEL_LIMIT);
+    WARD_CHECK(!ward_basic(&p, (ward_text_t){"\x7f", 1}, (ward_channel_t){0, 1}, &f) &&
+               f.reason == WARD_CHANNEL_LIMIT);
     p.maxlen = 4096;
     CHECK("AbA", WARD_PALINDROME);
     CHECK("中Aa中", WARD_PALINDROME);
@@ -66,6 +79,8 @@ int main(void)
     const char *runs[] = {"qWer", "DSaQ", "aSdF", "!@#$", "4321", "7890", "ZyXw", "m,./", "}{PO"};
     for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++)
         WARD_CHECK(expect(&p, runs[i], i == 1 ? WARD_NONE : WARD_SEQUENCE) == 0);
+    CHECK("~!@#", WARD_SEQUENCE);
+    CHECK("`123", WARD_SEQUENCE);
     CHECK("aBcB", WARD_NONE);
     CHECK("12321", WARD_NONE);
     CHECK("abCDzzzz", WARD_REPEAT);

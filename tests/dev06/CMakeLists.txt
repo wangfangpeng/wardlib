@@ -1,0 +1,8 @@
+find_package(Threads REQUIRED)
+engine_reject(dev06)
+engine_test(dev06 check)
+engine_test(dev06 rules dev05_pack)
+target_include_directories(dev06_rules PRIVATE "${PROJECT_SOURCE_DIR}/src/tools")
+if(APPLE)
+    target_compile_definitions(dev06_rules PRIVATE _DARWIN_C_SOURCE)
+endif()

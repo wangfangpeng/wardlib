@@ -15,7 +15,15 @@ const char *ward_reason_message(ward_reason_t reason, int language)
         [WARD_REPEAT] = {"Repeated character limit exceeded", "相同字符连续重复过多"},
         [WARD_CLASS_REPEAT] = {"Character class run too long", "同类字符连续出现过多"},
         [WARD_SEQUENCE] = {"Sequence too long", "连续序列过长"},
-        [WARD_PALINDROME] = {"Palindrome detected", "检测到回文"}};
+        [WARD_PALINDROME] = {"Palindrome detected", "检测到回文"},
+        [WARD_BAD_WORD] = {"Contains a prohibited term", "包含禁用词"},
+        [WARD_USER] = {"Contains account name", "包含用户名"},
+        [WARD_GECOS] = {"Contains profile information", "包含用户资料片段"},
+        [WARD_SAME] = {"Unchanged value", "与旧值相同"},
+        [WARD_CASE_ONLY] = {"Only case differs", "仅改变大小写"},
+        [WARD_ROTATED] = {"Cyclic shift", "仅循环移位"},
+        [WARD_TOO_SIMILAR] = {"Insufficient differences", "新旧差异不足"},
+        [WARD_DICTIONARY] = {"Dictionary rule matched", "命中词库规则"}};
     if ((unsigned)reason >= sizeof(messages) / sizeof(messages[0]))
         return language == 1 ? "原因未知" : "Unknown reason";
     return messages[reason][language == 1];

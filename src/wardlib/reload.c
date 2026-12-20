@@ -77,6 +77,7 @@ static ward_err_t publish(ward_ctx_t *ctx, int initial, ward_loader_t load, void
         e = WARD_NOMEM;
     else {
         next->owner = ctx;
+        next->provider = load;
         next->bytes = sizeof(*next);
         next->generation = report->generation + 1;
         e = stage(next, initial, available, load, arg, report);

@@ -26,6 +26,14 @@ typedef enum {
     WARD_CLASS_REPEAT,
     WARD_SEQUENCE,
     WARD_PALINDROME,
+    WARD_BAD_WORD,
+    WARD_USER,
+    WARD_GECOS,
+    WARD_SAME,
+    WARD_CASE_ONLY,
+    WARD_ROTATED,
+    WARD_TOO_SIMILAR,
+    WARD_DICTIONARY,
     WARD_REASON_COUNT
 } ward_reason_t;
 typedef struct {

@@ -27,7 +27,9 @@ typedef enum {
     WARD_CONFIG,
     WARD_RESOURCE_LIMIT,
     WARD_INVALID_UTF8,
-    WARD_CORRUPT
+    WARD_CORRUPT,
+    WARD_INPUT_LIMIT,
+    WARD_CONTEXT_REQUIRED
 } ward_err_t;
 
 typedef struct {

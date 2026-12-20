@@ -29,3 +29,13 @@ if(WARD_DEV05_PREVIEW)
         set_tests_properties(dev05.source.${file} PROPERTIES LABELS dev05)
     endforeach()
 endif()
+
+if(WARD_DEV06_PREVIEW)
+    set(dev06_sources check.h check.c rules.c)
+    target_sources(dev03_engine PRIVATE ${dev06_sources})
+    foreach(file IN LISTS dev06_sources)
+        add_test(NAME dev06.source.${file} COMMAND "${CMAKE_COMMAND}"
+            "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/${file}" -P "${PROJECT_SOURCE_DIR}/cmake/check_source.cmake")
+        set_tests_properties(dev06.source.${file} PROPERTIES LABELS dev06)
+    endforeach()
+endif()

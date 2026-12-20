@@ -6,6 +6,7 @@
 struct ward_snapshot {
     ward_ctx_t *owner;
     uint64_t generation;
+    ward_loader_t provider;
     size_t readers, bytes;
     ward_resource_t entries[WARD_DICT_MAX];
 };

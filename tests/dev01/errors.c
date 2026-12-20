@@ -30,10 +30,12 @@ int main(void)
         WARD_CHECK(ward_err_from_errno(cases[i].number) == cases[i].code);
     }
     static const char *const names[] = {
-        "OK",        "INVALID",        "EMBEDDED_NUL", "OVERFLOW",       "TOO_LARGE", "NOMEM",
-        "NOENT",     "PERM",           "TRUST",        "CONCURRENT_MOD", "IO",        "NOSPC",
-        "UNCERTAIN", "ENTROPY",        "SINK",         "INTERNAL",       "BUSY",      "UNAVAILABLE",
-        "CONFIG",    "RESOURCE_LIMIT", "INVALID_UTF8", "CORRUPT",
+        "OK",           "INVALID",        "EMBEDDED_NUL", "OVERFLOW",
+        "TOO_LARGE",    "NOMEM",          "NOENT",        "PERM",
+        "TRUST",        "CONCURRENT_MOD", "IO",           "NOSPC",
+        "UNCERTAIN",    "ENTROPY",        "SINK",         "INTERNAL",
+        "BUSY",         "UNAVAILABLE",    "CONFIG",       "RESOURCE_LIMIT",
+        "INVALID_UTF8", "CORRUPT",        "INPUT_LIMIT",  "CONTEXT_REQUIRED",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
         WARD_CHECK(strcmp(ward_err_name((ward_err_t)i), names[i]) == 0);

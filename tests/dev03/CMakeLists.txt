@@ -4,7 +4,11 @@ function(engine_test group name)
     ward_apply_flags(${group}_${name})
     target_include_directories(${group}_${name} PRIVATE ../harness
         "${PROJECT_SOURCE_DIR}/src/common" "${PROJECT_SOURCE_DIR}/src/wardlib")
-    target_link_libraries(${group}_${name} PRIVATE dev03_engine Threads::Threads)
+    set(library dev03_engine)
+    if(ARGC GREATER 2)
+        set(library "${ARGV2}")
+    endif()
+    target_link_libraries(${group}_${name} PRIVATE ${library} Threads::Threads)
     add_test(NAME ${group}.${name} COMMAND ${group}_${name})
     set_tests_properties(${group}.${name} PROPERTIES LABELS ${group} TIMEOUT 30
         ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/${name}-%m.profraw")
