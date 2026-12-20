@@ -9,3 +9,13 @@ foreach(file IN ITEMS engine.h internal.h settings.def ${engine_sources})
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/${file}" -P "${PROJECT_SOURCE_DIR}/cmake/check_source.cmake")
     set_tests_properties(dev03.source.${file} PROPERTIES LABELS dev03)
 endforeach()
+
+if(WARD_DEV04_PREVIEW)
+    set(dev04_sources text.h utf8.c basic.c result.c)
+    target_sources(dev03_engine PRIVATE ${dev04_sources})
+    foreach(file IN LISTS dev04_sources)
+        add_test(NAME dev04.source.${file} COMMAND "${CMAKE_COMMAND}"
+            "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/${file}" -P "${PROJECT_SOURCE_DIR}/cmake/check_source.cmake")
+        set_tests_properties(dev04.source.${file} PROPERTIES LABELS dev04)
+    endforeach()
+endif()

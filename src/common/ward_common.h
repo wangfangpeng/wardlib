@@ -25,7 +25,8 @@ typedef enum {
     WARD_BUSY,
     WARD_UNAVAILABLE,
     WARD_CONFIG,
-    WARD_RESOURCE_LIMIT
+    WARD_RESOURCE_LIMIT,
+    WARD_INVALID_UTF8
 } ward_err_t;
 
 typedef struct {

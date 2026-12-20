@@ -67,6 +67,7 @@ const char *ward_err_name(ward_err_t code)
         [WARD_UNAVAILABLE] = "UNAVAILABLE",
         [WARD_CONFIG] = "CONFIG",
         [WARD_RESOURCE_LIMIT] = "RESOURCE_LIMIT",
+        [WARD_INVALID_UTF8] = "INVALID_UTF8",
     };
     if ((unsigned)code >= sizeof(names) / sizeof(names[0])) {
         return "INTERNAL";

@@ -1,5 +1,7 @@
 # wardlib 开发计划
 
+[DEV-04 字符与基础规则](./reviews/dev-04.md) 仅用于 HOST 预览，前序批次随本批启用。
+
 [DEV-03 原生策略与快照](./reviews/dev-03.md) 仅用于 HOST 预览，前序批次随本批启用。
 
 **公共层基线 · DEV-02 宿主候选**　基线 `3ae1969`，依据 [SRS v1.7](../requirements_specification.md)、[架构 v0.2](../architecture_design.md)与[详细设计 v0.1](../design/framework.md)。
