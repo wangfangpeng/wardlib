@@ -25,6 +25,16 @@
 | `-DWARD_DEV07_PREVIEW=ON` | [DEV-07 评分与生成](./docs/development/reviews/dev-07.md) |
 | `-DWARD_DEV08_PREVIEW=ON` | [DEV-08 兼容预览](./docs/development/reviews/dev-08.md) |
 
+[兼容层源码](./src/wardlib/compat/) 与[命令行源码](./src/tools/) 随 DEV-08 启用。进入可信工作区后可一次验证整个阶段一预览。
+
+```sh
+cmake -S . -B build/host -DWARD_DEV08_PREVIEW=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/host --parallel 4
+ctest --test-dir build/host --no-tests=error --output-on-failure
+```
+
+[DEV-09 宿主集成](./docs/development/reviews/dev-09.md) 另提供八组开关与链接验证。所有词库夹具只含合成数据，不能用于产品。调用 `ward-check --compat-cracklib` 会向标准输出回显明文。
+
 默认构建运行 **DEV-00 工程检查**。A1～A4 签署期间，可在独立的 HOST 构建目录启用 `-DWARD_DEV01_PREVIEW=ON`，验证 [DEV-01 公共层 C01～C04](./docs/development/reviews/dev-01.md)。启用 `-DWARD_DEV02_PREVIEW=ON` 可一次构建两批，增加 [DEV-02 文件、随机源和审计 C05～C09](./docs/development/reviews/dev-02.md)。阶段一尚未正式放行，没有可安装的认证库、命令或公开头文件。
 
 在 macOS 或 Linux 宿主使用 CMake 3.20 及以上、Clang 或 GCC 和 Make，在仓库根目录执行以下命令。

@@ -1,0 +1,10 @@
+prefix=@WARD_PC_PREFIX@
+libdir=${prefix}/@WARD_PC_LIBDIR@
+includedir=${prefix}/include
+
+Name: pwquality
+Description: wardlib password quality compatibility interface
+Version: @WARD_PC_VERSION@
+Requires.private: libward
+Libs: -L${libdir} -lpwquality
+Cflags: -I${includedir}

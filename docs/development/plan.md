@@ -1,5 +1,7 @@
 # wardlib 开发计划
 
+[DEV-09 阶段一宿主集成](./reviews/dev-09.md) 已完成宿主组合验证。产品交付取决于门禁 A、适用的 B 项和目标板证据。
+
 [DEV-08 兼容预览](./reviews/dev-08.md) 仅用于 HOST 预览，前序批次随本批启用。
 
 [DEV-07 评分与生成](./reviews/dev-07.md) 仅用于 HOST 预览，前序批次随本批启用。
@@ -46,7 +48,7 @@ DEV-00 已验证宿主工程。首个产品批次 DEV-01 正式启动仍以 SRS 
 | DEV-08 | `libcrack`、`libpwquality`、`ward-check` 及交付元数据 | 分别核对三项与九项接口、四种适配组合、头与符号、CLI 及批准差异 |
 | DEV-09 | 阶段一集成与交付判断 | 汇总 TST-01～04、08 和 AT-11、12、16～19、22 的适用子项，逐项关联目标板证据 |
 
-基础联调前核对 FILE、RAND、STR、MATCH、THR 接口子集。兼容层联调前确认 `getuid` 与 `getpwuid_r`。阶段一中期补签 B2，AT-16 正式采样前签署 B1、B7 的性能项。账号事务、PAM 和可选 IPMI 各按 SRS §9 另行进入详设与实现。
+基础联调前核对 FILE、RAND、STR、MATCH、THR 接口子集。兼容层联调前确认 `getuid` 与 `getpwuid_r`。B2 按[产品决定](../architecture_decisions.md)保留两条路径，等待业务与安全团队联合决定。AT-16 正式采样前签署 B1、B7 的性能项。账号事务、PAM 和可选 IPMI 各按 SRS §9 另行进入详设与实现。
 
 ## 门禁 A 登记
 

@@ -22,22 +22,22 @@ adapter_test(settings quality)
 adapter_test(quality quality)
 adapter_test(facade crack)
 if(ENABLE_CRACKLIB_COMPAT)
-    add_executable(dev08_identity identity.c ../../src/compat/identity.c)
+    add_executable(dev08_identity identity.c ../../src/wardlib/compat/identity.c)
     ward_apply_flags(dev08_identity)
     target_compile_definitions(dev08_identity PRIVATE getpwuid_r=fake_uid)
-    target_include_directories(dev08_identity PRIVATE ../harness ../../src/wardlib ../../src/common ../../src/compat)
+    target_include_directories(dev08_identity PRIVATE ../harness ../../src/wardlib ../../src/common ../../src/wardlib/compat)
     target_link_libraries(dev08_identity PRIVATE dev01_common)
     add_test(NAME dev08.identity COMMAND dev08_identity)
     set_tests_properties(dev08.identity PROPERTIES LABELS dev08 TIMEOUT 30)
 endif()
 add_test(NAME dev08.cli COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:dev08_cli>"
-    "-DFIXTURE=${PROJECT_BINARY_DIR}/src/compat/fixtures/baseline.wdict"
+    "-DFIXTURE=${PROJECT_BINARY_DIR}/src/wardlib/compat/fixtures/baseline.wdict"
     "-DWITH_CRACK=${ENABLE_CRACKLIB_COMPAT}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake")
 set_tests_properties(dev08.cli PROPERTIES LABELS dev08 TIMEOUT 30
     ENVIRONMENT "LC_ALL=C;LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/cli-%m.profraw")
 
 if(ENABLE_CRACKLIB_COMPAT AND ENABLE_PWQUALITY_COMPAT)
-    set(adapter "${PROJECT_SOURCE_DIR}/src/compat")
+    set(adapter "${PROJECT_SOURCE_DIR}/src/wardlib/compat")
     add_library(dev08_injected OBJECT
         "${adapter}/identity.c" "${adapter}/crack.c" "${adapter}/legacy.c"
         "${adapter}/settings.c" "${adapter}/read.c" "${adapter}/diagnostic.c"
@@ -46,7 +46,7 @@ if(ENABLE_CRACKLIB_COMPAT AND ENABLE_PWQUALITY_COMPAT)
         getpwuid_r=simulated_uid getpwnam_r=simulated_name
         ward_memzero=simulated_wipe ward_rand_bytes=simulated_random
         ward_dictionary_find=simulated_find malloc=simulated_malloc strdup=simulated_copy
-        WARD_Q_CONFIG="empty/absent" WARD_COMPAT_DICTIONARY="${PROJECT_BINARY_DIR}/src/compat/fixtures/baseline.wdict")
+        WARD_Q_CONFIG="empty/absent" WARD_COMPAT_DICTIONARY="${PROJECT_BINARY_DIR}/src/wardlib/compat/fixtures/baseline.wdict")
     if(APPLE)
         target_compile_definitions(dev08_injected PRIVATE _DARWIN_C_SOURCE)
     endif()
@@ -62,3 +62,7 @@ if(ENABLE_CRACKLIB_COMPAT AND ENABLE_PWQUALITY_COMPAT)
     set_tests_properties(dev08.faults PROPERTIES LABELS dev08 TIMEOUT 30
         ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/faults-%m.profraw")
 endif()
+
+add_test(NAME dev08.metadata COMMAND "${CMAKE_COMMAND}"
+    "-DWITH_QUALITY=${ENABLE_PWQUALITY_COMPAT}" -P "${PROJECT_SOURCE_DIR}/tests/dev09/metadata.cmake")
+set_tests_properties(dev08.metadata PROPERTIES LABELS dev08)

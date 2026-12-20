@@ -19,7 +19,7 @@ ctest --test-dir build/dev08 --output-on-failure --no-tests=error
 
 ## DEV-08A　Q01～06、Q09
 
-[配置接口](../../../src/compat/include/pwquality.h) · [设置](../../../src/compat/settings.c) · [分片读取](../../../src/compat/read.c) · [错误文本](../../../src/compat/diagnostic.c) · [测试](../../../tests/dev08/settings.c)
+[配置接口](../../../src/wardlib/compat/include/pwquality.h) · [设置](../../../src/wardlib/compat/settings.c) · [分片读取](../../../src/wardlib/compat/read.c) · [错误文本](../../../src/wardlib/compat/diagnostic.c) · [测试](../../../tests/dev08/settings.c)
 
 - 各实例独立，先按字节序读取分片再读取主文件。保留每项最后一次写入的文件名、行号和顺序。错误前已生效的修改会保留。辅助错误只消费一次。显式路径拒绝空段、点段、软链和不可信目录。默认目标为 Linux 的 `/etc/security/pwquality.conf`。Apple 使用对应的物理路径，避免跟随系统软链。
 - 按两种独立链接方式比较 79 行设置及文案、11 行配置和 16 行数值及缺省路径探针，106 行相同。另测零容量，原版可返回未写入的调用者指针，候选在有详情时返回线程私有文本。该项及路径限制单独登记，未批准为产品差异。
@@ -28,7 +28,7 @@ ctest --test-dir build/dev08 --output-on-failure --no-tests=error
 
 ### DEV-08B　K01～03 与合成词库
 
-[入口](../../../src/compat/crack.c) · [当前用户](../../../src/compat/identity.c) · [兼容规则](../../../src/compat/legacy.c) · [词表](../../../tests/dev08/words.txt)
+[入口](../../../src/wardlib/compat/crack.c) · [当前用户](../../../src/wardlib/compat/identity.c) · [兼容规则](../../../src/wardlib/compat/legacy.c) · [词表](../../../tests/dev08/words.txt)
 
 - 词表为本项目自建的 10 个合成词，SHA-256 为 `cba8f3061557b07f43220556ad055fc76ef9701b2d55f2e8117715ae7dbc8113`。分别用原版 cracklib-packer 与本项目 ward-pack 生成词库。预览默认路径指向专有构建目录中的合成词库。预览映射仅识别 `/usr/share/cracklib/pw_dict` 和显式受管的 `.wdict`，没有设备路径批准记录。
 - K03 的返回值可以直接用于 K01 和 K02。K01 用实际 UID 查询，ERANGE 时在 1024～16384 字节内扩容，平台错误明确拒绝。K02 使用显式用户名，GECOS 可空。返回文案均为只读常量。每次重新验证指定文件，不维护全局路径缓存。
@@ -39,7 +39,7 @@ Antigravity 复核 Apple 路径修正和 K01～03 后同意本批 HOST 提交。
 
 ### DEV-08C　Q07、Q08 和命令行
 
-[检查](../../../src/compat/quality.c) · [兼容评分](../../../src/compat/rating.c) · [生成](../../../src/compat/random.c) · [命令行](../../../src/tools/ward-check.c)
+[检查](../../../src/wardlib/compat/quality.c) · [兼容评分](../../../src/wardlib/compat/rating.c) · [生成](../../../src/wardlib/compat/random.c) · [命令行](../../../src/tools/ward-check.c)
 
 **分值决定**　产品负责人要求与 libpwquality 1.4.5 对齐，未批准分值差异。第一轮以原生 v1 作对照时，1,217 次检查的判定与负错误码一致，670 次通过中 667 次分值不同。已删去临时复用路径。兼容评分单独统计字节、类别、不同字节数及相邻变化，按最短长度换算整数分值。原生评分继续采用独立的码点模型。
 
@@ -57,14 +57,14 @@ Antigravity 复核 Apple 路径修正和 K01～03 后同意本批 HOST 提交。
 ```sh
 set -eu
 work="$HOST/oracle"
-lib="$HOST/src/compat"
+lib="$HOST/src/wardlib/compat"
 mkdir -p "$work"
 for probe in abi score; do
     cc -std=c99 -Wall -Wextra -Werror -I"$REF/libpwquality-1.4.5/src" \
         -I"$REF/cracklib-2.9.11/lib" "tests/dev08/oracle/$probe.c" \
         "$REF/build-pw/src/.libs/libpwquality.a" "$REF/build-crack/lib/.libs/libcrack.a" \
         -o "$work/$probe.ref"
-    cc -std=c99 -Wall -Wextra -Werror -Isrc/compat/include \
+    cc -std=c99 -Wall -Wextra -Werror -I"$lib/headers/crack" -I"$lib/headers/quality" \
         "tests/dev08/oracle/$probe.c" "$lib/libdev08_quality_SHARED.dylib" \
         "$lib/libdev08_crack_SHARED.dylib" -Wl,-rpath,"$lib" -o "$work/$probe.preview"
 done

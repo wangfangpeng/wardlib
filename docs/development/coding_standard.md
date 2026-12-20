@@ -64,3 +64,9 @@ cmake --build "build/target-$WARD_CPU" --verbose
 ```
 
 TARGET 仅编译和链接，不在宿主直接执行。宿主 `ward-pack` 以后由独立的 HOST 构建树提供。交叉编译成功、目标板运行和自研 OS 验收分别留证。
+
+## 阶段一兼容与集成夹具
+
+DEV-08 在构建目录按适配器隔离客户端头。预览目标名保留 dev08 前缀，不安装。仅在启用两个适配器的测试构建内编译独立故障注入对象。Apple 平台在需要文件及账号声明的单元中启用 `_DARWIN_C_SOURCE`，Linux 行为待验。Q09 使用 C11 线程私有缓冲，客户程序可用 C99。
+
+运行 `python3 tests/dev09/host.py` 复核八组开关和导出符号。宿主使用 Python 3.9.6、系统 nm、CMake/CTest 4.5.1 及 Apple Clang。保持构建根及祖先可信，避免组写、其他用户写和软链跳转。输出记录保存在每次新建的 build 子目录。元数据模板只做内存渲染检查，不能替代 pkg-config 链接探测。
