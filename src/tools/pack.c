@@ -59,8 +59,11 @@ static ward_err_t collect(const ward_text_t *inputs, size_t count, size_t minimu
                 stats->long_words++;
             else if (points < minimum)
                 stats->short_words++;
-            else
+            else {
+                if (used >= stats->lines)
+                    return WARD_INTERNAL;
                 list[used++] = word;
+            }
         }
     }
     if (!used)

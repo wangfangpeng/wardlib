@@ -1,6 +1,9 @@
 #include "probe.h"
 #include "ward_test.h"
 
+/* Compiler-only probes. cppcheck does not model -U followed by -D,
+ * optimization flags or the compiler's strict dialect macros. */
+#ifndef WARD_CPPCHECK_MODEL
 #if __STDC_VERSION__ != EXPECTED_STANDARD || !defined(__STRICT_ANSI__)
 #error Unexpected C dialect
 #endif
@@ -11,6 +14,7 @@
 #endif
 #elif defined(__OPTIMIZE__) || _FORTIFY_SOURCE != 0
 #error Expected unoptimized Debug
+#endif
 #endif
 
 int main(void)

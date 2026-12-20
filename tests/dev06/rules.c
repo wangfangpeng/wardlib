@@ -122,7 +122,10 @@ int main(void)
                               {"abc", RAW | FOLD, 0, 0, 0, WARD_OK, 1, 1}};
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         if (exercise(dir, cases[i])) {
-            fprintf(stderr, "case %zu\n", i);
+            char label[48];
+            int count = snprintf(label, sizeof(label), "case %zu\n", i);
+            if (count > 0 && (size_t)count < sizeof(label))
+                fputs(label, stderr);
             return 1;
         }
     }

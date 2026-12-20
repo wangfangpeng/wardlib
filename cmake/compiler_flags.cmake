@@ -55,6 +55,12 @@ elseif(WARD_ENABLE_COVERAGE)
 elseif(WARD_ENABLE_STATIC_ANALYSIS)
     ward_tool(WARD_STATIC_ANALYZER clang-tidy)
     ward_tool(WARD_CPPCHECK cppcheck)
+    # cppcheck does not inherit the compiler's predefined OS macros.
+    if(APPLE)
+        set(ward_cpp_platform -D__APPLE__=1)
+    else()
+        set(ward_cpp_platform -D__linux__=1)
+    endif()
 endif()
 
 function(ward_apply_flags target)
@@ -67,8 +73,9 @@ function(ward_apply_flags target)
         target_link_options(${target} PRIVATE ${ward_link})
     endif()
     if(WARD_ENABLE_STATIC_ANALYSIS)
+        get_target_property(ward_std ${target} C_STANDARD)
         set_target_properties(${target} PROPERTIES
-            C_CLANG_TIDY "${WARD_STATIC_ANALYZER};--warnings-as-errors=*"
-            C_CPPCHECK "${WARD_CPPCHECK};--error-exitcode=1;--enable=warning,portability")
+            C_CLANG_TIDY "${WARD_STATIC_ANALYZER};--checks=clang-analyzer-*;--warnings-as-errors=*"
+            C_CPPCHECK "${WARD_CPPCHECK};${ward_cpp_platform};-DWARD_CPPCHECK_MODEL=1;--std=c${ward_std};--error-exitcode=1;--enable=warning,portability")
     endif()
 endfunction()

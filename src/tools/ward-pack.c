@@ -88,7 +88,7 @@ static ward_err_t compile_files(const char *output, char **paths, size_t count)
     if (close(dst.fd) && !e)
         e = WARD_UNCERTAIN;
     if (result.cleanup_errno)
-        fprintf(stderr, "ward-pack: cleanup required\n");
+        fputs("ward-pack: cleanup required\n", stderr);
     if (!e)
         printf("version=1 inputs=%zu lines=%zu short=%zu long=%zu duplicates=%zu words=%zu "
                "blocks=%zu bytes=%zu\n",
@@ -101,11 +101,14 @@ static ward_err_t compile_files(const char *output, char **paths, size_t count)
 int main(int argc, char **argv)
 {
     if (argc < 4 || argc > 3 + PACK_SOURCES || strcmp(argv[1], "-o")) {
-        fprintf(stderr, "usage: ward-pack -o OUT INPUT...\n");
+        fputs("usage: ward-pack -o OUT INPUT...\n", stderr);
         return 2;
     }
     ward_err_t e = compile_files(argv[2], argv + 3, (size_t)argc - 3u);
-    if (e)
-        fprintf(stderr, "ward-pack: %s\n", ward_err_name(e));
+    if (e) {
+        fputs("ward-pack: ", stderr);
+        fputs(ward_err_name(e), stderr);
+        fputc('\n', stderr);
+    }
     return e == WARD_OK ? 0 : e == WARD_UNCERTAIN ? 3 : 1;
 }

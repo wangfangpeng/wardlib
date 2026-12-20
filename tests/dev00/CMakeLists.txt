@@ -9,10 +9,10 @@ endforeach()
 
 function(dev00_client target standard revision)
     add_executable(${target} main.c)
+    set_property(TARGET ${target} PROPERTY C_STANDARD ${standard})
     ward_apply_flags(${target})
     target_link_libraries(${target} PRIVATE dev00_bridge)
     target_include_directories(${target} PRIVATE ../harness)
-    set_property(TARGET ${target} PROPERTY C_STANDARD ${standard})
     target_compile_definitions(${target} PRIVATE EXPECTED_STANDARD=${revision}
         EXPECT_FORTIFY=$<NOT:$<CONFIG:Debug>>)
 endfunction()

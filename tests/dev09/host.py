@@ -85,7 +85,7 @@ def main():
                  f"-DENABLE_PAM_DLOPEN={ON[shared]}"],
                 ["cmake", "--build", build, "--parallel", "4"],
                 ["ctest", "--test-dir", build, "--no-tests=error", "--output-on-failure",
-                 "-R", r"^(dev08\.|no_products$)"],
+                 "-R", r"^(dev0[89]\.|no_products$)"],
             ]:
                 subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
         lib = build / "src" / "wardlib" / "compat"

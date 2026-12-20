@@ -24,6 +24,8 @@ int main(void)
     WARD_CHECK(ward_basic(NULL, (ward_text_t){"", 0}, (ward_channel_t){0}, &f) == WARD_INVALID);
     WARD_CHECK(!ward_basic(&p, (ward_text_t){"a", 1}, (ward_channel_t){0}, &f) &&
                f.reason == WARD_TOO_SHORT && f.parameter == 8);
+    /* Deliberately exercise the unknown-reason fallback. */
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     WARD_CHECK(!strcmp(ward_reason_message((ward_reason_t)-1, 1), "原因未知"));
     CHECK("", WARD_TOO_SHORT);
     CHECK("aB!x4Z.", WARD_TOO_SHORT);
@@ -94,6 +96,8 @@ int main(void)
     for (int i = 0; i < WARD_REASON_COUNT; i++)
         WARD_CHECK(strcmp(ward_reason_message((ward_reason_t)i, 0),
                           ward_reason_message((ward_reason_t)i, 1)) != 0);
+    /* Deliberately exercise the unknown-reason fallback. */
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     WARD_CHECK(!strcmp(ward_reason_message((ward_reason_t)-1, 0), "Unknown reason"));
     return 0;
 }

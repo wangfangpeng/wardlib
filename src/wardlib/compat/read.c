@@ -1,5 +1,6 @@
 #include "quality.h"
 #include "paths.h"
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -73,8 +74,15 @@ static int read_one(pwquality_settings_t *s, ward_dir_t dir, ward_leaf_t name, s
         remaining -= step;
         next += step;
     }
-    if (ward_free_zero(&blob.block) && !code)
-        code = PWQ_ERROR_FATAL_FAILURE;
+    if (ward_free_zero(&blob.block)) {
+        /* A failed wipe leaves ownership here. Preserve any parse error. */
+        volatile unsigned char *p = blob.block.data;
+        for (size_t i = 0; i < blob.block.capacity; i++)
+            p[i] = 0;
+        free(blob.block.data);
+        if (!code)
+            code = PWQ_ERROR_FATAL_FAILURE;
+    }
     return code;
 }
 

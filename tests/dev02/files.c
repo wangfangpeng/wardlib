@@ -99,9 +99,8 @@ static int fragments(ward_dir_t dir)
 
 static int multi_chunk(ward_dir_t dir)
 {
-    const size_t length = 65537;
-    unsigned char *data = malloc(length);
-    WARD_CHECK(data != NULL);
+    static unsigned char data[65537];
+    const size_t length = sizeof(data);
     memset(data, 0xa5, length);
     data[length - 1] = 0x7e;
     ward_publish_t opt = {NULL, getegid(), 0600};
@@ -112,7 +111,6 @@ static int multi_chunk(ward_dir_t dir)
     WARD_CHECK(b.length == length && b.block.capacity == length + 1);
     WARD_CHECK(memcmp(b.block.data, data, length) == 0 &&
                ((unsigned char *)b.block.data)[length] == 0);
-    free(data);
     WARD_CHECK(ward_free_zero(&b.block) == WARD_OK && unlinkat(dir.fd, "big", 0) == 0);
     return 0;
 }

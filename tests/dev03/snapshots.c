@@ -45,7 +45,8 @@ static ward_err_t provider(void *arg, ward_leaf_t name, size_t budget, size_t ca
         return WARD_NOMEM;
     *o = (object){f, f->gen};
     f->obtained++;
-    *out = (ward_resource_t){o, sizeof(*o), 1, drop};
+    *out = (ward_resource_t){NULL, sizeof(*o), 1, drop};
+    out->object = o;
     return WARD_OK;
 }
 static int check_view(const ward_snapshot_t *view, int gen)

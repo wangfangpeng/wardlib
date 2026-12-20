@@ -13,7 +13,8 @@ static ward_err_t load(void *arg, ward_leaf_t name, size_t space, size_t limit,
     if (!v)
         return WARD_NOMEM;
     *v = *(const uint64_t *)arg;
-    *out = (ward_resource_t){v, sizeof(*v), 1, free};
+    *out = (ward_resource_t){NULL, sizeof(*v), 1, free};
+    out->object = v;
     return WARD_OK;
 }
 
