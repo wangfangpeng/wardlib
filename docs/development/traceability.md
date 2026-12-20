@@ -1,5 +1,7 @@
 # 从功能需求到开发批次
 
+[DEV-08 兼容预览](./reviews/dev-08.md) 关联 FR-W-13、Q01～06、Q09，验证入口为 `tests/dev08/`。
+
 [DEV-07 评分与生成](./reviews/dev-07.md) 关联 FR-W-09、10、V13、V14、AT-18，验证入口为 `tests/dev07/`。
 
 [DEV-06 原生检查](./reviews/dev-06.md) 关联 FR-W-04～08、16，验证入口为 `tests/dev06/`。
