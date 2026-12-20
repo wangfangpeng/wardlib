@@ -68,11 +68,23 @@ static ward_err_t compile_files(const char *output, char **paths, size_t count)
     ward_pack_stats_t stats = {0};
     if (!e)
         e = ward_pack_build(inputs, count, 3, WARD_DEFAULT_FILE, &image, &stats);
-    for (size_t i = 0; i < count; i++)
-        free(buffers[i].block.data);
+    for (size_t i = 0; i < count; i++) {
+        ward_block_t *block = &buffers[i].block;
+        ward_err_t wipe = ward_free_zero(block);
+        if (wipe) {
+            volatile unsigned char *bytes = block->data;
+            for (size_t j = 0; j < block->capacity; j++)
+                bytes[j] = 0;
+            free(block->data);
+            if (!e)
+                e = wipe;
+        }
+    }
     ward_publish_result_t result = {0};
     if (!e)
         e = ward_fs_atomic_write(dst, target, image.data, image.capacity, plan, &result);
+    if (result.state == WARD_VERIFY)
+        e = WARD_UNCERTAIN;
     if (close(dst.fd) && !e)
         e = WARD_UNCERTAIN;
     if (result.cleanup_errno)

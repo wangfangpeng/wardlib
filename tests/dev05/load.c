@@ -44,6 +44,23 @@ int main(void)
     WARD_CHECK(dir.fd >= 0 && !publish(dir, "alpha", 0));
     ward_leaf_t name = {"data", 4};
     ward_resource_t resource;
+    WARD_CHECK(ward_dictionary_load(&dir, name, 1, 50, NULL) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_load(NULL, name, 1, 50, &resource) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_load(&dir, name, 1, WARD_GROUP_BYTES + 1, &resource) ==
+               WARD_INVALID);
+    WARD_CHECK(ward_dictionary_load(&dir, (ward_leaf_t){"ghost", 5}, 5000, 5000, &resource) ==
+               WARD_NOENT);
+    int empty = openat(dir.fd, "empty", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    WARD_CHECK(empty >= 0 && !close(empty));
+    WARD_CHECK(ward_dictionary_load(&dir, (ward_leaf_t){"empty", 5}, 5000, 5000, &resource) ==
+               WARD_CORRUPT);
+    WARD_CHECK(!unlinkat(dir.fd, "empty", 0));
+    WARD_CHECK(!ward_dictionary_load(&dir, name, 5000, 5000, &resource));
+    size_t charge = resource.bytes;
+    resource.release(resource.object);
+    WARD_CHECK(ward_dictionary_load(&dir, name, charge - 1, 5000, &resource) == WARD_BUSY);
+    WARD_CHECK(!ward_dictionary_load(&dir, name, charge, 5000, &resource));
+    resource.release(resource.object);
     WARD_CHECK(ward_dictionary_load(&dir, name, 1, 3000, &resource) == WARD_BUSY &&
                !resource.object);
     WARD_CHECK(ward_dictionary_load(&dir, name, 5000, 20, &resource) == WARD_RESOURCE_LIMIT);

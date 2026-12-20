@@ -20,6 +20,6 @@ int exercise_load(void);
 int main(void)
 {
     WARD_CHECK(!exercise_load());
-    WARD_CHECK(calls == 3);
+    WARD_CHECK(calls == 6);
     return 0;
 }

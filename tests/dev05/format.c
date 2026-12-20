@@ -20,6 +20,31 @@ static int invalid(void)
                !block.data);
     WARD_CHECK(!ward_pack_build(&a, 1, 3, 2136, &block, &stats) && block.capacity == 2136);
     unsigned char bytes[2144] = {0};
+    WARD_CHECK(ward_dictionary_open(block.data, 2136, NULL) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_open(NULL, 0, &d) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_open(block.data, SIZE_MAX, &d) == WARD_RESOURCE_LIMIT);
+    int found;
+    WARD_CHECK(ward_dictionary_find(NULL, a, 0, 0, &found) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_find(&d, a, 0, 0, &found) == WARD_INVALID);
+    WARD_CHECK(!ward_dictionary_open(block.data, 2136, &d));
+    WARD_CHECK(ward_dictionary_find(&d, a, 0, 0, NULL) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_find(&d, a, 0, 2, &found) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_find(&d, a, 2, 0, &found) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_find(&d, (ward_text_t){"", 0}, 0, 0, &found) == WARD_INVALID);
+    WARD_CHECK(ward_dictionary_find(&d, (ward_text_t){"\xff", 1}, 0, 0, &found) ==
+               WARD_INVALID_UTF8);
+    const size_t bad[][2] = {{20, 0},   {28, 0},   {28, 4},   {2116, 1}, {2116, 4},
+                             {2116, 6}, {2122, 0}, {2129, 0}, {2129, 4}, {2131, 0}};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        memcpy(bytes, block.data, 2136);
+        bytes[bad[i][0]] = (unsigned char)bad[i][1];
+        seal(bytes, 2136);
+        WARD_CHECK(ward_dictionary_open(bytes, 2136, &d) == WARD_CORRUPT);
+    }
+    memcpy(bytes, block.data, 2136);
+    bytes[68 + 97 * 8] = 0;
+    seal(bytes, 2136);
+    WARD_CHECK(ward_dictionary_open(bytes, 2136, &d) == WARD_CORRUPT);
     for (size_t n = 0; n < 2136; n++)
         WARD_CHECK(ward_dictionary_open(block.data, n, &d) == WARD_CORRUPT && !d.data);
     memcpy(bytes, block.data, 2136);
@@ -55,6 +80,26 @@ static int invalid(void)
     WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, &block, &stats) == WARD_EMBEDDED_NUL && !block.data);
     a = (ward_text_t){"\xff", 1};
     WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, &block, &stats) == WARD_INVALID_UTF8);
+    WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, NULL, &stats) == WARD_INVALID);
+    WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, &block, NULL) == WARD_INVALID);
+    WARD_CHECK(ward_pack_build(NULL, 1, 3, 3000, &block, &stats) == WARD_INVALID);
+    WARD_CHECK(ward_pack_build(&a, 0, 3, 3000, &block, &stats) == WARD_INVALID);
+    WARD_CHECK(ward_pack_build(&a, 1, 0, 3000, &block, &stats) == WARD_INVALID);
+    WARD_CHECK(ward_pack_build(&a, 1, 129, 3000, &block, &stats) == WARD_INVALID);
+    WARD_CHECK(ward_pack_build(&a, PACK_SOURCES + 1, 3, 3000, &block, &stats) ==
+               WARD_RESOURCE_LIMIT);
+    WARD_CHECK(ward_pack_build(&a, 1, 3, WARD_GROUP_BYTES + 1, &block, &stats) ==
+               WARD_RESOURCE_LIMIT);
+    a = (ward_text_t){0};
+    WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, &block, &stats) == WARD_INVALID);
+    a = (ward_text_t){"", 0};
+    WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, &block, &stats) == WARD_INVALID);
+    char *lines = malloc(PACK_LINES + 1);
+    WARD_CHECK(lines);
+    memset(lines, '\n', PACK_LINES + 1);
+    a = (ward_text_t){lines, PACK_LINES + 1};
+    WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, &block, &stats) == WARD_RESOURCE_LIMIT);
+    free(lines);
     a = (ward_text_t){"only", SIZE_MAX};
     WARD_CHECK(ward_pack_build(&a, 1, 3, 3000, &block, &stats) == WARD_RESOURCE_LIMIT);
     return 0;
