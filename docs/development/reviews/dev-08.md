@@ -36,3 +36,46 @@ ctest --test-dir build/dev08 --output-on-failure --no-tests=error
 - `e88fe2c7` 在三种常规构建各 135/135，ASan 99/99、UBSan 98/98、TSan 和覆盖率各 97/97。通过样本不证明所有派生规则、缺参及系统用户数据库行为与上游相同。
 
 Antigravity 复核 Apple 路径修正和 K01～03 后同意本批 HOST 提交。正式词库、用户缺参和未命中、长输入以及其他派生规则仍需按 AT-22 验证。
+
+### DEV-08C　Q07、Q08 和命令行
+
+[检查](../../../src/compat/quality.c) · [兼容评分](../../../src/compat/rating.c) · [生成](../../../src/compat/random.c) · [命令行](../../../src/tools/ward-check.c)
+
+**分值决定**　产品负责人要求与 libpwquality 1.4.5 对齐，未批准分值差异。第一轮以原生 v1 作对照时，1,217 次检查的判定与负错误码一致，670 次通过中 667 次分值不同。已删去临时复用路径。兼容评分单独统计字节、类别、不同字节数及相邻变化，按最短长度换算整数分值。原生评分继续采用独立的码点模型。
+
+- 修订后同一组 1,217 次检查的结果及分值逐项相同。另用 [score.c](../../../tests/dev08/oracle/score.c) 在两种头文件和库上分别构建，按 [compare.py](../../../tests/dev08/oracle/compare.py) 的五组字符集生成 3,000 个合成样例，各取 6～12 七个 minlen。18,828 次通过与 2,172 次拒绝均一致。两个集合分别计数，不能当作互不相交的唯一样例数。
+- 检查按辅助错误约定返回状态与文案。结果 0 为成功。生成在边界处钳制请求，使用公共随机源和相同兼容策略复验。55、56、256、257 等请求及三组最短长度共 27 次状态一致。缺失词库另测返回 -24，无部分输出。未宣称随机文本、长度分布或实际熵值与原版相同。
+- 原生命令只输出行号和脱敏结果。超长行排空，拒绝内嵌 NUL。显式 `--compat-cracklib` 会向标准输出回显输入，请勿用于真实凭据或日志。12 组兼容调用的标准输出、标准错误和退出码逐项相同，另以 4 组标记核对默认输出无回显。
+- 候选树 `0e122052` 的三种常规构建各 142/142，ASan 106/106、UBSan 105/105、TSan 和覆盖率各 104/104，关闭预览 40/40。一次 Debug 并行运行的八项前序测试超时，原样全组重跑通过。C99 编译、配置客户端、Clang 分析和格式检查通过。
+
+### 补充验证与复现
+
+[签名和常量](../../../tests/dev08/oracle/abi.c) 在两套环境中分别以 C99 和警告即错误方式构建，验证 12 个原型及 53 个常量。比较的是源码与公开数值契约，不代表系统二进制兼容。签名探针只打印常量名与数值，评分探针只读合成样例。
+
+在仓库根目录执行以下命令。先将 `REF` 指向前述隔离构建根，`HOST` 指向已启用两个兼容库的 Release 构建目录。此示例使用 Apple 宿主的动态库后缀和隔离构建的目录布局，不需要安装原版。
+
+```sh
+set -eu
+work="$HOST/oracle"
+lib="$HOST/src/compat"
+mkdir -p "$work"
+for probe in abi score; do
+    cc -std=c99 -Wall -Wextra -Werror -I"$REF/libpwquality-1.4.5/src" \
+        -I"$REF/cracklib-2.9.11/lib" "tests/dev08/oracle/$probe.c" \
+        "$REF/build-pw/src/.libs/libpwquality.a" "$REF/build-crack/lib/.libs/libcrack.a" \
+        -o "$work/$probe.ref"
+    cc -std=c99 -Wall -Wextra -Werror -Isrc/compat/include \
+        "tests/dev08/oracle/$probe.c" "$lib/libdev08_quality_SHARED.dylib" \
+        "$lib/libdev08_crack_SHARED.dylib" -Wl,-rpath,"$lib" -o "$work/$probe.preview"
+done
+"$work/abi.ref" > "$work/ref.txt"
+"$work/abi.preview" > "$work/preview.txt"
+diff -u "$work/ref.txt" "$work/preview.txt"
+python3 tests/dev08/oracle/compare.py "$work/score.ref" "$work/score.preview"
+```
+
+测试树 `4cf51153` 补入独立测试对象，注入分配、清零、随机源、用户查询和词库失败，测试专用符号不进入库。三种常规构建各 143/143，ASan 107/107、UBSan 106/106、TSan 及覆盖率各 105/105，关闭预览 40/40。对兼容实现和 ward-check 汇总 LLVM 行覆盖率 908/939（96.70%），分支 719/818（87.90%）。这是宿主合计，不代表单文件或目标板验收。Antigravity 同意本批测试提交。
+
+Q07 复审要求 GECOS 查询只使用成功返回的记录。查询层已有清零保证，调用方也改为独立初始化，仅在命中时读取并释放。缺少记录时继续执行禁用词检查。补齐 3、4 字符配置、缺记录、usersubstr 及评分内部参数防护后，Antigravity 确认关闭该项，同意 Q07、Q08 提交。修订后的 DEV-08 源码树 `06e968ba` Release 143/143，C99 编译、格式和静态分析通过。
+
+命令行与集成脚本经 Antigravity 独立终审，同意仅提交 HOST 预览。自动化联动曾因宿主长间隔超时，以上结论取自成功返回的复审记录。

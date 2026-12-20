@@ -70,6 +70,11 @@ WARD_Q_API int pwquality_read_config(pwquality_settings_t *settings, const char 
 WARD_Q_API int pwquality_set_option(pwquality_settings_t *settings, const char *option);
 WARD_Q_API int pwquality_set_int_value(pwquality_settings_t *settings, int key, int number);
 WARD_Q_API int pwquality_get_int_value(pwquality_settings_t *settings, int key, int *number);
+/* A negative error or a 0..100 score. A score of zero is a success. */
+WARD_Q_API int pwquality_check(pwquality_settings_t *settings, const char *value, const char *old,
+                               const char *user, void **detail);
+/* On success the caller wipes the result and frees it with free(). */
+WARD_Q_API int pwquality_generate(pwquality_settings_t *settings, int bits, char **result);
 /* Pass detail once with its matching status and then clear the caller's slot.
  * Use the returned pointer, which can refer to a literal. */
 WARD_Q_API const char *pwquality_strerror(char *buffer, size_t capacity, int status, void *detail);

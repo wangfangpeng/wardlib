@@ -14,6 +14,7 @@ struct pwquality_settings {
     size_t order;
     q_origin_t origin[Q_KEYS];
 };
+int q_rating(const char *value, size_t n, int minimum, unsigned classes);
 int q_assign(pwquality_settings_t *s, const char *name, size_t n, const char *value,
              const char *file, size_t line);
 int q_detail(void **result, int code, const char *text, unsigned bound);
