@@ -1,5 +1,7 @@
 # wardlib 开发计划
 
+[DEV-07 评分与生成](./reviews/dev-07.md) 仅用于 HOST 预览，前序批次随本批启用。
+
 [DEV-06 原生检查](./reviews/dev-06.md) 仅用于 HOST 预览，前序批次随本批启用。
 
 [DEV-05 词库与编译工具](./reviews/dev-05.md) 仅用于 HOST 预览，前序批次随本批启用。

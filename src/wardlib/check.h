@@ -28,6 +28,7 @@ typedef struct {
 ward_err_t ward_check(ward_ctx_t *ctx, const ward_input_t *input, ward_result_t *out);
 /* Internal reuse by scoring/generation. Hold one view throughout the call.
  * Counts are for private verification only. */
+ward_err_t ward_validate_context(const ward_policy_t *p, const ward_input_t *input);
 ward_err_t ward_check_view(const ward_snapshot_t *view, const ward_input_t *input,
                            ward_result_t *out, ward_counts_t *counts);
 ward_err_t ward_rule_dictionary(const ward_snapshot_t *view, ward_text_t value,

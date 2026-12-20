@@ -23,6 +23,7 @@
 | `WARD_DEV04_PREVIEW` | 默认 OFF。只允许 HOST 且 `BUILD_TESTING=ON`，包括前序各批。见[DEV-04 字符与基础规则](./reviews/dev-04.md) |
 | `WARD_DEV05_PREVIEW` | 默认 OFF。只允许 HOST 且 `BUILD_TESTING=ON`，包括前序各批。见[DEV-05 词库与编译工具](./reviews/dev-05.md) |
 | `WARD_DEV06_PREVIEW` | 默认 OFF。只允许 HOST 且 `BUILD_TESTING=ON`，包括前序各批。见[DEV-06 原生检查](./reviews/dev-06.md) |
+| `WARD_DEV07_PREVIEW` | 默认 OFF。只允许 HOST 且 `BUILD_TESTING=ON`，包括前序各批。见[DEV-07 评分与生成](./reviews/dev-07.md) |
 | `CMAKE_BUILD_TYPE` | 默认 `RelWithDebInfo`。它与 `Release` 使用 `-O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2`。`Debug` 用 `-O0 -g` 和显式等级 0，标为 NON_HARDENED。`WARD_REQUIRE_FORTIFY=ON` 拒绝 Debug 或显式 `-O0` |
 | FR-B-04 | `ENABLE_CRACKLIB_COMPAT`、`ENABLE_PWQUALITY_COMPAT`、`ENABLE_PAM_DLOPEN` 默认 ON。`ENABLE_IPMI_CRED`、`ENABLE_GSHADOW` 默认 OFF。`CLI_PROFILE` 可选 `core`、`standard`、`full`，默认 `core` |
 | 静态和共享 | `WARD_BUILD_SHARED` 与 `WARD_BUILD_STATIC` 默认均 ON，至少一项开启。启用动态 PAM 必须保留共享库。配置选择只描述未来产品，内部夹具始终测试两种链接 |

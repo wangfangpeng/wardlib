@@ -9,7 +9,7 @@ static ward_err_t validate(ward_text_t text)
     return e == WARD_TOO_LARGE ? WARD_INPUT_LIMIT : e;
 }
 
-static ward_err_t validate_context(const ward_policy_t *p, const ward_input_t *in)
+ward_err_t ward_validate_context(const ward_policy_t *p, const ward_input_t *in)
 {
     if ((in->flags & ~(unsigned)WARD_IN_NO_OLD_PW_CONTEXT) ||
         (in->badword_count && !in->badwords) || (unsigned)in->channel.printable_ascii > 1)
@@ -178,7 +178,7 @@ ward_err_t ward_check_view(const ward_snapshot_t *view, const ward_input_t *in, 
         return e;
     if (p->dictcheck && view->provider != ward_dictionary_load)
         return WARD_UNAVAILABLE;
-    e = validate_context(p, in);
+    e = ward_validate_context(p, in);
     if (e)
         return e;
     ward_finding_t f;
