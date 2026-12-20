@@ -8,11 +8,15 @@
 
 1. **公共层 `common`**：安全内存清零、恒定时间比较、原子持久化、审计回调。
 2. **第 1 层 `wardlib`**：口令安全引擎（单文件 `.wdict` 词库、多词库叠加、变形检测、策略与评分、`<crack.h>` / `<pwquality.h>` 兼容层）。
-3. **第 2 层 `libacct` + CLI（暂定名）**：统一账号与凭据事务内核（掉电原子写、依赖自研 C 库 `libcrypt` 与 `$sm3$`、失败锁定、历史口令、Linux 兼容 CLI 工具集）。
+3. **第 2 层 `libacct` + CLI**：统一账号与凭据事务内核（掉电原子写、依赖自研 C 库 `libcrypt` 与 `$sm3$`、失败锁定、历史口令、Linux 兼容 CLI 工具集）。
 4. **第 3 层 `ward-pam`（暂定名）**：嵌入式 PAM 框架（`libpam` + `libpam_misc`、静态内置核心模块 + `dlopen` 第三方 `.so` 双模式、统一审计）。
-5. **可选特性**：IPMI 凭据支持（默认关闭）。
+5. **可选特性**：IPMI 凭据扩展（首版标准镜像不交付，编译和运行均关闭）。
 
 ## 开发与验证
+
+**2026-12-20　阶段一宿主工程收尾。** `main` 收录 DEV-01～09 的私有源码和验证工具。按[产品决策 01～07](./docs/architecture_decisions.md)落实阶段一验收范围与账号层默认策略。预览默认关闭。A1～A4 联签、自研 OS 及目标板验收仍待完成，阶段二尚未启动。
+
+[收尾记录与复测方法](./docs/development/reviews/phase1-close.md) · [下阶段待办](./docs/development/plan.md) · [团队签署表](./docs/development/templates/gate-a-tracker.csv)
 
 [原生引擎源码](./src/wardlib/) 位于 `src/wardlib`。使用下表中的 CMake 开关启用对应批次及其全部前置实现。
 
@@ -40,12 +44,12 @@ ctest --test-dir build/host --no-tests=error --output-on-failure
 在 macOS 或 Linux 宿主使用 CMake 3.20 及以上、Clang 或 GCC 和 Make，在仓库根目录执行以下命令。
 
 ```sh
-cmake -S . -B build/host -G "Unix Makefiles" -DWARD_BUILD_ROLE=HOST
-cmake --build build/host
-ctest --test-dir build/host --no-tests=error --output-on-failure
+cmake -S . -B build/default -G "Unix Makefiles" -DWARD_BUILD_ROLE=HOST
+cmake --build build/default
+ctest --test-dir build/default --no-tests=error --output-on-failure
 ```
 
-- [门禁 A 已选方案、签署缺口与回填表](./docs/development/gate_a.md) · 四项产品选择均采用 A，工程签署待补
+- [门禁 A 已选方案、签署缺口与回填表](./docs/development/gate_a.md) · 12 月 19 日四项选择均采用 A，工程签署待补
 - [开发批次与门禁 A](./docs/development/plan.md) · [编码与构建规范](./docs/development/coding_standard.md) · [需求追踪](./docs/development/traceability.md)
 - [兼容差异登记](./docs/development/compatibility.md) · [测试报告](./docs/development/test_report.md) · [DEV-00 联合评审](./docs/development/reviews/dev-00.md)
 
@@ -61,7 +65,7 @@ ctest --test-dir build/host --no-tests=error --output-on-failure
 
 - [软件需求分析说明书（SRS v1.7 冻结候选稿）](./docs/requirements_specification.md)（对标 Linux-PAM 1.5.3、shadow 4.14.3、CrackLib 2.9.11、libpwquality 1.4.5）
 - [套件整体架构设计 v0.2](./docs/architecture_design.md)（认证框架、账号事务与工具、口令引擎、可选 IPMI 及迁移恢复）
-- [架构产品决策单](./docs/architecture_decisions.md)（D02、D06 均已选 A，其余 5 项待定）
+- [架构产品决策单](./docs/architecture_decisions.md)（含 12 月 20 日阶段过渡决策 01～07，D01/B2 由业务与安全团队联合决定）
 - [架构联合评审与验收追踪](./docs/architecture_review.md)（12 组审查意见、22 项专项验收及签署条件）
 - [SRS v1.6 联合技术评审报告](./docs/srs_v1.6_joint_review.md)（14 项建议已纳入 v1.7，逐项对照见需求文档第 10.2 节）
 - [SRS v1.5 复审报告](./docs/srs_v1.5_review.md)（报告中全部 16 项问题已在 v1.6 中修复）

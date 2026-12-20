@@ -4,6 +4,8 @@
 
 依据 [SRS v1.7 冻结候选稿](./requirements_specification.md) 设计。产品分支见[决策单](./architecture_decisions.md)，审查结论、需求追踪及工程放行条件见[评审记录](./architecture_review.md)。本文规定组件责任、数据归属和交互协议。私有路径、消息和内部接口均为设计提案，待对应阶段冻结。
 
+**2026-12-20 适用范围。** [阶段过渡决策 01～07](./architecture_decisions.md) 均选 A。第二层定名 `libacct`。新写入采用 SM3-crypt 5000 轮，持久失败锁采用保守计时，管理员重置执行强度与历史检查。参数、例外和联签条件见 [SRS §4.4、§11](./requirements_specification.md)。首版标准镜像不含 IPMI 凭据能力，相关设计保留供后续选配。Web 和 Redfish 的两条设计路径等候业务与安全团队联合决定，现阶段不启用代理。
+
 ## 1　系统边界与替代范围
 
 **应用继续使用 Linux 接口。PAM 决定认证流程，libacct 决定本地账号变更能否提交，wardlib 只判定口令质量。** 这样，串口登录、Web 改密、批量建号和可选 IPMI 共享账号状态，独立的强度检查仍可在无 PAM、无特权环境运行。

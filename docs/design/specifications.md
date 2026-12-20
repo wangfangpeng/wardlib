@@ -116,6 +116,8 @@
 
 ### IPMI 凭据
 
+按[本轮 07](../architecture_decisions.md)，首版标准镜像不交付该特性，编译和运行均关闭。保留以下规格供存量迁移及后续选配核对。
+
 [设计落点](../architecture_design.md)　·　阶段三·可选
 
 | 规格 | 级别 | 功能 | 必须保证的行为 | 验证入口 |
@@ -202,7 +204,7 @@
 | `SM3_CRYPT_ROUNDS` / `SHA_CRYPT_MIN_ROUNDS` | 5000 / 5000 | `PASS_WARN_AGE` | 7 |
 | `maxlen` | 128 个 Unicode 码点，另受 3.2.3.3 节通道限制 | 失败延时 | 2 秒 |
 
-来自 SRS §4.4。各值保留原签署状态。`lock_persist=yes` 由 U12 确定。阶段一策略经 A4 复核，算法归 B1，锁定归 B4，账号和 PAM 策略归 B5。兼容库默认值另见[接口与工具](./compatibility.md)。
+来自 SRS §4.4。[本轮 03～05](../architecture_decisions.md)已确定新写入默认算法及轮数、保守计时与失败锁策略、历史与有效期、管理员重置强制检查。失败延时 2 秒仍待 B5 评审。`lock_persist=yes` 由 U12 确定。阶段一策略经 A4 复核，算法归 B1，锁定归 B4，账号和 PAM 策略归 B5。兼容库默认值另见[接口与工具](./compatibility.md)。
 
 ## 依赖和补测节点
 

@@ -2,7 +2,7 @@
 
 **v0.1　·　设计评审稿　·　2026-12-19**　主设计 Antigravity　｜　独立审查与整编 Codex
 
-基于 [SRS v1.7](../requirements_specification.md) 和[套件架构 v0.2](../architecture_design.md)，基线提交 `ad9b15d`。仓库 `wardlib` 覆盖整套认证与账号安全系统。下文把同名第一层称为「口令引擎」，其原生库为 `libward`。套件及第二、三层最终名称仍按 B7 确定。
+基于 [SRS v1.7](../requirements_specification.md) 和[套件架构 v0.2](../architecture_design.md)，基线提交 `ad9b15d`。仓库 `wardlib` 覆盖整套认证与账号安全系统。下文把同名第一层称为「口令引擎」，其原生库为 `libward`。第二层已按[本轮 06](../architecture_decisions.md)定名 `libacct`，原生包名 `libacct.pc`。套件和第三层名称按 B7 分期确定。
 
 ## 1　设计目标与顺序
 
