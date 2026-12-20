@@ -63,6 +63,10 @@ const char *ward_err_name(ward_err_t code)
         [WARD_ENTROPY] = "ENTROPY",
         [WARD_SINK] = "SINK",
         [WARD_INTERNAL] = "INTERNAL",
+        [WARD_BUSY] = "BUSY",
+        [WARD_UNAVAILABLE] = "UNAVAILABLE",
+        [WARD_CONFIG] = "CONFIG",
+        [WARD_RESOURCE_LIMIT] = "RESOURCE_LIMIT",
     };
     if ((unsigned)code >= sizeof(names) / sizeof(names[0])) {
         return "INTERNAL";

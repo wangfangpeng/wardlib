@@ -1,6 +1,8 @@
 # wardlib 开发计划
 
-**2026-12-19 · DEV-02 宿主候选**　基线 `3ae1969`，依据 [SRS v1.7](../requirements_specification.md)、[架构 v0.2](../architecture_design.md)与[详细设计 v0.1](../design/framework.md)。
+[DEV-03 原生策略与快照](./reviews/dev-03.md) 仅用于 HOST 预览，前序批次随本批启用。
+
+**公共层基线 · DEV-02 宿主候选**　基线 `3ae1969`，依据 [SRS v1.7](../requirements_specification.md)、[架构 v0.2](../architecture_design.md)与[详细设计 v0.1](../design/framework.md)。
 
 DEV-00 已验证宿主工程。首个产品批次 DEV-01 正式启动仍以 SRS §9、§11 的 A1～A4 签署记录为准。套件长期覆盖 Linux-PAM、shadow、CrackLib 及 libpwquality 接口。阶段一只实现公共层、口令引擎与对应的工具和适配层。
 

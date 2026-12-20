@@ -1,0 +1,11 @@
+find_package(Threads REQUIRED)
+set(engine_sources policy.c config.c context.c snapshot.c reload.c)
+add_library(dev03_engine STATIC ${engine_sources})
+ward_apply_flags(dev03_engine)
+target_include_directories(dev03_engine PRIVATE ../common)
+target_link_libraries(dev03_engine PRIVATE dev02_common Threads::Threads)
+foreach(file IN ITEMS engine.h internal.h settings.def ${engine_sources})
+    add_test(NAME dev03.source.${file} COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/${file}" -P "${PROJECT_SOURCE_DIR}/cmake/check_source.cmake")
+    set_tests_properties(dev03.source.${file} PROPERTIES LABELS dev03)
+endforeach()

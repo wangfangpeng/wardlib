@@ -21,7 +21,11 @@ typedef enum {
     WARD_UNCERTAIN,
     WARD_ENTROPY,
     WARD_SINK,
-    WARD_INTERNAL
+    WARD_INTERNAL,
+    WARD_BUSY,
+    WARD_UNAVAILABLE,
+    WARD_CONFIG,
+    WARD_RESOURCE_LIMIT
 } ward_err_t;
 
 typedef struct {

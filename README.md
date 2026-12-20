@@ -14,6 +14,12 @@
 
 ## 开发与验证
 
+[原生引擎源码](./src/wardlib/) 位于 `src/wardlib`。使用下表中的 CMake 开关启用对应批次及其全部前置实现。
+
+| 宿主预览开关 | 实现与验证 |
+| --- | --- |
+| `-DWARD_DEV03_PREVIEW=ON` | [DEV-03 原生策略与快照](./docs/development/reviews/dev-03.md) |
+
 默认构建运行 **DEV-00 工程检查**。A1～A4 签署期间，可在独立的 HOST 构建目录启用 `-DWARD_DEV01_PREVIEW=ON`，验证 [DEV-01 公共层 C01～C04](./docs/development/reviews/dev-01.md)。启用 `-DWARD_DEV02_PREVIEW=ON` 可一次构建两批，增加 [DEV-02 文件、随机源和审计 C05～C09](./docs/development/reviews/dev-02.md)。阶段一尚未正式放行，没有可安装的认证库、命令或公开头文件。
 
 在 macOS 或 Linux 宿主使用 CMake 3.20 及以上、Clang 或 GCC 和 Make，在仓库根目录执行以下命令。
