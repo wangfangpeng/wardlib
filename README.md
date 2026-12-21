@@ -14,6 +14,8 @@
 
 ## 开发与验证
 
+**2026-12-21　[阶段一功能验收报告与测试明细](./docs/development/reviews/phase1-acceptance/)**　基线 `50a7e1b` 的宿主功能回归通过，正式产品验收暂缓。
+
 **2026-12-20　阶段一宿主工程收尾。** `main` 收录 DEV-01～09 的私有源码和验证工具。按[产品决策 01～07](./docs/architecture_decisions.md)落实阶段一验收范围与账号层默认策略。预览默认关闭。A1～A4 联签、自研 OS 及目标板验收仍待完成，阶段二尚未启动。
 
 [收尾记录与复测方法](./docs/development/reviews/phase1-close.md) · [下阶段待办](./docs/development/plan.md) · [团队签署表](./docs/development/templates/gate-a-tracker.csv)

@@ -1,5 +1,7 @@
 # wardlib 宿主验证报告
 
+[2026-12-21 阶段一功能验收](./reviews/phase1-acceptance/)按 FR-W-01～16 逐项记录验收判据、实测结果和待补证据。可查阅 [PDF 报告](./reviews/phase1-acceptance/wardlib-acceptance-50a7e1b.pdf)、[Word 报告](./reviews/phase1-acceptance/wardlib-acceptance-50a7e1b.docx)和[测试明细](./reviews/phase1-acceptance/wardlib-evidence-50a7e1b.zip)。
+
 [阶段一收尾](./reviews/phase1-close.md)记录独立构建、检测工具、覆盖率、合成样本和私有包探测结果。
 
 [DEV-09 阶段一宿主集成](./reviews/dev-09.md) 记录 8 组静态和动态构建、头文件、导出符号和命令行实测。
