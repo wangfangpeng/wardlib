@@ -150,12 +150,21 @@ static ac_issue verify(const ac_span *files, int gshadow, int split, ac_scratch 
     return (ac_issue){AC_OK, AC_TABLES, 0, 0};
 }
 
-ac_issue ac_check_files(const ac_span files[AC_TABLES], int gshadow, int split, ac_scratch *scratch)
+ac_issue ac_index_files(const ac_span files[AC_TABLES], int gshadow, int split, ac_scratch *scratch)
 {
     if (!scratch)
         return (ac_issue){AC_ARGUMENT, AC_TABLES, 0, 0};
     memset(scratch, 0, sizeof(*scratch));
     ac_issue result = verify(files, gshadow, split, scratch);
-    memset(scratch, 0, sizeof(*scratch));
+    if (result.error)
+        memset(scratch, 0, sizeof(*scratch));
+    return result;
+}
+
+ac_issue ac_check_files(const ac_span files[AC_TABLES], int gshadow, int split, ac_scratch *scratch)
+{
+    ac_issue result = ac_index_files(files, gshadow, split, scratch);
+    if (!result.error)
+        memset(scratch, 0, sizeof(*scratch));
     return result;
 }

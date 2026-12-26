@@ -10,6 +10,7 @@
 | 4 | [记录、业务与状态](operations.md) · [持久决定与恢复](transaction.md) | 变更集合、有效期、通道、计数、跨挂载点、应答丢失、重启和维护 |
 | 5 | [开发和验收计划](../../development/libacct-plan.md) · [准入登记](../../development/templates/libacct-entry.csv) | 离线验证、AC-00～11 的直接依赖和移交条件 |
 | 6 | [复审与实测](../../development/reviews/libacct-review.md) | 规格和计划的复审记录、宿主验证、阶段一兼容修复与差异 |
+| 7 | [PRE-02 实测](../../development/reviews/acct-pre02.md) | 稳定身份、归属、旧请求与检查点复验，限合成记录 |
 
 ## 如何使用清单
 

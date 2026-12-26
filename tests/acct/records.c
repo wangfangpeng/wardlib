@@ -7,6 +7,8 @@
 
 static int parse_examples(void)
 {
+    WARD_CHECK(!ac_name_valid((ac_span){NULL, 1}));
+    WARD_CHECK(!ac_name_valid(SPAN("a:b")));
     ac_record row;
     ac_issue issue = ac_parse(AC_SHADOW, SPAN("alice:!:0::90:7:::"), 2, &row);
     WARD_CHECK(!issue.error && row.fields[2].size == 1 && row.number[2] == 0);

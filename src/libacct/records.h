@@ -39,6 +39,9 @@ typedef struct {
     uint64_t number[AC_FIELDS]; /* Only meaningful for a nonempty numeric field. */
 } ac_record;
 
+/* Shared structural name check. This does not enforce device naming policy. */
+int ac_name_valid(ac_span name);
+
 /* Single line without LF. Inputs are borrowed, valid for their stated byte length,
  * and disjoint from out. On success, views expire with the input. On failure out
  * is empty. No copies of field contents, allocation, I/O or shared mutable state. */
@@ -57,6 +60,11 @@ typedef struct {
     ac_ref rows[AC_TABLES][AC_ROWS];
     size_t used[AC_TABLES];
 } ac_scratch;
+
+/* Same parser and joins as ac_check_files. On success the caller must clear the
+ * index before releasing the files. On error scratch is cleared. */
+ac_issue ac_index_files(const ac_span files[AC_TABLES], int gshadow, int split,
+                        ac_scratch *scratch);
 
 /* Complete synthetic LF-separated files. A disabled gshadow must be empty.
  * Scratch belongs exclusively to this call, cannot alias inputs, and is reset

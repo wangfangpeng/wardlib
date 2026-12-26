@@ -25,7 +25,7 @@
 | `WARD_DEV06_PREVIEW` | 默认 OFF。只允许 HOST 且 `BUILD_TESTING=ON`，包括前序各批。见[DEV-06 原生检查](./reviews/dev-06.md) |
 | `WARD_DEV07_PREVIEW` | 默认 OFF。只允许 HOST 且 `BUILD_TESTING=ON`，包括前序各批。见[DEV-07 评分与生成](./reviews/dev-07.md) |
 | `WARD_DEV08_PREVIEW` | 默认 OFF。只允许 HOST 且 `BUILD_TESTING=ON`，包括前序各批。见[DEV-08 兼容预览](./reviews/dev-08.md) |
-| `WARD_ACCT_MODEL` | 默认 OFF。仅 HOST、BUILD_TESTING=ON，Python 3.9 起。构建四表合成记录和离线模型测试，独立于阶段一预览。无库、安装或设备写入目标。见 [PRE 记录](./reviews/libacct-review.md) |
+| `WARD_ACCT_MODEL` | 默认 OFF。仅 HOST、BUILD_TESTING=ON，Python 3.9 起。构建合成四表和稳定身份测试，独立于阶段一预览。无库、安装或设备写入目标。见 [PRE-01](./reviews/libacct-review.md) 与 [PRE-02](./reviews/acct-pre02.md) |
 | `WARD_DEV09_FUZZ` | 默认 OFF。仅在 DEV-08 HOST、pwquality、ASan 和带 libFuzzer 的 Clang 下使用。见[收尾复测](./reviews/phase1-close.md) |
 | `CMAKE_BUILD_TYPE` | 默认 `RelWithDebInfo`。它与 `Release` 使用 `-O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2`。`Debug` 用 `-O0 -g` 和显式等级 0，标为 NON_HARDENED。`WARD_REQUIRE_FORTIFY=ON` 拒绝 Debug 或显式 `-O0` |
 | FR-B-04 | `ENABLE_CRACKLIB_COMPAT`、`ENABLE_PWQUALITY_COMPAT`、`ENABLE_PAM_DLOPEN` 默认 ON。`ENABLE_IPMI_CRED`、`ENABLE_GSHADOW` 默认 OFF。`CLI_PROFILE` 可选 `core`、`standard`、`full`，默认 `core` |

@@ -2,13 +2,13 @@
 
 #include <string.h>
 
-static int valid_name(ac_span s)
+int ac_name_valid(ac_span s)
 {
-    if (!s.size || s.data[0] == '+' || s.data[0] == '-')
+    if (!s.data || !s.size || s.data[0] == '+' || s.data[0] == '-')
         return 0;
     for (size_t i = 0; i < s.size; ++i) {
         unsigned char c = (unsigned char)s.data[i];
-        if (c < 32 || c == 127 || c == ',')
+        if (c < 32 || c == 127 || c == ',' || c == ':')
             return 0;
     }
     return 1;
@@ -24,7 +24,7 @@ static ac_error members(ac_span field)
             continue;
         if (++n > AC_MEMBERS)
             return AC_LIMIT;
-        if (!valid_name((ac_span){field.data + start, i - start}))
+        if (!ac_name_valid((ac_span){field.data + start, i - start}))
             return AC_LIST;
         start = i + 1;
     }
@@ -52,7 +52,7 @@ static ac_error check_field(ac_kind table, size_t i, ac_record *row)
 {
     ac_span s = row->fields[i];
     if (!i)
-        return valid_name(s) ? AC_OK : AC_NAME;
+        return ac_name_valid(s) ? AC_OK : AC_NAME;
     if ((table == AC_PASSWD && (i == 2 || i == 3)) || (table == AC_GROUP && i == 2))
         return decimal(s, UINT32_MAX - 1, &row->number[i]);
     if (table == AC_SHADOW && i >= 2 && s.size)

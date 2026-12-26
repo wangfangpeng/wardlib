@@ -1,5 +1,7 @@
 # wardlib 开发计划
 
+[PRE-02](./reviews/acct-pre02.md) 在宿主内存中核对跨域请求、删除重建与旧版本冲突。产品准入条件不变。
+
 [libacct 设计与后续批次](./libacct-plan.md)列明阶段二启动条件、并行验证、各批依赖和向 PAM 移交的范围。[兼容复测](./reviews/libacct-review.md)更新 K01、Q03、Q09 的宿主结论。
 
 [阶段一工程收尾](./reviews/phase1-close.md)已完成宿主验证。下一步先补团队签署和自研 OS、目标板验收，阶段二启动条件见下方交接表。

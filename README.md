@@ -22,10 +22,11 @@
 
 [收尾记录与复测方法](./docs/development/reviews/phase1-close.md) · [下阶段待办](./docs/development/plan.md) · [团队签署表](./docs/development/templates/gate-a-tracker.csv)
 
-[原生引擎源码](./src/wardlib/) 位于 `src/wardlib`。使用下表中的 CMake 开关启用对应批次及其全部前置实现。
+[原生引擎源码](./src/wardlib/) 位于 `src/wardlib`。阶段一预览包含对应批次及其全部前置实现。账号层模型单独启用。
 
 | 宿主预览开关 | 实现与验证 |
 | --- | --- |
+| `-DWARD_ACCT_MODEL=ON` | [账号层四表与恢复](./docs/development/reviews/libacct-review.md) · [稳定身份和代次](./docs/development/reviews/acct-pre02.md)，仅 HOST 测试，独立开关 |
 | `-DWARD_DEV03_PREVIEW=ON` | [DEV-03 原生策略与快照](./docs/development/reviews/dev-03.md) |
 | `-DWARD_DEV04_PREVIEW=ON` | [DEV-04 字符与基础规则](./docs/development/reviews/dev-04.md) |
 | `-DWARD_DEV05_PREVIEW=ON` | [DEV-05 词库与编译工具](./docs/development/reviews/dev-05.md) |

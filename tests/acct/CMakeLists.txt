@@ -1,11 +1,15 @@
 # Offline contract model only. No library, account files, helpers or install rules.
 set(model "${PROJECT_SOURCE_DIR}/src/libacct")
-add_executable(acct_records records.c "${model}/records.c" "${model}/verify.c")
-target_include_directories(acct_records PRIVATE "${model}" ../harness)
-ward_apply_flags(acct_records)
-add_test(NAME acct.records COMMAND acct_records)
-set_tests_properties(acct.records PROPERTIES LABELS acct TIMEOUT 15
-    ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/records-%m.profraw")
+function(acct_model_test name)
+    add_executable(acct_${name} "${name}.c" "${model}/records.c" "${model}/verify.c" ${ARGN})
+    target_include_directories(acct_${name} PRIVATE "${model}" ../harness)
+    ward_apply_flags(acct_${name})
+    add_test(NAME acct.${name} COMMAND acct_${name})
+    set_tests_properties(acct.${name} PROPERTIES LABELS acct TIMEOUT 15
+        ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/${name}-%m.profraw")
+endfunction()
+acct_model_test(records)
+acct_model_test(identity "${model}/identity.c")
 
 foreach(mode IN ITEMS TARGET NO_TESTS)
     if(mode STREQUAL "TARGET")
@@ -22,7 +26,9 @@ foreach(mode IN ITEMS TARGET NO_TESTS)
 endforeach()
 
 foreach(source IN ITEMS "${model}/records.h" "${model}/records.c" "${model}/verify.c"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/records.c")
+                        "${model}/identity.c" "${model}/identity.h"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/records.c"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/identity.c")
     get_filename_component(name "${source}" NAME)
     get_filename_component(parent "${source}" DIRECTORY)
     get_filename_component(dir "${parent}" NAME)

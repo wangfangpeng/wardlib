@@ -45,6 +45,8 @@ python3 tests/dev09/host.py
 
 ## 账号层 PRE 预备验证
 
+本节为 [17130ce](https://github.com/wangfangpeng/wardlib/commit/17130ce12cb39279f254a0af79678df8acb6839b) 的 PRE-01 记录。下列命令与数量对应当时版本。当前身份与代次验证的复测方式见 [PRE-02](acct-pre02.md)。
+
 `WARD_ACCT_MODEL` 默认关闭。仅在 HOST 和 BUILD_TESTING=ON 时生成测试程序。无正式账号库、安装、特权操作、设备文件或凭据。复现方式如下。
 
 ```sh
