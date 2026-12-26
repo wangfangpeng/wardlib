@@ -1,5 +1,7 @@
 # wardlib 宿主验证报告
 
+[2026-12-26 兼容修复与账号层准备](./reviews/libacct-review.md)在原有基线上追加验证，既有验收报告保留当时结果。
+
 [2026-12-21 阶段一功能验收](./reviews/phase1-acceptance/)按 FR-W-01～16 逐项记录验收判据、实测结果和待补证据。可查阅 [PDF 报告](./reviews/phase1-acceptance/wardlib-acceptance-50a7e1b.pdf)、[Word 报告](./reviews/phase1-acceptance/wardlib-acceptance-50a7e1b.docx)和[测试明细](./reviews/phase1-acceptance/wardlib-evidence-50a7e1b.zip)。
 
 [阶段一收尾](./reviews/phase1-close.md)记录独立构建、检测工具、覆盖率、合成样本和私有包探测结果。

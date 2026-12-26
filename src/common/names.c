@@ -21,7 +21,7 @@ static int compare_names(const void *a, const void *b)
 }
 
 static ward_err_t collect(ward_dir_t dir, DIR *stream, size_t max_count, size_t max_bytes,
-                          ward_names_t *list)
+                          int empty_stem, ward_names_t *list)
 {
     size_t slots = 0;
     for (;;) {
@@ -32,7 +32,7 @@ static ward_err_t collect(ward_dir_t dir, DIR *stream, size_t max_count, size_t 
         }
         const char *name = entry->d_name;
         size_t n = strlen(name);
-        if (n <= 5 || memcmp(name + n - 5, ".conf", 5) != 0) {
+        if (n < 5 || (n == 5 && !empty_stem) || memcmp(name + n - 5, ".conf", 5) != 0) {
             continue;
         }
         if (n > WARD_LEAF_MAX || list->count >= max_count || n >= max_bytes - list->bytes) {
@@ -68,8 +68,8 @@ static ward_err_t collect(ward_dir_t dir, DIR *stream, size_t max_count, size_t 
     }
 }
 
-ward_err_t ward_fs_list_conf_d(ward_dir_t dir, size_t max_count, size_t max_bytes,
-                               ward_names_t *out)
+static ward_err_t list_conf(ward_dir_t dir, size_t max_count, size_t max_bytes, int empty_stem,
+                            ward_names_t *out)
 {
     if (out == NULL) {
         return WARD_INVALID;
@@ -99,7 +99,7 @@ ward_err_t ward_fs_list_conf_d(ward_dir_t dir, size_t max_count, size_t max_byte
     }
     /* The stream now owns the descriptor. Only use its borrowed handle. */
     ward_names_t list = {0};
-    status = collect(dir, stream, max_count, max_bytes, &list);
+    status = collect(dir, stream, max_count, max_bytes, empty_stem, &list);
     if (status == WARD_OK) {
         int borrowed = dirfd(stream);
         if (borrowed < 0 || fstat(borrowed, &after) < 0) {
@@ -129,4 +129,16 @@ ward_err_t ward_fs_list_conf_d(ward_dir_t dir, size_t max_count, size_t max_byte
     }
     *out = list;
     return WARD_OK;
+}
+
+ward_err_t ward_fs_list_conf_d(ward_dir_t dir, size_t max_count, size_t max_bytes,
+                               ward_names_t *out)
+{
+    return list_conf(dir, max_count, max_bytes, 0, out);
+}
+
+ward_err_t ward_fs_list_conf_suffix(ward_dir_t dir, size_t max_count, size_t max_bytes,
+                                    ward_names_t *out)
+{
+    return list_conf(dir, max_count, max_bytes, 1, out);
 }

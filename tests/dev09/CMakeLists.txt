@@ -15,7 +15,7 @@ endfunction()
 
 if(ENABLE_PWQUALITY_COMPAT)
     set_source_files_properties("${adapter}/paths.c" "${adapter}/read.c" PROPERTIES
-        COMPILE_DEFINITIONS "close=test_close;ward_fs_read_file=test_read;ward_fs_list_conf_d=test_list;ward_free_zero=test_free")
+        COMPILE_DEFINITIONS "close=test_close;ward_fs_read_file=test_read;ward_fs_list_conf_suffix=test_list;ward_free_zero=test_free")
     set_property(SOURCE "${adapter}/read.c" APPEND PROPERTY COMPILE_DEFINITIONS free=test_release)
     closeout_test(dev09_io dev03_engine config_io.c "${adapter}/paths.c" "${adapter}/read.c"
         "${adapter}/settings.c" "${adapter}/diagnostic.c")

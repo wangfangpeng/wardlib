@@ -49,6 +49,10 @@ typedef struct {
  * through the checked API. This list does not pin the directory contents. */
 ward_err_t ward_fs_list_conf_d(ward_dir_t dir, size_t max_count, size_t max_bytes,
                                ward_names_t *out);
+/* Include the literal name ".conf" for consumers accepting an empty stem.
+ * Checks, ordering and aggregate limits are identical to list_conf_d. */
+ward_err_t ward_fs_list_conf_suffix(ward_dir_t dir, size_t max_count, size_t max_bytes,
+                                    ward_names_t *out);
 void ward_fs_free_names(ward_names_t *list);
 
 typedef enum { WARD_UNPUBLISHED, WARD_DURABLE, WARD_VERIFY } ward_publication_t;

@@ -1,0 +1,263 @@
+case_id	command	scope	form	effect	condition	manual
+chage.00	chage	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.01	chage	P0-2	-d, --lastday LAST_DAY	变更日	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.02	chage	P0-2	-E, --expiredate EXPIRE_DATE	失效日	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.03	chage	P0-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.04	chage	P0-2	-i, --iso8601	ISO日期	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.05	chage	P0-2	-I, --inactive INACTIVE	宽限天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.06	chage	P0-2	-l, --list	列出	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.07	chage	P0-2	-m, --mindays MIN_DAYS	最短天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.08	chage	P0-2	-M, --maxdays MAX_DAYS	最长天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.09	chage	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.10	chage	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chage.11	chage	P0-2	-W, --warndays WARN_DAYS	提醒天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chage.1.xml
+chfn.00	chfn	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chfn.01	chfn	P2	-f, --full-name FULL_NAME	全名	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chfn.02	chfn	P2	-h, --home-phone HOME_PHONE	住宅电话	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chfn.03	chfn	P2	-o, --other OTHER	其他	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chfn.04	chfn	P2	-r, --room ROOM_NUMBER	房间	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chfn.05	chfn	P2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chfn.06	chfn	P2	-u, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chfn.07	chfn	P2	-w, --work-phone WORK_PHONE	工作电话	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chfn.1.xml
+chgpasswd.00	chgpasswd	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chgpasswd.8.xml
+chgpasswd.01	chgpasswd	OUT	-c, --crypt-method METHOD	算法	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chgpasswd.8.xml
+chgpasswd.02	chgpasswd	OUT	-e, --encrypted	预计算	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chgpasswd.8.xml
+chgpasswd.03	chgpasswd	OUT	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chgpasswd.8.xml
+chgpasswd.04	chgpasswd	OUT	-m, --md5	MD5	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chgpasswd.8.xml
+chgpasswd.05	chgpasswd	OUT	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chgpasswd.8.xml
+chgpasswd.06	chgpasswd	OUT	-s, --sha-rounds ROUNDS	SHA轮数	sha_crypt	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chgpasswd.8.xml
+chpasswd.00	chpasswd	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chpasswd.01	chpasswd	P0-2	-c, --crypt-method METHOD	算法	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chpasswd.02	chpasswd	P0-2	-e, --encrypted	预计算	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chpasswd.03	chpasswd	P0-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chpasswd.04	chpasswd	P0-2	-m, --md5	MD5	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chpasswd.05	chpasswd	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chpasswd.06	chpasswd	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chpasswd.07	chpasswd	P0-2	-s, --sha-rounds ROUNDS	SHA轮数	sha_crypt	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chpasswd.8.xml
+chsh.00	chsh	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chsh.1.xml
+chsh.01	chsh	P2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chsh.1.xml
+chsh.02	chsh	P2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chsh.1.xml
+chsh.03	chsh	P2	-s, --shell SHELL	登录程序	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/chsh.1.xml
+expiry.00	expiry	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/expiry.1.xml
+expiry.01	expiry	P2	-c, --check	检查	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/expiry.1.xml
+expiry.02	expiry	P2	-f, --force	强制更新	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/expiry.1.xml
+expiry.03	expiry	P2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/expiry.1.xml
+faillog.00	faillog	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.01	faillog	OUT	-a, --all	全部	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.02	faillog	OUT	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.03	faillog	OUT	-l, --lock-secs SEC	锁时长	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.04	faillog	OUT	-m, --maximum MAX	上限	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.05	faillog	OUT	-r, --reset	清除	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.06	faillog	OUT	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.07	faillog	OUT	-t, --time DAYS	天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+faillog.08	faillog	OUT	-u, --user LOGIN|RANGE	用户或范围	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/faillog.8.xml
+getsubids.00	getsubids	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/getsubids.1.xml
+getsubids.01	getsubids	OUT	-g	从属组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/getsubids.1.xml
+getsubids.02	getsubids	OUT	-h	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/getsubids.1.xml
+gpasswd.00	gpasswd	P1-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.01	gpasswd	P1-2	-a, --add user	添成员	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.02	gpasswd	P1-2	-d, --delete user	删成员	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.03	gpasswd	P1-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.04	gpasswd	P1-2	-Q, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.05	gpasswd	P1-2	-r, --remove-password	移除组口令	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.06	gpasswd	P1-2	-R, --restrict	限制	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.07	gpasswd	P1-2	-A, --administrators user,...	设管理员	gshadow	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+gpasswd.08	gpasswd	P1-2	-M, --members user,...	替换成员	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/gpasswd.1.xml
+groupadd.00	groupadd	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.01	groupadd	P0-2	-f, --force	已存在处理	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.02	groupadd	P0-2	-g, --gid GID	组号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.03	groupadd	P0-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.04	groupadd	P0-2	-K, --key KEY=VALUE	单项配置	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.05	groupadd	P0-2	-o, --non-unique	复用组号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.06	groupadd	P0-2	-p, --password PASSWORD	预计算组口令	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.07	groupadd	P0-2	-r, --system	系统组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.08	groupadd	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.09	groupadd	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupadd.10	groupadd	P0-2	-U, --users USERS	初始成员	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupadd.8.xml
+groupdel.00	groupdel	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupdel.8.xml
+groupdel.01	groupdel	P0-2	-f, --force	强制	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupdel.8.xml
+groupdel.02	groupdel	P0-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupdel.8.xml
+groupdel.03	groupdel	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupdel.8.xml
+groupdel.04	groupdel	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupdel.8.xml
+groupmems.00	groupmems	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmems.01	groupmems	OUT	-a, --add user_name	加人	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmems.02	groupmems	OUT	-d, --delete user_name	删人	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmems.03	groupmems	OUT	-g, --group group_name	选组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmems.04	groupmems	OUT	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmems.05	groupmems	OUT	-l, --list	列出	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmems.06	groupmems	OUT	-p, --purge	清空	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmems.07	groupmems	OUT	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmems.8.xml
+groupmod.00	groupmod	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.01	groupmod	P0-2	-a, --append GID	追加成员	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.02	groupmod	P0-2	-g, --gid GID	组号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.03	groupmod	P0-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.04	groupmod	P0-2	-n, --new-name NEW_GROUP	改名	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.05	groupmod	P0-2	-o, --non-unique	复用组号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.06	groupmod	P0-2	-p, --password PASSWORD	预计算组口令	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.07	groupmod	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.08	groupmod	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groupmod.09	groupmod	P0-2	-U, --users USERS	成员列表	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groupmod.8.xml
+groups.00	groups	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/groups.1.xml
+grpck.00	grpck	P1	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/grpck.8.xml
+grpck.01	grpck	P1	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/grpck.8.xml
+grpck.02	grpck	P1	-r, --read-only	只读	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/grpck.8.xml
+grpck.03	grpck	P1	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/grpck.8.xml
+grpck.04	grpck	P1	-s, --sort	排序	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/grpck.8.xml
+grpck.05	grpck	P1	-S, --silence-warnings	关闭警告	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/grpck.8.xml
+id.00	id	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/id.1.xml
+id.01	id	OUT	-a	全组	synopsis	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/id.1.xml
+lastlog.00	lastlog	P1	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+lastlog.01	lastlog	P1	-b, --before DAYS	早于	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+lastlog.02	lastlog	P1	-C, --clear	清除	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+lastlog.03	lastlog	P1	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+lastlog.04	lastlog	P1	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+lastlog.05	lastlog	P1	-S, --set	设为当前	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+lastlog.06	lastlog	P1	-t, --time DAYS	最近	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+lastlog.07	lastlog	P1	-u, --user LOGIN|RANGE	用户或范围	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/lastlog.8.xml
+login.00	login	P0-3	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/login.1.xml
+login.01	login	P0-3	-f	预认证	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/login.1.xml
+login.02	login	P0-3	-h HOST	远端主机	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/login.1.xml
+login.03	login	P0-3	-p	保留环境	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/login.1.xml
+login.04	login	P0-3	-r HOST	远程协议	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/login.1.xml
+logoutd.00	logoutd	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/logoutd.8.xml
+newgidmap.00	newgidmap	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newgidmap.1.xml
+newgrp.00	newgrp	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newgrp.1.xml
+newgrp.01	newgrp	P2	-	登录环境	synopsis	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newgrp.1.xml
+newuidmap.00	newuidmap	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newuidmap.1.xml
+newusers.00	newusers	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newusers.8.xml
+newusers.01	newusers	P2	--badname	名称例外	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newusers.8.xml
+newusers.02	newusers	P2	-c, --crypt-method METHOD	算法	no_pam	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newusers.8.xml
+newusers.03	newusers	P2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newusers.8.xml
+newusers.04	newusers	P2	-r, --system	系统账号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newusers.8.xml
+newusers.05	newusers	P2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newusers.8.xml
+newusers.06	newusers	P2	-s, --sha-rounds ROUNDS	SHA轮数	no_pam && sha_crypt	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/newusers.8.xml
+nologin.00	nologin	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/nologin.8.xml
+passwd.00	passwd	P0-3	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.01	passwd	P0-3	-a, --all	全部	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.02	passwd	P0-3	-d, --delete	删除口令	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.03	passwd	P0-3	-e, --expire	立即过期	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.04	passwd	P0-3	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.05	passwd	P0-3	-i, --inactive INACTIVE	宽限天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.06	passwd	P0-3	-k, --keep-tokens	仅过期项	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.07	passwd	P0-3	-l, --lock	锁口令	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.08	passwd	P0-3	-n, --mindays MIN_DAYS	最短天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.09	passwd	P0-3	-q, --quiet	静默	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.10	passwd	P0-3	-r, --repository REPOSITORY	仓库	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.11	passwd	P0-3	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.12	passwd	P0-3	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.13	passwd	P0-3	-S, --status	状态	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.14	passwd	P0-3	-u, --unlock	解锁	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.15	passwd	P0-3	-w, --warndays WARN_DAYS	提醒天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+passwd.16	passwd	P0-3	-x, --maxdays MAX_DAYS	最长天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/passwd.1.xml
+pwck.00	pwck	P1	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwck.8.xml
+pwck.01	pwck	P1	--badname	名称例外	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwck.8.xml
+pwck.02	pwck	P1	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwck.8.xml
+pwck.03	pwck	P1	-q, --quiet	静默	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwck.8.xml
+pwck.04	pwck	P1	-r, --read-only	只读	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwck.8.xml
+pwck.05	pwck	P1	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwck.8.xml
+pwck.06	pwck	P1	-s, --sort	排序	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwck.8.xml
+pwconv.00	pwconv	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+pwconv.01	pwconv	OUT	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+pwconv.02	pwconv	OUT	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+pwunconv.00	pwunconv	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+pwunconv.01	pwunconv	OUT	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+pwunconv.02	pwunconv	OUT	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+grpconv.00	grpconv	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+grpconv.01	grpconv	OUT	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+grpconv.02	grpconv	OUT	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+grpunconv.00	grpunconv	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+grpunconv.01	grpunconv	OUT	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+grpunconv.02	grpunconv	OUT	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/pwconv.8.xml
+sg.00	sg	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/sg.1.xml
+sg.01	sg	P2	-	登录环境	synopsis	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/sg.1.xml
+sg.02	sg	P2	-c COMMAND	执行命令	synopsis	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/sg.1.xml
+su.00	su	P0-3	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/su.1.xml
+su.01	su	P0-3	-c, --command COMMAND	执行命令	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/su.1.xml
+su.02	su	P0-3	-, -l, --login	登录环境	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/su.1.xml
+su.03	su	P0-3	-s, --shell SHELL	指定解释器	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/su.1.xml
+su.04	su	P0-3	-m, -p, --preserve-environment	保留环境	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/su.1.xml
+su.05	su	P0-3	--help	帮助	exit_values	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/su.1.xml
+su.06	su	P0-3	--	结束选项解析	description	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/su.1.xml
+sulogin.00	sulogin	OUT	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/sulogin.8.xml
+useradd.00	useradd	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.01	useradd	P0-2	--badname	名称例外	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.02	useradd	P0-2	-b, --base-dir BASE_DIR	基目录	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.03	useradd	P0-2	-c, --comment COMMENT	注释	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.04	useradd	P0-2	-d, --home-dir HOME_DIR	家目录	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.05	useradd	P0-2	-D, --defaults	默认模式	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.06	useradd	P0-2	-e, --expiredate EXPIRE_DATE	失效日	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.07	useradd	P0-2	-f, --inactive INACTIVE	宽限天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.08	useradd	P0-2	-F, --add-subids-for-system	系统账号从属号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.09	useradd	P0-2	-g, --gid GROUP	主组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.10	useradd	P0-2	-G, --groups GROUP1[,GROUP2,...[,GROUPN]]	附加组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.11	useradd	P0-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.12	useradd	P0-2	-k, --skel SKEL_DIR	模板	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.13	useradd	P0-2	-K, --key KEY=VALUE	单项配置	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.14	useradd	P0-2	-l, --no-log-init	跳过日志初始化	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.15	useradd	P0-2	-m, --create-home	建家目录	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.16	useradd	P0-2	-M, --no-create-home	不建家目录	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.17	useradd	P0-2	-N, --no-user-group	不建同名组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.18	useradd	P0-2	-o, --non-unique	复用用户号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.19	useradd	P0-2	-p, --password PASSWORD	预计算	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.20	useradd	P0-2	-r, --system	系统账号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.21	useradd	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.22	useradd	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.23	useradd	P0-2	-s, --shell SHELL	登录程序	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.24	useradd	P0-2	-u, --uid UID	用户号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.25	useradd	P0-2	-U, --user-group	同名组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.26	useradd	P0-2	-Z, --selinux-user SEUSER	安全标签	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.27	useradd	P0-2	--selinux-range SERANGE	安全范围	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.28	useradd	P0-2	-b, --base-dir BASE_DIR	默认基目录	-D	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.29	useradd	P0-2	-e, --expiredate EXPIRE_DATE	默认失效日	-D	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.30	useradd	P0-2	-f, --inactive INACTIVE	默认宽限	-D	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.31	useradd	P0-2	-g, --gid GROUP	默认主组	-D	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+useradd.32	useradd	P0-2	-s, --shell SHELL	默认解释器	-D	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/useradd.8.xml
+userdel.00	userdel	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/userdel.8.xml
+userdel.01	userdel	P0-2	-f, --force	强制	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/userdel.8.xml
+userdel.02	userdel	P0-2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/userdel.8.xml
+userdel.03	userdel	P0-2	-r, --remove	删除目录	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/userdel.8.xml
+userdel.04	userdel	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/userdel.8.xml
+userdel.05	userdel	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/userdel.8.xml
+userdel.06	userdel	P0-2	-Z, --selinux-user	移除标签	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/userdel.8.xml
+usermod.00	usermod	P0-2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.01	usermod	P0-2	-a, --append	追加组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.02	usermod	P0-2	-b, --badname	名称例外	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.03	usermod	P0-2	-c, --comment COMMENT	注释	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.04	usermod	P0-2	-d, --home HOME_DIR	家目录	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.05	usermod	P0-2	-e, --expiredate EXPIRE_DATE	失效日	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.06	usermod	P0-2	-f, --inactive INACTIVE	宽限天数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.07	usermod	P0-2	-g, --gid GROUP	主组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.08	usermod	P0-2	-G, --groups GROUP1[,GROUP2,...[,GROUPN]]	附加组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.09	usermod	P0-2	-l, --login NEW_LOGIN	改名	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.10	usermod	P0-2	-L, --lock	锁口令	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.11	usermod	P0-2	-m, --move-home	迁移目录	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.12	usermod	P0-2	-o, --non-unique	复用用户号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.13	usermod	P0-2	-p, --password PASSWORD	预计算	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.14	usermod	P0-2	-r, --remove	移出组	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.15	usermod	P0-2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.16	usermod	P0-2	-P, --prefix PREFIX_DIR	前缀	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.17	usermod	P0-2	-s, --shell SHELL	登录程序	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.18	usermod	P0-2	-u, --uid UID	用户号	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.19	usermod	P0-2	-U, --unlock	解锁	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.20	usermod	P0-2	-v, --add-subuids FIRST-LAST	增从属用户号	subids	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.21	usermod	P0-2	-V, --del-subuids FIRST-LAST	删从属用户号	subids	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.22	usermod	P0-2	-w, --add-subgids FIRST-LAST	增从属组号	subids	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.23	usermod	P0-2	-W, --del-subgids FIRST-LAST	删从属组号	subids	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.24	usermod	P0-2	-Z, --selinux-user SEUSER	安全标签	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+usermod.25	usermod	P0-2	--selinux-range SERANGE	安全范围	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/usermod.8.xml
+vipw.00	vipw	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vipw.01	vipw	P2	-g, --group	组文件	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vipw.02	vipw	P2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vipw.03	vipw	P2	-p, --passwd	账号文件	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vipw.04	vipw	P2	-q, --quiet	静默	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vipw.05	vipw	P2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vipw.06	vipw	P2	-s, --shadow	受保护文件	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vipw.07	vipw	P2	-u, --user	用户文件	tcb	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.00	vigr	P2	<base>	命令与位置参数	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.01	vigr	P2	-g, --group	组文件	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.02	vigr	P2	-h, --help	帮助	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.03	vigr	P2	-p, --passwd	账号文件	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.04	vigr	P2	-q, --quiet	静默	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.05	vigr	P2	-R, --root CHROOT_DIR	切根	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.06	vigr	P2	-s, --shadow	受保护文件	–	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml
+vigr.07	vigr	P2	-u, --user	用户文件	tcb	https://github.com/shadow-maint/shadow/blob/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man/vipw.8.xml

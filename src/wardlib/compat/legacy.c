@@ -149,9 +149,7 @@ static char normalized(char c)
 static const char *assess(const ward_dictionary_t *dict, ward_text_t text, const char *user,
                           const char *gecos)
 {
-    const char *reason = shape(text);
-    if (reason)
-        return reason;
+    const char *reason = NULL;
     char reversed[WARD_INPUT_MAX], mapped[WARD_WORD_BYTES + 3];
     size_t end = text.length;
     while (end) {
@@ -195,12 +193,33 @@ static const char *assess(const ward_dictionary_t *dict, ward_text_t text, const
     return reason;
 }
 
-const char *compat_assess(const char *value, const char *path, const char *user, const char *gecos)
+static int context_too_long(const char *user, const char *gecos)
+{
+    return (user && strnlen(user, WARD_INPUT_MAX + 1) > WARD_INPUT_MAX) ||
+           (gecos && strnlen(gecos, WARD_INPUT_MAX + 1) > WARD_INPUT_MAX);
+}
+
+static const char *current_user(const ward_dictionary_t *dict, ward_text_t text)
+{
+    compat_user_t info;
+    ward_err_t e = compat_lookup(NULL, &info);
+    if (e == WARD_NOENT || e == WARD_PERM || e == WARD_IO)
+        return "you are not registered in the password file";
+    if (e)
+        return "error reading user information";
+    const char *user = info.record.pw_name, *gecos = info.record.pw_gecos;
+    const char *answer =
+        context_too_long(user, gecos) ? "invalid input" : assess(dict, text, user, gecos);
+    compat_release(&info);
+    return answer;
+}
+
+static const char *check(const char *value, const char *path, const char *user, const char *gecos,
+                         int use_uid)
 {
     size_t len = value ? strnlen(value, WARD_INPUT_MAX + 1) : 0;
     size_t points;
-    if (!value || (user && strnlen(user, WARD_INPUT_MAX + 1) > WARD_INPUT_MAX) ||
-        (gecos && strnlen(gecos, WARD_INPUT_MAX + 1) > WARD_INPUT_MAX) ||
+    if (!value || context_too_long(user, gecos) ||
         ward_text_validate((ward_text_t){value, len}, WARD_INPUT_MAX, &points))
         return "invalid input";
     ward_dir_t parent;
@@ -214,8 +233,22 @@ const char *compat_assess(const char *value, const char *path, const char *user,
     int failed = close(parent.fd);
     if (e)
         return load_error;
-    const char *answer =
-        failed ? load_error : assess(owned.object, (ward_text_t){value, len}, user, gecos);
+    /* K01 checks the dictionary and shape before consulting the account database. */
+    ward_text_t text = {value, len};
+    const char *answer = failed ? load_error : shape(text);
+    if (!answer)
+        answer =
+            use_uid ? current_user(owned.object, text) : assess(owned.object, text, user, gecos);
     owned.release(owned.object);
     return answer;
+}
+
+const char *compat_assess_current(const char *value, const char *path)
+{
+    return check(value, path, NULL, NULL, 1);
+}
+
+const char *compat_assess(const char *value, const char *path, const char *user, const char *gecos)
+{
+    return check(value, path, user, gecos, 0);
 }

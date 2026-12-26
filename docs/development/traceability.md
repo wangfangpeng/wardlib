@@ -1,5 +1,7 @@
 # 从功能需求到开发批次
 
+[第二层兼容矩阵](../design/libacct/compatibility.md)逐项关联 FR-A-01～16、AC01～15、FL01～05 与命令编号，见[批次和验收表](./libacct-plan.md)。阶段一追加 [K01～03](./reviews/compat-k.md)、[Q03](./reviews/compat-q03.md)、[Q09](./reviews/compat-q09.md) 的隔离复测。
+
 [阶段一收尾](./reviews/phase1-close.md)对应 TST-01～04、AT-11／12／17～19／22 的宿主子项。AT-16 和产品交付另验。
 
 [DEV-09 阶段一宿主集成](./reviews/dev-09.md) 关联 AT-05、11、12、16～19、22。各项仍须按目标环境和签署状态分别判定。

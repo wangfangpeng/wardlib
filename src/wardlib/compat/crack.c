@@ -16,11 +16,5 @@ const char *FascistCheckUser(const char *value, const char *path, const char *us
 
 const char *FascistCheck(const char *value, const char *path)
 {
-    compat_user_t user;
-    ward_err_t e = compat_lookup(NULL, &user);
-    if (e != WARD_OK && e != WARD_NOENT)
-        return "error reading user information";
-    const char *answer = compat_assess(value, path, user.record.pw_name, user.record.pw_gecos);
-    compat_release(&user);
-    return answer;
+    return compat_assess_current(value, path);
 }

@@ -34,8 +34,7 @@ static int parse(pwquality_settings_t *s, char *data, const char *file, size_t l
     char *key_end = data;
     while (*key_end && !space(*key_end) && *key_end != '=')
         key_end++;
-    if (key_end == data)
-        return PWQ_ERROR_CFGFILE_MALFORMED;
+    /* An empty key is an unknown setting in 1.4.5, including its detail. */
     char *value = key_end;
     while (space(*value))
         value++;
@@ -97,9 +96,14 @@ static int fragments(pwquality_settings_t *s, ward_dir_t dir, ward_leaf_t file, 
     if (opened)
         return opened == WARD_NOENT ? 0 : PWQ_ERROR_CFGFILE_OPEN;
     ward_names_t list = {0};
-    ward_err_t e = ward_fs_list_conf_d(sub, 128, 32768, &list);
+    ward_err_t e = ward_fs_list_conf_suffix(sub, 128, 32768, &list);
     int code = e == WARD_NOMEM ? PWQ_ERROR_MEM_ALLOC : e ? PWQ_ERROR_CFGFILE_OPEN : 0;
     for (size_t i = 0; !code && i < list.count; i++) {
+        /* 1.4.5 requires the first ".conf" to end the name. Apply this
+         * compatibility filter only after checking all suffix candidates. */
+        const char *suffix = strstr(list.names[i], ".conf");
+        if (!suffix || suffix[5])
+            continue;
         ward_leaf_t leaf = {list.names[i], strlen(list.names[i])};
         code = read_one(s, sub, leaf, left, 0, detail);
     }

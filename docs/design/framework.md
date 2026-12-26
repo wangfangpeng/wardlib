@@ -4,6 +4,8 @@
 
 基于 [SRS v1.7](../requirements_specification.md) 和[套件架构 v0.2](../architecture_design.md)，基线提交 `ad9b15d`。仓库 `wardlib` 覆盖整套认证与账号安全系统。下文把同名第一层称为「口令引擎」，其原生库为 `libward`。第二层已按[本轮 06](../architecture_decisions.md)定名 `libacct`，原生包名 `libacct.pc`。套件和第三层名称按 B7 分期确定。
 
+第二层的后续设计以 [libacct 规格、框架和详细设计](libacct/README.md)为准。首版 IPMI 关闭，代验路径仍待联合决定。
+
 ## 1　设计目标与顺序
 
 **迁移应用保留原来的 Linux 调用方式。套件内部只保留一套质量检查能力、一套本地账号写入机制和一个认证调度框架。** 例如，Web 改密和批量改密走不同入口，写入前都要核对账号必需通道，最后都由 `libacct` 复验并提交。单独调用口令引擎不授予写权限。

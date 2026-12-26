@@ -14,6 +14,8 @@
 
 ## 开发与验证
 
+**2026-12-26　[libacct 规格和设计](./docs/design/libacct/) · [开发计划](./docs/development/libacct-plan.md) · [阶段一兼容复测](./docs/development/reviews/libacct-review.md)**　已开展设计和离线验证。产品验收与阶段二正式启动按 SRS 门禁办理。
+
 **2026-12-21　[阶段一功能验收报告与测试明细](./docs/development/reviews/phase1-acceptance/)**　基线 `50a7e1b` 的宿主功能回归通过，正式产品验收暂缓。
 
 **2026-12-20　阶段一宿主工程收尾。** `main` 收录 DEV-01～09 的私有源码和验证工具。按[产品决策 01～07](./docs/architecture_decisions.md)落实阶段一验收范围与账号层默认策略。预览默认关闭。A1～A4 联签、自研 OS 及目标板验收仍待完成，阶段二尚未启动。
