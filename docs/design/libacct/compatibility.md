@@ -36,7 +36,7 @@
 
 按[组命令对照](../../development/reviews/acct-shadow-groups.md)，`groupmod -a` 是无值标志。重复指定仍只追加一次，`-aU bob` 使用后一个参数作为成员列表。已存在的纯数字组名按原文修改或删除，`42` 与 `042` 不互换，不按 GID 解析。`groupadd` 和 `groupmod -n` 不得引入新纯数字组名。同名保留须重验原组、权限和唯一性。主组选项的名称与编号消歧规则保持独立。
 
-成员列表单独核对首次出现次序、原始字段上限、成员存在性和伴随表同步。受限调度层对 `groupmod` 及 `groupadd`（含 `-f` 和 `-r`）的单份 `-U` 允许去重和过滤空项。按 [AG-02、AG-03.1、AG-03.2、AG-07 方案 A](../../architecture_decisions.md)，拒绝纯分隔符、多份列表、无变更动作及无有效成员的追加。改名、改号不得部分执行，显式空字符串替换仍可清空成员。`groupdel` 对所有目标拒绝 `-f/--force`，普通删除检查主组引用。见 [CMP-05 差异](../../development/compatibility.md)。无目标的 `groupmod` 可将一个追加标志与一个帮助标志合用。`-U` 消费的值按成员检查。
+成员列表单独核对首次出现次序、原始字段上限、成员存在性和伴随表同步。受限调度层对 `groupmod` 及 `groupadd`（含 `-f` 和 `-r`）的单份 `-U` 允许去重和过滤空项。按 [AG-02、AG-03.1、AG-03.2、AG-07 方案 A](../../architecture_decisions.md)，拒绝纯分隔符、多份列表、无变更动作及无有效成员的追加。改名、改号不得部分执行，显式空字符串替换仍可清空成员。`groupdel` 对所有目标拒绝 `-f/--force`，普通删除检查主组引用。见 [CMP-05 差异](../../development/compatibility.md)。无目标的 `groupmod` 可将一个追加标志与一个帮助标志合用。`-U` 消费的值按成员检查。另在[组专用入口](../../development/reviews/acct-shadow-groups.md#ag-04-与-ag-08-的组命令专用入口)按 t14、t15 精确匹配带目标的纯帮助，两种形式均不产生编辑。
 
 按 [AG-10 方案 A](../../architecture_decisions.md)，`groupadd` 和 `groupmod` 的 `-g/--gid`、`groupmod` 的 `-n/--new-name` 分别检查重复。k01～24、i21～23 在解析时整批拒绝，包括同值、混合拼写、强制建组和系统组。i03、06、19 各传一个 `-g` 和一个 `-n`，按正常编辑处理。
 

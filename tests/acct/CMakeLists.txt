@@ -53,10 +53,12 @@ acct_model_test(sort "${model}/sort.c" ${image_core} "${common_memory}")
 acct_model_test(domain ${domain_core} "${common_memory}")
 acct_model_test(ledger ${ledger_core})
 acct_model_test(dispatch ${dispatch_core} "${common_memory}")
-acct_model_test(groups ${dispatch_core} "${common_memory}")
+set(group_cli_core ${dispatch_core} "${model}/group_cli.c" "${model}/option_policy.c")
+acct_model_test(groups ${group_cli_core} "${common_memory}")
+acct_model_test(group_cli ${group_cli_core} "${common_memory}")
 acct_model_test(failcmd ${dispatch_core} ${ledger_core} "${model}/failcmd.c" "${common_memory}")
 acct_model_test(preflight ${domain_core} "${model}/diagnose.c" "${model}/preflight.c" "${common_memory}")
-foreach(name IN ITEMS domain ledger dispatch groups failcmd preflight)
+foreach(name IN ITEMS domain ledger dispatch groups group_cli failcmd preflight)
     target_link_libraries(acct_${name} PRIVATE Threads::Threads)
 endforeach()
 
@@ -225,13 +227,14 @@ set(acct_sources "${model}/verify.c" "${model}/domain_internal.h" "${model}/doma
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_dispatch.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_fixture.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_restart.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_fault.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/groups.c" "${CMAKE_CURRENT_SOURCE_DIR}/group_vectors.inc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/group_help_vectors.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/home_vectors.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/platform.c" "${CMAKE_CURRENT_SOURCE_DIR}/contract.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/contract/ward/acct.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/files.c" "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/defaults.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/user_defaults.c")
 foreach(module IN ITEMS records identity inventory diagnose defaults image policy failure transaction
-        domain archive archive_ledger archive_failcmd storage home_stage home_plan home_gate journal executor ledger credential batch command option_policy dispatch failcmd preflight chpasswd usage user_defaults age_display sort home)
+        domain archive archive_ledger archive_failcmd storage home_stage home_plan home_gate journal executor ledger credential batch command option_policy dispatch group_cli failcmd preflight chpasswd usage user_defaults age_display sort home)
     list(APPEND acct_sources "${model}/${module}.c" "${model}/${module}.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/${module}.c")
 endforeach()

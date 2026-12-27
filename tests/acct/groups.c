@@ -1,5 +1,6 @@
 #include "dispatch.h"
-#include "domain_internal.h"
+#include "domain_state.h"
+#include "group_cli.h"
 #include "ward_test.h"
 
 #include <string.h>
@@ -136,9 +137,12 @@ static const struct {
                {NUM_NAME, 1004, "42", "alice", "a", "ab"},
                {NUM_PADDED, 1005, "042", "alice,cara", "ac", "abc"}};
 
+static unsigned authorizations, deliveries;
+
 static acct_rc current(void *ctx, acct_execution *actor)
 {
     (void)ctx;
+    ++authorizations;
     *actor = (acct_execution){
         .grant = 1, .session = 2, .service = 3, .now = 4, .expires = 1000, .role = ACCT_ADMIN};
     return ACCT_OK;
@@ -147,6 +151,7 @@ static acct_rc current(void *ctx, acct_execution *actor)
 static acct_rc deliver(void *ctx, acct_id id)
 {
     (void)ctx;
+    ++deliveries;
     return id.request == 1 ? ACCT_OK : ACCT_INVALID;
 }
 
@@ -360,7 +365,134 @@ static int rejected_syntax(const example *e)
     return 0;
 }
 
-static int run_profile(const example *e, int paired, unsigned system_force)
+/* Exercise the stream-facing adapter separately from the original model
+ * checks. Each failure uses a fresh domain, with and without gshadow. */
+#define TRANSCRIPT(id, code, ...)                                                                  \
+    {.label = id,                                                                                  \
+     .setup = STD,                                                                                 \
+     .reference = code,                                                                            \
+     .expected = (code ? ACCT_NOT_FOUND : ACCT_OK),                                                \
+     .args = {__VA_ARGS__}},
+static const example transcripts[] = {
+#include "group_help_vectors.inc"
+};
+#undef TRANSCRIPT
+_Static_assert(sizeof(transcripts) / sizeof(*transcripts) == 15, "group help probes");
+
+static int policy_case(const example *e)
+{
+    const char *const ids[] = {"d04", "d05", "d08", "g03", "g10", "f24"};
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
+        if (!strcmp(e->label, ids[i]))
+            return 1;
+    return 0;
+}
+
+static int check_diagnostic(const ac_group_cli_result *out, int code, int policy)
+{
+    WARD_CHECK(out->has_exit && out->exit_code == code);
+    if (code == 0) {
+        WARD_CHECK(out->edit.kind == AC_CMD_HELP && !out->edit.id.request &&
+                   out->reason == AC_GROUP_CLI_NONE && !out->error.size);
+        WARD_CHECK(out->output.data && out->output.size &&
+                   out->edit.help.size == out->output.size &&
+                   !memcmp(out->edit.help.data, out->output.data, out->output.size));
+        return 0;
+    }
+    WARD_CHECK(!out->output.size && out->error.data && out->error.size &&
+               out->error.data[out->error.size - 1] == '\n' &&
+               !memchr(out->error.data, 0, out->error.size));
+    if (policy) {
+        WARD_CHECK(code == 2 && out->reason == AC_GROUP_CLI_POLICY &&
+                   ac_dispatch_group_exit(&out->edit) == -1 && !out->edit.id.request);
+        return 0;
+    }
+    switch (code) {
+    case 2:
+        WARD_CHECK(out->reason == AC_GROUP_CLI_USAGE);
+        break;
+    case 3:
+        WARD_CHECK(out->reason == AC_GROUP_CLI_NUMERIC_NAME);
+        break;
+    case 4:
+        WARD_CHECK(out->reason == AC_GROUP_CLI_GID);
+        break;
+    case 6:
+        WARD_CHECK(out->reason == AC_GROUP_CLI_MISSING_GROUP);
+        break;
+    case 8:
+        WARD_CHECK(out->reason == AC_GROUP_CLI_PRIMARY);
+        break;
+    case 9:
+        WARD_CHECK(out->reason == AC_GROUP_CLI_NAME_TAKEN);
+        break;
+    case 10:
+        WARD_CHECK(out->reason == AC_GROUP_CLI_MISSING_MEMBER);
+        break;
+    default:
+        return 1;
+    }
+    return 0;
+}
+
+static int transcript(const example *e, int paired)
+{
+    /* An in-process synthetic fixture. Only inspect raw table bytes while
+     * single-threaded and with no callbacks or outstanding views. */
+    ac_creation_policy policy;
+    ac_dispatch_profile p = {.edit_tools = BIT(AC_TOOL_GROUPADD) | BIT(AC_TOOL_GROUPMOD) |
+                                           BIT(AC_TOOL_GROUPDEL),
+                             .edit_mask = BIT(AC_EDIT_BOUND) - 2u,
+                             .creation = &policy,
+                             .deliver = deliver};
+    WARD_CHECK(!open_fixture(e->setup, paired, &p.domain, &policy));
+    acct_domain *d = p.domain;
+    char original[AC_TABLES][4096];
+    size_t lengths[AC_TABLES];
+    for (size_t i = 0; i < AC_TABLES; i++) {
+        const ac_table *t = &d->current->tables[i];
+        WARD_CHECK(t->length <= sizeof(original[i]));
+        lengths[i] = t->length;
+        memcpy(original[i], t->bytes, t->length);
+    }
+    ac_span argv[12];
+    size_t n = 0;
+    while (n < 12 && e->args[n]) {
+        argv[n] = (ac_span){e->args[n], strlen(e->args[n])};
+        ++n;
+    }
+    WARD_CHECK(n >= 2 && n < 12);
+    ac_group_cli_result out;
+    authorizations = deliveries = 0;
+    acct_rc rc = ac_group_cli_run(&p, argv, n, 1, 500, &out);
+    int refused = policy_case(e);
+    int code = refused ? 2 : e->reference;
+    WARD_CHECK(rc == e->expected && d->tx.epoch == 1 && d->tx.issued == deliveries);
+    if (e->label[0] == 'k')
+        WARD_CHECK(!out.has_exit && out.exit_code == -1 && !out.output.size && !out.error.size);
+    else
+        WARD_CHECK(!check_diagnostic(&out, code, refused));
+    if (code < 4 || e->label[0] == 'k') {
+        WARD_CHECK(!out.edit.id.request && !deliveries && !authorizations);
+    } else {
+        WARD_CHECK(authorizations && deliveries == 1 && out.edit.id.request == 1 &&
+                   out.edit.receipt.outcome == AC_TX_OLD && !out.edit.receipt.pending);
+        acct_audit_record audit;
+        ac_dispatch_result replay;
+        WARD_CHECK(acct_audit_lookup(d, out.edit.id, &audit) == ACCT_NOT_FOUND);
+        WARD_CHECK(!ac_dispatch_lookup(&p, out.edit.id, &replay) &&
+                   replay.receipt.outcome == AC_TX_OLD && !replay.receipt.pending &&
+                   !replay.group_error && ac_dispatch_group_exit(&replay) == -1);
+    }
+    for (size_t i = 0; i < AC_TABLES; i++) {
+        const ac_table *t = &d->current->tables[i];
+        WARD_CHECK(lengths[i] == t->length && !memcmp(original[i], t->bytes, t->length));
+    }
+    acct_close(&p.domain);
+    return 0;
+}
+
+static int exercise(const example *e, int paired, unsigned system_force, int use_cli)
 {
     ac_creation_policy policy;
     ac_dispatch_profile p = {.edit_tools = BIT(AC_TOOL_GROUPADD) | BIT(AC_TOOL_GROUPMOD) |
@@ -378,7 +510,23 @@ static int run_profile(const example *e, int paired, unsigned system_force)
     }
     ac_dispatch_result out;
     WARD_CHECK(n >= 2 && n < sizeof(argv) / sizeof(*argv));
-    acct_rc rc = ac_dispatch_run(&p, argv, n, 1, 500, &out);
+    acct_rc rc;
+    if (use_cli) {
+        ac_group_cli_result cli;
+        rc = ac_group_cli_run(&p, argv, n, 1, 500, &cli);
+        out = cli.edit;
+        if (!rc) {
+            WARD_CHECK(cli.has_exit && !cli.exit_code && !cli.error.size &&
+                       cli.reason == AC_GROUP_CLI_NONE);
+            WARD_CHECK((out.kind == AC_CMD_HELP) == (cli.output.size != 0));
+        } else if (policy_case(e) || e->reference) {
+            WARD_CHECK(!check_diagnostic(&cli, policy_case(e) ? 2 : e->reference, policy_case(e)));
+        } else {
+            WARD_CHECK(!cli.has_exit && cli.exit_code == -1 && !cli.output.size && !cli.error.size);
+        }
+    } else {
+        rc = ac_dispatch_run(&p, argv, n, 1, 500, &out);
+    }
     WARD_CHECK(rc == e->expected);
     /* Only verified reference reasons are mapped. d08 is a product
      * rejection of -f, even if that group does not exist. The unchanged
@@ -413,7 +561,14 @@ static int run_profile(const example *e, int paired, unsigned system_force)
     }
     WARD_CHECK(!inspect(p.domain, e, paired));
     acct_close(&p.domain);
+    if (!use_cli && ((e->reference && strchr("dfgmnvluik", e->label[0])) || policy_case(e)))
+        WARD_CHECK(!transcript(e, paired));
     return 0;
+}
+
+static int run_profile(const example *e, int paired, unsigned system_force)
+{
+    return exercise(e, paired, system_force, 0);
 }
 
 static int run(const example *e, int paired)
@@ -591,6 +746,8 @@ static int edit_cases(void)
 
 int main(void)
 {
+    for (size_t i = 0; i < sizeof(transcripts) / sizeof(transcripts[0]); i++)
+        WARD_CHECK(!transcript(&transcripts[i], 0) && !transcript(&transcripts[i], 1));
     WARD_CHECK(!edit_cases());
     WARD_CHECK(!combined_cases());
     WARD_CHECK(!list_cases());
@@ -615,6 +772,7 @@ int main(void)
          * unique inputs only, irrespective of the number of profiles. */
         WARD_CHECK(!run(e, e->setup != SINGLE));
         WARD_CHECK(!run(e, 0));
+        WARD_CHECK(!exercise(e, e->setup != SINGLE, 0, 1) && !exercise(e, 0, 0, 1));
         WARD_CHECK(!e->reference || e->expected != ACCT_OK);
         if (!e->reference && e->expected == ACCT_OK)
             ++both;

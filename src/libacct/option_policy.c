@@ -85,20 +85,9 @@ static int other_arity(ac_span tool, ac_span flag)
 
 static acct_rc validate(const ac_span *argv, size_t argc)
 {
-    if (!argv || !argc)
-        return ACCT_INVALID;
-    if (argc > AC_CMD_ARGS)
-        return ACCT_LIMIT;
-    size_t left = AC_LINE_BYTES;
-    for (size_t i = 0; i < argc; i++) {
-        if (!argv[i].data)
-            return ACCT_INVALID;
-        if (argv[i].size > left)
-            return ACCT_LIMIT;
-        if (memchr(argv[i].data, 0, argv[i].size))
-            return ACCT_FORMAT;
-        left -= argv[i].size;
-    }
+    acct_rc rc = ac_cmd_validate_argv(argv, argc);
+    if (rc)
+        return rc;
     for (size_t i = 0; i < sizeof(rules) / sizeof(*rules); i++)
         if (in_scope(argv[0], &rules[i]))
             return ACCT_OK;

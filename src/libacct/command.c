@@ -171,6 +171,25 @@ int ac_cmd_takes_next(ac_span tool, ac_span flag)
     return ac_cmd_option_arity(tool, flag) == 1;
 }
 
+acct_rc ac_cmd_validate_argv(const ac_span *argv, size_t argc)
+{
+    if (!argv || !argc)
+        return ACCT_INVALID;
+    if (argc > AC_CMD_ARGS)
+        return ACCT_LIMIT;
+    size_t left = AC_LINE_BYTES;
+    for (size_t i = 0; i < argc; ++i) {
+        if (!argv[i].data)
+            return ACCT_INVALID;
+        if (argv[i].size > left)
+            return ACCT_LIMIT;
+        if (memchr(argv[i].data, 0, argv[i].size))
+            return ACCT_FORMAT;
+        left -= argv[i].size;
+    }
+    return ACCT_OK;
+}
+
 static acct_rc name_ok(ac_span s)
 {
     if (s.size > AC_ID_NAME_MAX)
@@ -541,6 +560,45 @@ static enum group_spelling group_spelling(ac_span name)
     return numeric ? GROUP_DIGITS : GROUP_ORDINARY;
 }
 
+int ac_cmd_group_target(ac_span target)
+{
+    return target.data && !name_ok(target) && group_spelling(target) != GROUP_OTHER;
+}
+
+/* Only attribute a diagnostic to a pure numeric NEW name in the
+ * observed forms. Keep duplicate options, malformed values, empty member
+ * lists and same-name edits outside this classification. */
+int ac_cmd_numeric_group_name(const ac_span *argv, size_t argc)
+{
+    ac_cmd_binding binding = {0};
+    ac_cmd_list list = {0};
+    parsed p = {.binding = &binding, .list = &list};
+    if (ac_cmd_validate_argv(argv, argc) || parse_tokens(argv, argc, &p))
+        return 0;
+    if (p.cmd == AC_TOOL_GROUPADD) {
+        for (size_t i = 0; i < OPTIONS; i++)
+            if (p.opts[i].present && i != GROUP_FORCE && i != GID)
+                return 0;
+        uint64_t gid = 0;
+        return group_spelling(p.target) == GROUP_DIGITS &&
+               (!p.opts[GID].present || (!p.opts[GROUP_FORCE].present &&
+                                         !decimal(p.opts[GID].value, UINT32_MAX - 1, &gid)));
+    }
+    if (p.cmd != AC_TOOL_GROUPMOD || !p.opts[RENAME].present)
+        return 0;
+    for (size_t i = 0; i < OPTIONS; i++)
+        if (p.opts[i].present && i != RENAME && i != MEMBERS && i != GROUP_APPEND)
+            return 0;
+    if (p.opts[MEMBERS].present != p.opts[GROUP_APPEND].present ||
+        (p.opts[GROUP_APPEND].present &&
+         (!p.opts[MEMBERS].value.size || group_spelling(p.target) == GROUP_OTHER ||
+          members(p.opts[MEMBERS].value, &list))))
+        return 0;
+    ac_span next = p.opts[RENAME].value;
+    return !name_ok(next) && group_spelling(next) == GROUP_DIGITS &&
+           (next.size != p.target.size || memcmp(next.data, p.target.data, next.size));
+}
+
 static acct_rc edits(const parsed *p, ac_cmd_request *r)
 {
     const option *opt = p->opts;
@@ -740,20 +798,9 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
     if (!out)
         return ACCT_INVALID;
     *out = (ac_cmd_request){0};
-    if (!argv || !argc)
-        return ACCT_INVALID;
-    if (argc > AC_CMD_ARGS)
-        return ACCT_LIMIT;
-    size_t left = AC_LINE_BYTES;
-    for (size_t i = 0; i < argc; ++i) {
-        if (!argv[i].data)
-            return ACCT_INVALID;
-        if (argv[i].size > left)
-            return ACCT_LIMIT;
-        if (memchr(argv[i].data, 0, argv[i].size))
-            return ACCT_FORMAT;
-        left -= argv[i].size;
-    }
+    acct_rc checked = ac_cmd_validate_argv(argv, argc);
+    if (checked)
+        return checked;
     if (home && !equals(argv[0], "useradd"))
         return ACCT_UNSUPPORTED;
     parsed p = {.binding = binding, .list = list, .planning = home != NULL};

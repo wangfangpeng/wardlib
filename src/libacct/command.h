@@ -89,6 +89,12 @@ acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *ou
 /* Attach a validated, nonempty default expiry to a creation request
  * after checking that an explicit expiry was not present. */
 acct_rc ac_cmd_add_expiry(ac_cmd_request *r, ac_span text);
+/* All argv spans must stay immutable during lexical checks. */
+acct_rc ac_cmd_validate_argv(const ac_span *argv, size_t argc);
+/* Restrict the private group help combinations to regular target spellings. */
+int ac_cmd_group_target(ac_span target);
+/* Narrow diagnostic for an already rejected group command. */
+int ac_cmd_numeric_group_name(const ac_span *argv, size_t argc);
 /* Lexical lookup of one exact bare option, without an attached argument.
  * Returns -1 for an unknown flag, 0 for a switch, 1 for a required value.
  * It does not recognize the separate adapters' extra options. */

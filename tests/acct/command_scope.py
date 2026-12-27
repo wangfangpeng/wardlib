@@ -1151,6 +1151,42 @@ def check_group_help():
             result = ["0", "782", help_hash, "0", "-", "-"]
         check(rows[i] == [case, "./tools/groupmod " + args, *result], f"groupmod help {case}")
 
+    vectors = "".join(f'TRANSCRIPT("{r[0]}", {r[2]}, {probe_argv(r[1][8:].split())})\n'
+                      for r in rows[1:])
+    check(vectors.encode("ascii") == Path(__file__).with_name("group_help_vectors.inc").read_bytes(),
+          "review group help replay")
+
+
+def check_group_errors():
+    path = Path(__file__).with_name("group_errors.tsv")
+    raw = path.read_bytes()
+    check(hashlib.sha256(raw).hexdigest() ==
+          "e5e49dc70bbca43ef809e32d8ede61e320b927862e95c71757a435d54eb0d757",
+          "review group command stream metadata")
+    errors = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    text = without_comments(path.with_name("group_vectors.inc").read_text(encoding="ascii"))
+    entries = re.findall(r'GROUP\(\s*"([dfgm]\d\d)"\s*,\s*[A-Z_]+,\s*(\d+)\s*,'
+                         r'(?:[^,]+,){8}\s*"([A-Z]*)"\s*,', text)
+    check(len(entries) == len({s for s, _, _ in entries}) == 94, "review original group cases")
+    first = {s: (code, str(int("L" in files))) for s, code, files in entries if code != "0"}
+    with path.with_name("group_paths.tsv").open(encoding="ascii", newline="") as f:
+        paths = {r["sample"]: r for r in csv.DictReader(f, delimiter="\t") if r["exit"] != "0"}
+    check(len(first) == 21 and len(paths) == 8 and len(errors) == 29, "group errors")
+    check([r["sample"] for r in errors] == sorted([*first, *paths]), "group error IDs")
+    for r in errors:
+        k = r["sample"]
+        check(r["stdout_bytes"] == "0" and int(r["stderr_bytes"]) > 0 and r["changes"] == "-" and
+              re.fullmatch("[0-9a-f]{64}", r["stderr_sha256"]), k)
+        if k in first:
+            check((r["exit"], r["lock"]) == first[k], f"group status or lock: {k}")
+        else:
+            check(r["exit"] == paths[k]["exit"] and r["stderr_bytes"] == paths[k]["stderr_bytes"] and
+                  r["lock"] == str(int(k == "r05")), f"group path status or stream: {k}")
+    groups = without_comments(path.with_name("groups.c").read_text(encoding="utf-8"))
+    required(groups, '#include "group_help_vectors.inc"', "ac_group_cli_run(", "AC_GROUP_CLI_POLICY",
+             "AC_GROUP_CLI_MISSING_MEMBER", "AC_GROUP_CLI_NUMERIC_NAME", "ac_dispatch_lookup(")
+    required(source("group_cli.c"), "ac_group_cli_run(", "ac_dispatch_group_exit(")
+
 
 def audit(check_review=True):
     cmd = source("command.c")
@@ -1170,6 +1206,7 @@ def audit(check_review=True):
     check(group_edit_vectors() == Path(__file__).with_name("group_edit_vectors.inc").read_bytes(),
           "review group edit vectors")
     check_group_help()
+    check_group_errors()
     check_home_observations(rows)
     check_home_route(rows, observed)
     check_policy(rows, observed)

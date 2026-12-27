@@ -39,6 +39,12 @@ acct_rc ac_dispatch_checked(const ac_dispatch_profile *profile, const ac_span *a
                             uint64_t request, uint64_t until, ac_dispatch_result *out,
                             const ac_creation_hook *hook);
 
+/* For the group CLI only. These three spellings are rejected as
+ * executable edits. Probe their member value using an ADMIN write view. */
+acct_rc ac_dispatch_group_member_probe(const ac_dispatch_profile *profile, ac_span target,
+                                       ac_span member, int append, uint64_t request, uint64_t until,
+                                       ac_dispatch_result *out);
+
 /* The backend binds the archive failure route and supplies a captured
  * failure snapshot to the private batch policy adapter. */
 int acct_archive_creation_required(const acct_domain *d);

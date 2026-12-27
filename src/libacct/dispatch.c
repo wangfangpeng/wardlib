@@ -307,6 +307,93 @@ static int named(const ac_ref *ref, ac_span target)
     return ref->name.size == target.size && !memcmp(ref->name.data, target.data, target.size);
 }
 
+/* A help spelling consumed by -U is an invalid login spelling. Diagnose
+ * the specific absent member only after applying the same grant, masks,
+ * target protections and epoch checks as an ordinary group write. This
+ * path cannot prepare or publish an edit. */
+static acct_rc probe_missing(const ac_scratch *index, const ac_change *change,
+                             ac_group_error *error)
+{
+    const ac_ref *target = NULL;
+    for (size_t i = 0; i < index->used[AC_GROUP]; i++) {
+        const ac_ref *row = &index->rows[AC_GROUP][i];
+        if (!named(row, change->name))
+            continue;
+        if (target)
+            return ACCT_CONFLICT;
+        target = row;
+    }
+    if (!target) {
+        *error = AC_GERR_MISSING_GROUP;
+        return ACCT_NOT_FOUND;
+    }
+    if (!target->id || named(target, (ac_span){"root", 4}))
+        return ACCT_DENIED;
+    for (size_t i = 0; i < index->used[AC_PASSWD]; i++) {
+        const ac_ref *user = &index->rows[AC_PASSWD][i];
+        if (named(user, change->value))
+            return ACCT_CONFLICT;
+        if (change->kind == AC_GROUP_MEMBERS && !user->id &&
+            (target->member_bits & (UINT64_C(1) << i)))
+            return ACCT_DENIED;
+    }
+    *error = AC_GERR_MISSING_MEMBER;
+    return ACCT_NOT_FOUND;
+}
+
+acct_rc ac_dispatch_group_member_probe(const ac_dispatch_profile *profile, ac_span target,
+                                       ac_span member, int append, uint64_t request, uint64_t until,
+                                       ac_dispatch_result *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_dispatch_result){0};
+    if (!profile || !profile->domain || !request || !until || !valid_masks(profile) ||
+        !member.data || !ac_cmd_group_target(target) || (unsigned)append > 1 ||
+        !((member.size == 2 && !memcmp(member.data, "-h", 2)) ||
+          (!append && member.size == 6 && !memcmp(member.data, "--help", 6))))
+        return ACCT_INVALID;
+    if (!profile->creation || !profile->creation->grant)
+        return ACCT_DENIED;
+    const ac_dispatch_profile p = *profile;
+    uint64_t grant = p.creation->grant;
+    ac_cmd_request r = {.kind = AC_CMD_EDIT,
+                        .tool = AC_TOOL_GROUPMOD,
+                        .scope = ACCT_GROUPS,
+                        .target = target,
+                        .count = 1,
+                        .changes = {{.kind = append ? AC_GROUP_APPEND_MEMBERS : AC_GROUP_MEMBERS,
+                                     .value = member}}};
+    acct_rc rc = allow_edits(&p, &r);
+    if (rc)
+        return rc;
+    ward_block_t storage = {0};
+    rc = pin(&r, &(ac_cmd_binding){0}, &(ac_cmd_list){0}, &storage);
+    if (rc)
+        return rc;
+    acct_id id;
+    rc = acct_issue_op(p.domain, request, ACCT_GROUPS, until, &id);
+    if (!rc) {
+        out->kind = AC_CMD_EDIT;
+        out->id = id;
+        rc = p.deliver(p.context, id);
+        acct_view *view = NULL;
+        if (!rc)
+            rc = acct_snapshot(p.domain, &id, &view);
+        group_failure failure = {.view = view};
+        ac_scratch index = {0};
+        if (!rc)
+            rc = acct_write_index(view, grant, &index);
+        if (!rc)
+            rc = probe_missing(&index, &r.changes[0], &failure.error);
+        (void)ward_memzero(&index, sizeof(index));
+        rc = reconcile(p.domain, 0, rc, out, &failure);
+        acct_view_drop(&view);
+    }
+    unpin(&storage);
+    return rc;
+}
+
 /* Only a unique, otherwise unused matching primary group is eligible.
  * A split group, unrelated primary, other administrator or member survives. */
 static acct_rc private_group_drop(const ac_dispatch_profile *p, const ac_scratch *index,
