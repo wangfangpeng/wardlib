@@ -230,9 +230,7 @@ static ac_id_result emit(ac_table *dest, ac_kind kind, const ac_record *row, con
         } else if (write_bytes(dest, field))
             return AC_ID_LIMIT;
     }
-    if (dest->length - start > AC_LINE_BYTES)
-        return AC_ID_LIMIT;
-    return write_bytes(dest, LITERAL("\n"));
+    return dest->length - start > AC_LINE_BYTES ? AC_ID_LIMIT : AC_ID_OK;
 }
 
 static int group_op(ac_change_kind k)
@@ -253,7 +251,8 @@ static ac_id_result append_new(ac_table *dest, ac_kind kind, const ac_change *op
     } else {
         row.fields[1] = LITERAL("!");
     }
-    return emit(dest, kind, &row, op);
+    ac_id_result rc = emit(dest, kind, &row, op);
+    return rc ? rc : write_bytes(dest, LITERAL("\n"));
 }
 
 static ac_id_result transform(const ac_image *src, ac_kind kind, const ac_change *op,
@@ -309,6 +308,14 @@ static ac_id_result transform(const ac_image *src, ac_kind kind, const ac_change
         ac_id_result result = emit(dest, kind, &row, op);
         if (result != AC_ID_OK)
             return result;
+        /* Do not manufacture a write (or overflow a full unchanged table)
+         * solely because its last record had no LF. A genuinely edited
+         * table remains LF-terminated, including the separator on append. */
+        if (end == table.size && !(applies && create) &&
+            same((ac_span){dest->bytes, dest->length}, table))
+            continue;
+        if (write_bytes(dest, LITERAL("\n")))
+            return AC_ID_LIMIT;
     }
     if (applies && create)
         return append_new(dest, kind, op);

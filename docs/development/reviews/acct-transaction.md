@@ -2,6 +2,8 @@
 
 关联 [SRS §3.2.1](../../requirements_specification.md)、[事务设计](../../design/libacct/transaction.md) 与 [开发计划](../libacct-plan.md)。本轮为 Apple arm64 HOST 私有代码。先分别验证合成目录原语和事务判定，再经固定格式夹具联测进程中断与文件恢复。尚未形成设备持久化后端，不能据此签署 B3、AT-01 或 TST-05。
 
+原有单记录存储和日志夹具继续独立验证。`d8d873e` 后的[账号快照和中断恢复联测](acct-integration.md)复用锁与检查点读写逻辑，用完整的合成账号快照核对同一个事务判定器。
+
 ## 事务判定
 
 [transaction.h](../../../src/libacct/transaction.h) 与 [transaction.c](../../../src/libacct/transaction.c) 只传递受信引用、动作和版本。调用方持有写锁、复核授权与真实身份，存储端提供经过认证的完整证据和逐步写入屏障。不得把这些 C 结构直接写盘。每个域限制一项未清日志、8 个回执槽。请求号由受信端按域单调分配，操作号由内核按发行水位分配。槽数、版本引用和时长均为夹具约定。

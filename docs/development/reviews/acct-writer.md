@@ -1,6 +1,6 @@
 # AC-01、05、07 合成账号域与写入验证
 
-实现位于 [image.c](../../../src/libacct/image.c)、[domain.c](../../../src/libacct/domain.c)、[inventory.c](../../../src/libacct/inventory.c)、[credential.c](../../../src/libacct/credential.c) 与 [batch.c](../../../src/libacct/batch.c)。所有接口仅供宿主测试。数据由合成夹具显式传入。进程退出后域不再存在，重开同名域不能延续其身份、回执或审计。
+实现位于 [image.c](../../../src/libacct/image.c)、[domain.c](../../../src/libacct/domain.c)、[inventory.c](../../../src/libacct/inventory.c)、[credential.c](../../../src/libacct/credential.c) 与 [batch.c](../../../src/libacct/batch.c)。所有接口仅供宿主测试。内存入口 `acct_open` 的表由合成夹具显式传入，进程退出后域不再存在。需要跨进程延续身份、回执和审计时，使用[独立持久化入口](acct-integration.md)，重开时禁止重新导入初始表。
 
 ## 读入和变更
 

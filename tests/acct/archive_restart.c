@@ -1,0 +1,251 @@
+#include "archive_fixture.h"
+#include "archive_fault.h"
+
+/* Only the fault build of archive.c calls this shim. The journal itself
+ * uses real writes and its ordinary barriers before the process stops. */
+static int armed;
+static ac_tx_step stop;
+
+typedef enum {
+    NONE,
+    NO_MEMORY,
+    NO_BUFFER,
+    SYNC_FILE,
+    SYNC_DIR,
+    READ_ERROR,
+    READ_TRUNCATED,
+    READ_CHANGED,
+    WRITE_ERROR,
+    CLEANUP_ERROR,
+    UNCERTAIN,
+    BEFORE_DECISION,
+    AFTER_DECISION
+} fault;
+static fault inject;
+
+static int take(fault f)
+{
+    if (inject != f)
+        return 0;
+    inject = NONE;
+    return 1;
+}
+
+int archive_sync(int fd)
+{
+    struct stat st;
+    if (fstat(fd, &st))
+        return -1;
+    if (take(S_ISDIR(st.st_mode) ? SYNC_DIR : SYNC_FILE)) {
+        errno = EIO;
+        return -1;
+    }
+    return fsync(fd);
+}
+
+void *archive_malloc(size_t size)
+{
+    return take(NO_BUFFER) ? NULL : malloc(size);
+}
+
+void *archive_calloc(size_t n, size_t size)
+{
+    return take(NO_MEMORY) ? NULL : calloc(n, size);
+}
+
+ward_err_t archive_read(ward_dir_t dir, ward_leaf_t leaf, size_t limit, ward_blob_t *out)
+{
+    if (take(READ_ERROR))
+        return WARD_IO;
+    ward_err_t rc = ward_fs_read_file(dir, leaf, limit, out);
+    if (!rc && out->length) {
+        if (take(READ_TRUNCATED))
+            --out->length;
+        if (take(READ_CHANGED))
+            ((unsigned char *)out->block.data)[0] ^= 1;
+    }
+    return rc;
+}
+
+ward_err_t archive_publish(ward_dir_t dir, ward_leaf_t leaf, const void *data, size_t size,
+                           ward_publish_t options, ward_publish_result_t *result)
+{
+    if (take(WRITE_ERROR))
+        return WARD_IO;
+    ward_err_t rc = ward_fs_atomic_write(dir, leaf, data, size, options, result);
+    if (!rc && take(CLEANUP_ERROR))
+        result->cleanup_errno = EIO;
+    if (!rc && take(UNCERTAIN))
+        result->state = WARD_VERIFY;
+    return rc;
+}
+ac_tx_rc archive_checkpoint_stop(ac_checkpoint_file file, const unsigned char *frame, size_t size,
+                                 uint64_t sequence, ac_tx_step step)
+{
+    if (step == AC_TX_PUBLISH && take(BEFORE_DECISION))
+        return AC_TX_RESTRICT;
+    ac_tx_rc rc = ac_checkpoint_save(file, frame, size, sequence, step);
+    if (!rc && step == AC_TX_PUBLISH && take(AFTER_DECISION))
+        return AC_TX_RESTRICT;
+    if (!rc && armed && stop == step)
+        _exit(73);
+    return rc;
+}
+
+static int interrupt_at(int root, const acct_config *cfg, const acct_id *id, ac_tx_step step)
+{
+    pid_t pid = fork();
+    WARD_CHECK(pid >= 0);
+    if (!pid) {
+        stop = step;
+        armed = 1;
+        acct_domain *d = NULL;
+        if (acct_archive_open(cfg, root, NULL, &d) || !id)
+            _exit(1);
+        const ac_change change[] = {
+            {.kind = AC_GROUP_ID, .name = S("users"), .id = 20},
+            {.kind = AC_GROUP_APPEND_MEMBERS, .name = S("users"), .value = S("b")},
+            {.kind = AC_GROUP_NAME, .name = S("users"), .value = S("team")}};
+        acct_view *v = NULL;
+        acct_plan *plan = NULL;
+        if (acct_snapshot(d, id, &v) || acct_prepare(d, v, change, 3, &plan))
+            _exit(2);
+        acct_view_drop(&v);
+        ac_tx_result result;
+        (void)acct_apply(d, &plan, &result);
+        _exit(3); /* The requested transition was not reached. */
+    }
+    int status;
+    WARD_CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 73);
+    return 0;
+}
+
+static int committed;
+static ac_tx_step recovery_step;
+
+static int interrupted_twice(int root)
+{
+    acct_execution actor = {
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    const acct_config cfg = {.key = {9, 8, 7},
+                             .context = &actor,
+                             .current = current,
+                             .gshadow = 1,
+                             .retention = 100,
+                             .recipients = 1};
+    acct_domain *d = NULL;
+    acct_id id;
+    WARD_CHECK(!acct_archive_open(&cfg, root, seed, &d));
+    WARD_CHECK(!acct_issue_op(d, 1, ACCT_GROUPS, 500, &id) && !acct_archive_close(&d));
+    /* A real process exit preserves a successful write to the page cache.
+     * A visible PUBLISH has to be synchronized on reopen before advancing. */
+    WARD_CHECK(!interrupt_at(root, &cfg, &id, committed ? AC_TX_PUBLISH : AC_TX_BUSY_PAGE));
+    WARD_CHECK(!interrupt_at(root, &cfg, NULL, recovery_step));
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        ++actor.now;
+        WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+        ac_tx_result receipt;
+        WARD_CHECK(!acct_lookup(d, id, &receipt) && receipt.id.number == id.number.number);
+        WARD_CHECK(receipt.outcome == (committed ? AC_TX_NEW : AC_TX_OLD) &&
+                   receipt.epoch == (committed ? 2u : 1u) &&
+                   receipt.pending == (uint64_t)committed);
+        WARD_CHECK(!check_users(d, receipt.epoch, committed ? 20 : 10));
+        acct_audit_record audit;
+        if (committed) {
+            WARD_CHECK(!acct_audit_lookup(d, id, &audit) && audit.epoch == 2 &&
+                       audit.changes == 3 && audit.operation == id.number.number);
+        } else {
+            WARD_CHECK(acct_audit_lookup(d, id, &audit) == ACCT_NOT_FOUND && !audit.kind);
+        }
+        if (!pass)
+            WARD_CHECK(!check_group(d, committed));
+        WARD_CHECK(!acct_archive_close(&d));
+    }
+    return 0;
+}
+
+static fault scenario;
+static int io_failure(int root)
+{
+    acct_execution actor = {
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    const acct_config cfg = {.key = {9, 8, 7},
+                             .context = &actor,
+                             .current = current,
+                             .gshadow = 1,
+                             .retention = 100,
+                             .recipients = 1};
+    acct_domain *d = NULL;
+    WARD_CHECK(!acct_archive_open(&cfg, root, seed, &d));
+    if (scenario == NO_MEMORY) {
+        WARD_CHECK(!acct_archive_close(&d));
+        WARD_CHECK(acct_archive_open(&cfg, root, NULL, NULL) == ACCT_INVALID);
+        WARD_CHECK(acct_archive_open(&cfg, -1, NULL, &d) == ACCT_INVALID && !d);
+        WARD_CHECK(acct_archive_open(NULL, root, NULL, &d) == ACCT_INVALID && !d);
+        actor.role = ACCT_INSPECT;
+        WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) == ACCT_DENIED && !d);
+        actor.role = ACCT_ADMIN;
+        const fault errors[] = {NO_MEMORY,  SYNC_FILE,      SYNC_DIR,
+                                READ_ERROR, READ_TRUNCATED, READ_CHANGED};
+        for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); ++i) {
+            inject = errors[i];
+            WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) ==
+                       (errors[i] == NO_MEMORY ? ACCT_LIMIT : ACCT_RECOVERY));
+            WARD_CHECK(!d && inject == NONE);
+        }
+        WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d) && !check_users(d, 1, 10));
+        WARD_CHECK(!acct_archive_close(&d));
+        return 0;
+    }
+    acct_id id;
+    acct_view *v = NULL;
+    acct_plan *plan = NULL;
+    const ac_change change = {.kind = AC_GROUP_ID, .name = S("users"), .id = 20};
+    WARD_CHECK(!acct_issue_op(d, 1, ACCT_GROUPS, 500, &id) && !acct_snapshot(d, &id, &v));
+    WARD_CHECK(!acct_prepare(d, v, &change, 1, &plan));
+    acct_view_drop(&v);
+    ac_tx_result receipt;
+    inject = scenario;
+    WARD_CHECK(acct_apply(d, &plan, &receipt) == ACCT_RECOVERY && !plan && inject == NONE);
+    WARD_CHECK(acct_snapshot(d, NULL, &v) == ACCT_RECOVERY && !v);
+    WARD_CHECK(acct_recover(d) == ACCT_RECOVERY);
+    WARD_CHECK(!acct_archive_close(&d));
+    WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+    WARD_CHECK(!acct_lookup(d, id, &receipt));
+    int published = scenario == SYNC_FILE || scenario == SYNC_DIR || scenario == AFTER_DECISION;
+    if (published)
+        WARD_CHECK(receipt.outcome == AC_TX_NEW && receipt.epoch == 2 && receipt.pending == 1);
+    else if (scenario == BEFORE_DECISION)
+        WARD_CHECK(receipt.outcome == AC_TX_OLD && receipt.epoch == 1 && !receipt.pending);
+    else {
+        WARD_CHECK(receipt.outcome == AC_TX_RESERVED);
+        WARD_CHECK(!acct_cancel_op(d, id, &receipt) && receipt.outcome == AC_TX_OLD);
+    }
+    WARD_CHECK(!check_users(d, published ? 2 : 1, published ? 20 : 10));
+    WARD_CHECK(!acct_archive_close(&d));
+    return 0;
+}
+
+int main(void)
+{
+    if (!geteuid() || getuid() != geteuid() || getgid() != getegid())
+        return 77;
+    for (scenario = NO_MEMORY; scenario <= AFTER_DECISION; ++scenario)
+        WARD_CHECK(!isolated(io_failure));
+    static const ac_tx_step common[] = {AC_TX_RECEIPT,     AC_TX_RETIRE,        AC_TX_STABLE_PAGE,
+                                        AC_TX_CLEAN_STAGE, AC_TX_CLEAN_PREPARE, AC_TX_CLEAN_DIR};
+    static const ac_tx_step forward[] = {AC_TX_SYNC, AC_TX_REPLACE, AC_TX_EPOCH,
+                                         AC_TX_CLEAN_MARKER};
+    for (committed = 0; committed <= 1; ++committed) {
+        for (size_t i = 0; i < sizeof(common) / sizeof(*common); ++i) {
+            recovery_step = common[i];
+            WARD_CHECK(!isolated(interrupted_twice));
+        }
+        if (committed)
+            for (size_t i = 0; i < sizeof(forward) / sizeof(*forward); ++i) {
+                recovery_step = forward[i];
+                WARD_CHECK(!isolated(interrupted_twice));
+            }
+    }
+    return 0;
+}

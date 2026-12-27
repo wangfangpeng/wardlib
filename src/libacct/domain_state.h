@@ -1,0 +1,38 @@
+#ifndef WARD_ACCT_DOMAIN_STATE_H
+#define WARD_ACCT_DOMAIN_STATE_H
+
+#include "domain.h"
+#include <pthread.h>
+#include <sys/types.h>
+
+/* Only domain.c and its trusted HOST storage backend may inspect these
+ * private types. A backend must not publish a domain before recovery. */
+typedef struct {
+    acct_execution issuer;
+    acct_event event;
+    acct_audit_record audit;
+    int prepared, unchanged;
+} operation;
+
+struct acct_domain {
+    pthread_mutex_t mutex;
+    pid_t process;
+    acct_config cfg;
+    ac_tx_state tx;
+    ac_tx_store store;
+    operation ops[AC_TX_SLOTS];
+    ac_image *current, *previous, *staged;
+    ac_id_map checkpoint;
+    const acct_execution *issuing;
+    size_t unchanged_slot; /* 1-based, valid only during group cancellation */
+    struct acct_archive *archive;
+    int (*check)(acct_domain *d);
+    ac_tx_rc (*save)(acct_domain *d, ac_tx_step step, const ac_tx_state *next);
+    acct_rc (*detach)(acct_domain *d);
+};
+
+/* Allocate an empty, unexposed domain for initialization or trusted restore. */
+acct_rc acct_domain_new(const acct_config *cfg, acct_domain **out);
+acct_rc acct_domain_authorize(acct_domain *d);
+
+#endif

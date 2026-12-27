@@ -1,4 +1,4 @@
-#include "journal.h"
+#include "journal_io.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -182,30 +182,46 @@ static int decode(const uint64_t *w, ac_tx_state *s, ac_storage_value *base)
     return 1;
 }
 
-static int pinned(const ac_journal *j)
+static ac_checkpoint_file journal_file(const ac_journal *j)
 {
-    struct stat actual, name;
-    return !ac_storage_revalidate(&j->guard, AC_STORAGE_A) && !fstat(j->fd, &actual) &&
-           !fstatat(j->guard.dir.fd, leaf, &name, AT_SYMLINK_NOFOLLOW) &&
-           actual.st_dev == j->guard.device && S_ISREG(actual.st_mode) &&
-           (actual.st_mode & 07777) == 0600 && actual.st_uid == j->guard.dir.owner &&
-           actual.st_nlink == 1 && actual.st_size == BYTES && actual.st_dev == name.st_dev &&
-           actual.st_ino == name.st_ino;
+    return (ac_checkpoint_file){&j->guard, j->fd, 0};
 }
 
-static ac_tx_rc read_checkpoint(ac_journal *j, ac_tx_state *s)
+int ac_checkpoint_pinned(ac_checkpoint_file file)
 {
-    if (!pinned(j))
+    const ac_storage_guard *guard = file.guard;
+    const char *name = file.archive ? AC_ARCHIVE_NAME : leaf;
+    off_t size = file.archive ? 2 * AC_ARCHIVE_FRAME : BYTES;
+    struct stat actual, named;
+    return !ac_storage_revalidate(guard, AC_STORAGE_A) && !fstat(file.fd, &actual) &&
+           !fstatat(guard->dir.fd, name, &named, AT_SYMLINK_NOFOLLOW) &&
+           actual.st_dev == guard->device && S_ISREG(actual.st_mode) &&
+           (actual.st_mode & 07777) == 0600 && actual.st_uid == guard->dir.owner &&
+           actual.st_nlink == 1 && actual.st_size == size && actual.st_dev == named.st_dev &&
+           actual.st_ino == named.st_ino;
+}
+
+ac_tx_rc ac_checkpoint_load(ac_checkpoint_file file, unsigned char *bytes, size_t size)
+{
+    if (size != (file.archive ? 2 * AC_ARCHIVE_FRAME : BYTES) || !ac_checkpoint_pinned(file))
         return AC_TX_MAINTENANCE;
-    unsigned char bytes[BYTES];
-    for (size_t offset = 0; offset < BYTES;) {
-        ssize_t n = pread(j->fd, bytes + offset, BYTES - offset, (off_t)offset);
+    for (size_t offset = 0; offset < size;) {
+        ssize_t n = pread(file.fd, bytes + offset, size - offset, (off_t)offset);
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
             return AC_TX_RESTRICT;
         offset += (size_t)n;
     }
+    return ac_checkpoint_pinned(file) ? AC_TX_OK : AC_TX_MAINTENANCE;
+}
+
+static ac_tx_rc read_checkpoint(ac_journal *j, ac_tx_state *s)
+{
+    unsigned char bytes[BYTES];
+    ac_tx_rc rc = ac_checkpoint_load(journal_file(j), bytes, sizeof(bytes));
+    if (rc)
+        return rc;
     uint64_t a[WORDS], b[WORDS];
     if (!unpack(bytes, a) || !unpack(bytes + FRAME, b) || (a[1] & 1u) || !(b[1] & 1u) ||
         (a[1] > b[1] ? a[1] - b[1] : b[1] - a[1]) != 1)
@@ -272,6 +288,29 @@ static ac_tx_rc load(void *ctx, ac_tx_state *s)
     return AC_TX_OK;
 }
 
+ac_tx_rc ac_checkpoint_save(ac_checkpoint_file file, const unsigned char *frame, size_t size,
+                            uint64_t sequence, ac_tx_step step)
+{
+    if (size != (file.archive ? AC_ARCHIVE_FRAME : FRAME))
+        return AC_TX_MAINTENANCE;
+    size_t start = (sequence & 1u) ? size : 0;
+    for (size_t offset = 0; offset < size;) {
+        if (!ac_checkpoint_pinned(file))
+            return AC_TX_MAINTENANCE;
+        ssize_t n = pwrite(file.fd, frame + offset, size - offset, (off_t)(start + offset));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return AC_TX_RESTRICT;
+        offset += (size_t)n;
+    }
+    if (!ac_checkpoint_pinned(file))
+        return AC_TX_MAINTENANCE;
+    if (step != AC_TX_PUBLISH && (fsync(file.fd) || fsync(file.guard->dir.fd)))
+        return AC_TX_RESTRICT;
+    return AC_TX_OK;
+}
+
 static ac_tx_rc write_checkpoint(ac_journal *j, ac_tx_step step, const ac_tx_state *next)
 {
     if (j->sequence == UINT64_MAX)
@@ -280,23 +319,10 @@ static ac_tx_rc write_checkpoint(ac_journal *j, ac_tx_step step, const ac_tx_sta
     uint64_t seq = j->sequence + 1;
     if (!encode(frame, seq, j->base, next))
         return AC_TX_MAINTENANCE;
-    size_t start = (seq & 1u) ? FRAME : 0;
-    for (size_t offset = 0; offset < FRAME;) {
-        if (!pinned(j))
-            return AC_TX_MAINTENANCE;
-        ssize_t n = pwrite(j->fd, frame + offset, FRAME - offset, (off_t)(start + offset));
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            return AC_TX_RESTRICT;
-        offset += (size_t)n;
-    }
-    if (!pinned(j))
-        return AC_TX_MAINTENANCE;
-    if (step != AC_TX_PUBLISH && (fsync(j->fd) || fsync(j->guard.dir.fd)))
-        return AC_TX_RESTRICT;
-    j->sequence = seq;
-    return AC_TX_OK;
+    ac_tx_rc rc = ac_checkpoint_save(journal_file(j), frame, sizeof(frame), seq, step);
+    if (!rc)
+        j->sequence = seq;
+    return rc;
 }
 
 static int supported(const ac_journal *j, const ac_tx_plan *p)
@@ -319,7 +345,7 @@ static ac_tx_rc persist(void *ctx, ac_tx_step step, size_t index, const ac_tx_st
     const ac_tx_log *l = &next->log;
     if (j->blocked || (step == AC_TX_RESERVE && j->sequence > UINT64_MAX - 64))
         return AC_TX_RESTRICT;
-    if (!pinned(j)) {
+    if (!ac_checkpoint_pinned(journal_file(j))) {
         j->blocked = 1;
         return AC_TX_MAINTENANCE;
     }
@@ -398,7 +424,7 @@ ac_tx_rc ac_journal_open(ac_journal *j, int fixture_fd, uint64_t age, int initia
             j->fd = openat(j->guard.dir.fd, leaf, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
             if (j->fd < 0)
                 rc = AC_TX_RESTRICT;
-            else if (!pinned(j))
+            else if (!ac_checkpoint_pinned(journal_file(j)))
                 rc = AC_TX_MAINTENANCE;
             else if (fsync(j->fd) || fsync(j->guard.dir.fd))
                 rc = AC_TX_RESTRICT;

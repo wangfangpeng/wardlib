@@ -336,8 +336,24 @@ static int boundaries(void)
     return 0;
 }
 
+static int preserve_unmodified(void)
+{
+    WARD_CHECK(!start());
+    DO(EDIT(AC_GROUP_ID, "users", .id = 8));
+    for (int k = 0; k < AC_TABLES; k++)
+        WARD_CHECK(has((ac_kind)k, tables[k]));
+    DO(EDIT(AC_GROUP_ID, "users", .id = 9));
+    WARD_CHECK(has(AC_SHADOW, tables[AC_SHADOW]) && has(AC_GSHADOW, tables[AC_GSHADOW]));
+    WARD_CHECK(has(AC_PASSWD, S("root:x:0:0::/:/bin/sh\nalpha:x:7:9:::\nbeta:x:9:9:Beta::\n")));
+    DO(EDIT(AC_GROUP_CREATE, "team", .id = 12));
+    WARD_CHECK(has(AC_GSHADOW, S("users:!:alpha:beta,alpha\nroot:!::\nteam:!::\n")));
+    WARD_CHECK(has(AC_SHADOW, tables[AC_SHADOW]));
+    return 0;
+}
+
 int main(void)
 {
+    WARD_CHECK(!preserve_unmodified());
     WARD_CHECK(!accounts());
     WARD_CHECK(!groups());
     WARD_CHECK(!individual_members());

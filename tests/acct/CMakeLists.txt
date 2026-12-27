@@ -58,13 +58,27 @@ foreach(name IN ITEMS domain ledger dispatch groups failcmd preflight)
 endforeach()
 
 if(WARD_DEV02_PREVIEW)
+    set(archive_support "${model}/archive_codec.c" "${model}/journal.c" "${model}/storage.c")
+    set(archive_core "${model}/archive.c" ${archive_support})
+    # Stop only the restart fixture after a real checkpoint. Do not redirect journal.c.
+    add_library(acct_archive_injected OBJECT "${model}/archive.c")
+    target_include_directories(acct_archive_injected PRIVATE "${model}" "${PROJECT_SOURCE_DIR}/src/common")
+    target_compile_options(acct_archive_injected PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/archive_fault.h")
+    target_compile_definitions(acct_archive_injected PRIVATE ACCT_ARCHIVE_REDIRECT)
+    ward_apply_flags(acct_archive_injected)
+    if(APPLE)
+        target_compile_definitions(acct_archive_injected PRIVATE _DARWIN_C_SOURCE)
+    endif()
+    acct_model_test(archive_restart ${domain_core} ${archive_support} $<TARGET_OBJECTS:acct_archive_injected>)
+    acct_model_test(archive ${domain_core} ${archive_core})
+    acct_model_test(archive_dispatch ${dispatch_core} ${archive_core})
     acct_model_test(storage "${model}/storage.c")
     acct_model_test(journal "${model}/journal.c" "${model}/transaction.c" "${model}/storage.c")
     acct_model_test(home_stage "${model}/home_stage.c" "${model}/storage.c")
     acct_model_test(home_gate "${model}/home_gate.c" "${model}/home.c" "${model}/home_stage.c"
         "${model}/storage.c" "${model}/journal.c" "${model}/transaction.c" "${model}/home_plan.c"
         "${model}/command.c" "${model}/defaults.c" "${model}/user_defaults.c")
-    foreach(name IN ITEMS storage journal home_stage home_gate)
+    foreach(name IN ITEMS storage journal home_stage home_gate archive archive_dispatch archive_restart)
         target_link_libraries(acct_${name} PRIVATE dev02_common dev01_common Threads::Threads)
         set_tests_properties(acct.${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
         if(APPLE)
@@ -120,7 +134,10 @@ if(WARD_DEV09_FUZZ)
     endforeach()
 endif()
 
-set(acct_sources "${model}/verify.c" "${model}/domain_internal.h"
+set(acct_sources "${model}/verify.c" "${model}/domain_internal.h" "${model}/domain_state.h"
+    "${model}/archive_codec.h" "${model}/archive_codec.c" "${model}/journal_io.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/archive_dispatch.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_fixture.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/archive_restart.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_fault.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/groups.c" "${CMAKE_CURRENT_SOURCE_DIR}/group_vectors.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/home_vectors.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/platform.c" "${CMAKE_CURRENT_SOURCE_DIR}/contract.c"
@@ -128,7 +145,7 @@ set(acct_sources "${model}/verify.c" "${model}/domain_internal.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/files.c" "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/defaults.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/user_defaults.c")
 foreach(module IN ITEMS records identity inventory diagnose defaults image policy failure transaction
-        domain storage home_stage home_plan home_gate journal executor ledger credential batch command dispatch failcmd preflight chpasswd usage user_defaults age_display sort home)
+        domain archive storage home_stage home_plan home_gate journal executor ledger credential batch command dispatch failcmd preflight chpasswd usage user_defaults age_display sort home)
     list(APPEND acct_sources "${model}/${module}.c" "${model}/${module}.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/${module}.c")
 endforeach()

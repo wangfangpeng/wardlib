@@ -1,4 +1,5 @@
 #include "domain_internal.h"
+#include "domain_state.h"
 #include "age_display.h"
 #include "sort.h"
 #include "ward_common.h"
@@ -8,25 +9,6 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Trusted, process-local primaries. No persistence or platform capabilities
- * are inferred from this adapter. All state is owned by a single domain. */
-typedef struct {
-    acct_execution issuer;
-    acct_event event;
-    acct_audit_record audit;
-    int prepared, unchanged;
-} operation;
-
-struct acct_domain {
-    pthread_mutex_t mutex;
-    pid_t process;
-    acct_config cfg;
-    ac_tx_state tx;
-    ac_tx_store store;
-    operation ops[AC_TX_SLOTS];
-    ac_image *current, *previous, *staged;
-    ac_id_map checkpoint;
-};
 typedef struct {
     uint32_t uid, primary;
     size_t length;
@@ -102,7 +84,9 @@ static acct_rc from_tx(ac_tx_rc r)
 
 static ac_tx_rc read_state(void *p, ac_tx_state *out)
 {
-    const acct_domain *d = p;
+    acct_domain *d = p;
+    if (d->check && !d->check(d))
+        return AC_TX_MAINTENANCE;
     *out = d->tx;
     return AC_TX_OK;
 }
@@ -112,9 +96,23 @@ static ac_tx_rc read_state(void *p, ac_tx_state *out)
 static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx_state *next)
 {
     acct_domain *d = p;
-    if (step == AC_TX_EPOCH) {
-        if (!d->staged || index >= AC_TX_SLOTS || next->epoch != d->tx.epoch + 1)
+    if (step == AC_TX_EPOCH &&
+        (!d->staged || index >= AC_TX_SLOTS || next->epoch != d->tx.epoch + 1))
+        return AC_TX_MAINTENANCE;
+    if (step == AC_TX_RESERVE) {
+        if (!d->issuing || index >= AC_TX_SLOTS)
             return AC_TX_MAINTENANCE;
+        d->ops[index] = (operation){.issuer = *d->issuing};
+    }
+    if (step == AC_TX_RECEIPT && index < AC_TX_SLOTS && d->unchanged_slot == index + 1 &&
+        next->slots[index].result.outcome == AC_TX_OLD)
+        d->ops[index].unchanged = 1;
+    if (d->save) {
+        ac_tx_rc rc = d->save(d, step, next);
+        if (rc)
+            return rc;
+    }
+    if (step == AC_TX_EPOCH) {
         discard(d->previous, sizeof(*d->previous));
         d->previous = d->current;
         d->current = d->staged;
@@ -146,6 +144,8 @@ static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
         return ACCT_DENIED;
     if (pthread_mutex_lock(&d->mutex))
         return ACCT_IO;
+    if (d->check && !d->check(d))
+        return leave(d, ACCT_RECOVERY);
     *now = (acct_execution){0};
     acct_rc rc = d->cfg.current(d->cfg.context, now);
     if (rc != ACCT_OK)
@@ -166,22 +166,26 @@ static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
     return ACCT_OK;
 }
 
-acct_rc acct_open(const acct_config *cfg, const ac_span files[AC_TABLES], acct_domain **out)
+acct_rc acct_domain_authorize(acct_domain *d)
+{
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    return rc ? rc : leave(d, ACCT_OK);
+}
+
+acct_rc acct_domain_new(const acct_config *cfg, acct_domain **out)
 {
     if (!out)
         return ACCT_INVALID;
     *out = NULL;
-    if (!cfg || !cfg->current || !cfg->retention || !files)
+    if (!cfg || !cfg->current || !cfg->retention || !cfg->key.id || !cfg->key.ns ||
+        !cfg->key.root || (unsigned)cfg->split > 1 || (unsigned)cfg->gshadow > 1)
         return ACCT_INVALID;
     acct_domain *d = calloc(1, sizeof(*d));
     if (!d)
         return ACCT_LIMIT;
-    ac_scratch scratch;
     d->current = calloc(1, sizeof(*d->current));
-    acct_rc rc = d->current ? from_image(ac_image_import(d->current, cfg->key, files, cfg->gshadow,
-                                                         cfg->split, &scratch))
-                            : ACCT_LIMIT;
-    (void)ward_memzero(&scratch, sizeof(scratch));
+    acct_rc rc = d->current ? ACCT_OK : ACCT_LIMIT;
     if (!rc && pthread_mutex_init(&d->mutex, NULL))
         rc = ACCT_IO;
     if (rc) {
@@ -191,7 +195,6 @@ acct_rc acct_open(const acct_config *cfg, const ac_span files[AC_TABLES], acct_d
     }
     d->process = getpid();
     d->cfg = *cfg;
-    d->checkpoint = d->current->ids;
     d->tx.domain = cfg->key;
     d->tx.page = d->tx.epoch = 1;
     for (size_t i = 1; i < AC_TX_END; ++i)
@@ -205,11 +208,35 @@ acct_rc acct_open(const acct_config *cfg, const ac_span files[AC_TABLES], acct_d
     return ACCT_OK;
 }
 
+acct_rc acct_open(const acct_config *cfg, const ac_span files[AC_TABLES], acct_domain **out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = NULL;
+    if (!files)
+        return ACCT_INVALID;
+    acct_rc rc = acct_domain_new(cfg, out);
+    if (rc)
+        return rc;
+    acct_domain *d = *out;
+    ac_scratch scratch;
+    rc = from_image(
+        ac_image_import(d->current, cfg->key, files, cfg->gshadow, cfg->split, &scratch));
+    (void)ward_memzero(&scratch, sizeof(scratch));
+    if (rc)
+        acct_close(out);
+    else
+        d->checkpoint = d->current->ids;
+    return rc;
+}
+
 void acct_close(acct_domain **domain)
 {
     if (!domain || !*domain)
         return;
     acct_domain *d = *domain;
+    if (d->detach && d->detach(d) == ACCT_DENIED)
+        return;
     *domain = NULL;
     if (d->process == getpid())
         (void)pthread_mutex_destroy(&d->mutex);
@@ -265,12 +292,13 @@ acct_rc acct_issue_op(acct_domain *d, uint64_t request, acct_scope scope, uint64
         return leave(d, ACCT_CONFLICT);
     acct_id id = {.key = d->cfg.key, .request = request, .scope = scope};
     ac_tx_result result;
+    d->issuing = &who;
     rc = from_tx(ac_tx_reserve(&d->store, binding(d, &who, id), until, &result));
+    d->issuing = NULL;
     if (!rc) {
         size_t k = slot_of(d, result.id);
         if (k == AC_TX_SLOTS)
             return leave(d, ACCT_RECOVERY);
-        d->ops[k] = (operation){.issuer = who};
         id.number = result.id;
         *out = id;
     }
@@ -567,11 +595,11 @@ acct_rc acct_group_unchanged(const acct_view *v, uint64_t grant, ac_span name, u
         rc = ACCT_CONFLICT;
     ac_tx_result result = {0};
     if (!rc) {
+        d->unchanged_slot = slot + 1;
         rc = from_tx(ac_tx_cancel(&d->store, binding(d, &who, v->id), v->id.number, &result));
+        d->unchanged_slot = 0;
         if (!rc && (result.outcome != AC_TX_OLD || result.epoch != epoch))
             rc = ACCT_RECOVERY;
-        if (!rc)
-            d->ops[slot].unchanged = 1;
     }
     rc = leave(d, rc);
     if (!rc)
@@ -700,8 +728,15 @@ static acct_rc begin(acct_domain *d, const acct_view *v, size_t count, acct_plan
     rc = reserved(d, &who, v->id, &k);
     if (!rc && (!same_actor(&v->who, &who) || d->ops[k].prepared || v->epoch != d->tx.epoch))
         rc = ACCT_CONFLICT;
-    if (!rc)
+    if (!rc) {
         d->ops[k].prepared = 1;
+        /* Losing an abandoned plan must not permit a fresh preparation
+         * against the same reservation after a restart. */
+        if (d->save) {
+            d->tx.checkpoint = d->store.now;
+            rc = from_tx(d->save(d, AC_TX_RESYNC, &d->tx));
+        }
+    }
     rc = leave(d, rc);
     if (rc)
         return rc;
