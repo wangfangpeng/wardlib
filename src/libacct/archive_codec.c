@@ -363,8 +363,8 @@ static int release_fields(wire *w, ac_release_record *r, ac_domain key)
 }
 
 /* 17 common words, 15 image versions, at most 42 manifest words,
- * 34 words per retained slot and one bounded release section. */
-_Static_assert((17 + AC_TX_END - 1 + 10 + 2 * AC_TX_LIMIT_ITEMS + 34 * AC_TX_SLOTS) * 8 +
+ * 34 words per retained slot, a bounded release section and retirement bitmap. */
+_Static_assert((18 + AC_TX_END - 1 + 10 + 2 * AC_TX_LIMIT_ITEMS + 34 * AC_TX_SLOTS) * 8 +
                        AC_RELEASE_LIMIT <=
                    AC_ARCHIVE_PAGE,
                "complete journal frame");
@@ -558,6 +558,22 @@ static int history(wire *w, acct_domain *d, const ac_tx_state *s, uint64_t curre
         return 0;
     if (!releases(w, &t, d->cfg.key) || !bindings(d, s, &t, current))
         return 0;
+    /* Zero is the old all-zero tail. Every set bit must refer to a
+     * completed removal and release that the chosen account epoch knows. */
+    const uint64_t tag = UINT64_C(0x3154524343414100);
+    uint64_t allowed = 0;
+    for (size_t i = 0; i < t.count; i++)
+        if (t.records[i].transfer >= AC_REMOVE_HOME && t.records[i].epoch <= s->epoch &&
+            !(s->log.area != AC_TX_IDLE && s->log.owner.scope == ACCT_HOME_RELEASE &&
+              s->log.id.number == t.records[i].id.number.number))
+            allowed |= UINT64_C(1) << i;
+    uint64_t mask = w->reading ? 0 : d->retire_mask;
+    uint64_t word = mask ? tag | mask : 0;
+    if ((mask & ~allowed) || !scalar(w, &word) ||
+        (word && ((word & ~allowed) != tag || !(word & allowed))))
+        return 0;
+    if (w->reading)
+        d->retire_mask = word & allowed;
     if (w->reading && t.count) {
         d->retired = t.count - 1;
         d->released = t.records[d->retired];

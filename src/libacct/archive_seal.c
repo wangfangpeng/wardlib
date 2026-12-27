@@ -9,7 +9,7 @@
 
 const char *ac_sidecar(size_t index, unsigned file)
 {
-#define FILES(base) {base "-seal", base "-seal.copy", base "-result"}
+#define FILES(base) {base "-seal", base "-seal.copy", base "-result", base "-retire"}
     static const char *const names[][AC_SIDECARS] = {
         FILES(".archive-home"),   FILES(".archive-home-1"), FILES(".archive-home-2"),
         FILES(".archive-home-3"), FILES(".archive-home-4"), FILES(".archive-home-5"),
@@ -279,7 +279,7 @@ int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan 
 static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
 {
     int retired = slot == AC_TX_SLOTS;
-    const ac_release_record *previous = &d->released;
+    const ac_release_record *previous = retired ? acct_released(d, s->index) : &d->released;
     const operation prior = {.ticket = previous->ticket, .event = {.epoch = previous->epoch - 1}};
     const ac_tx_slot saved = {
         .result = {.id = previous->original.number},
@@ -330,10 +330,11 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_a
         return 0;
     ac_owner owner = {d->cfg.key, h[SERIAL], h[ACCOUNT]};
     if (s->transfer >= AC_REMOVE_HOME) {
+        ac_id_result found = ac_id_read(&image->ids, name, &subject);
         if (!owner.account || !owner.serial || owner.serial > image->ids.version.epoch ||
             owner.account > image->ids.version.issued || home.size != skel.size ||
             memcmp(home.data, skel.data, home.size) ||
-            ac_id_read(&image->ids, name, &subject) != AC_ID_MISSING)
+            (found != AC_ID_MISSING && (!retired || found != AC_ID_OK)))
             return 0;
         for (size_t i = 0; i < image->ids.count; i++)
             if (owner.account == image->ids.rows[i].owner.account &&
@@ -371,15 +372,10 @@ void ac_seal_drop(ac_archive_seal *seal)
     *seal = (ac_archive_seal){0};
 }
 
-int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
+static int read_seal(const acct_domain *d, size_t slot, const ac_image *image, size_t count,
+                     ac_archive_seal *s)
 {
     const ac_storage_guard *g = ac_archive_guard(d);
-    size_t count = acct_releases(d);
-    if (slot == AC_TX_SLOTS) {
-        if (!count)
-            return 0;
-        --count;
-    }
     if (count >= AC_HOME_HISTORY)
         return 0;
     *s = (ac_archive_seal){.index = count};
@@ -404,6 +400,23 @@ int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_ar
         }
     }
     return 1;
+}
+
+int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
+{
+    size_t count = acct_releases(d);
+    if (slot == AC_TX_SLOTS) {
+        if (!count)
+            return 0;
+        --count;
+    }
+    return read_seal(d, slot, image, count, s);
+}
+
+int ac_seal_removed(const acct_domain *d, size_t index, ac_archive_seal *s)
+{
+    return index < acct_releases(d) && acct_released(d, index)->transfer >= AC_REMOVE_HOME &&
+           read_seal(d, AC_TX_SLOTS, d->current, index, s);
 }
 
 int ac_seal_previous(const acct_domain *d, ac_archive_seal *seal)
@@ -459,4 +472,139 @@ int ac_seal_validate(const ac_storage_guard *g, const ac_archive_seal *s, int in
     }
     ac_home_stage_drop(&view);
     return ok;
+}
+
+/* Retirement never turns persisted names into filesystem operands.
+ * Reconstruct a deterministic postorder over the sealed parent links.
+ * Compare each remaining node with a fresh independent walk, then return
+ * only the selected live entry's index to the executor. */
+typedef struct {
+    uint64_t parent, inode;
+    size_t start, end;
+    int directory, changed, gone;
+} retained;
+
+static int manifest(cursor *c, retained *rows, size_t count, uint64_t root)
+{
+    for (size_t i = 0; i <= count; i++) {
+        uint64_t values[NODE_WORDS];
+        for (size_t j = 0; j < NODE_WORDS; j++)
+            if (ward_load_le(c->bytes, c->limit, c->pos + j * 8, 8, &values[j]))
+                return 0;
+        retained *r = &rows[i];
+        r->start = c->pos;
+        r->parent = values[0];
+        r->inode = values[1];
+        uint64_t type = values[2] & S_IFMT;
+        r->directory = type == S_IFDIR;
+        if (!r->inode || (!i && (r->inode != root || r->parent || !r->directory || values[9])) ||
+            (i && (!r->parent || r->inode == root || !values[9])) || values[9] > STAGE_NAME ||
+            (i > 1 && r->inode <= rows[i - 1].inode) ||
+            (!r->directory && (type != S_IFREG || values[6] > AC_STAGE_BYTES)))
+            return 0;
+        size_t size = NODE_WORDS * 8 + (size_t)values[9] + (r->directory ? 0 : (size_t)values[6]);
+        if (size > c->limit - c->pos)
+            return 0;
+        c->pos += size;
+        r->end = c->pos;
+    }
+    return c->pos == c->limit;
+}
+
+static int postorder(retained *rows, size_t count, size_t removed, size_t *next)
+{
+    size_t depth = 0, order = 0, path[AC_STAGE_DEPTH + 1] = {0};
+    for (;;) {
+        retained *r = &rows[path[depth]];
+        size_t child = 1;
+        while (child <= count && (rows[child].gone || rows[child].parent != r->inode))
+            child++;
+        if (child <= count) {
+            if (!r->directory || depth == AC_STAGE_DEPTH)
+                return 0;
+            path[++depth] = child;
+            continue;
+        }
+        if (order == removed)
+            *next = path[depth];
+        r->gone = order < removed ? 1 : 2;
+        if (!depth)
+            break;
+        --depth;
+        if (order++ < removed)
+            rows[path[depth]].changed = 1;
+    }
+    if (order != count)
+        return 0;
+    /* Only confirmed entries may be absent from the fresh walk. */
+    for (size_t i = 0; i <= count; i++)
+        rows[i].gone = rows[i].gone == 1;
+    return 1;
+}
+
+/* Removing a direct child changes directory size, link count and times.
+ * Its identity, mode, ownership, exact name and remaining children are
+ * still required. All other entries keep their original stamps. */
+static int adjusted(cursor *c, const entry *e, uint64_t parent)
+{
+    const struct stat *s = &e->original;
+    size_t length = strlen(e->name);
+    const uint64_t first[] = {parent, s->st_ino, !parent ? (S_IFDIR | 0700) : s->st_mode, s->st_uid,
+                              s->st_gid};
+    const uint64_t last[] = {length, (uint64_t)s->st_dev};
+    if (!S_ISDIR(s->st_mode) || !words(c, first, 5))
+        return 0;
+    c->pos += 4 * 8;
+    if (!words(c, last, 2))
+        return 0;
+    c->pos += 2 * 8;
+    return consume(c, e->name, length);
+}
+
+static int sealed_remainder(const ac_storage_guard *g, const ac_archive_seal *seal,
+                            const ac_home_tree *live, size_t removed, size_t *next)
+{
+    retained rows[AC_STAGE_ENTRIES + 1] = {0};
+    cursor c = {seal->data.data, seal->offset, seal->size, 1};
+    size_t count = (size_t)seal->job.entries, target = 0;
+    struct stat st;
+    if (live->count != count - removed || fstat(g->dir.fd, &st) || !directory(&c, &st) ||
+        !manifest(&c, rows, count, seal->job.inode) || !postorder(rows, count, removed, &target))
+        return 0;
+    *next = SIZE_MAX;
+    for (size_t i = 0; i <= live->count; i++) {
+        const entry *e = &live->nodes[i];
+        uint64_t parent = i ? live->nodes[e->parent].original.st_ino : 0;
+        size_t j = 0;
+        while (j <= count && rows[j].inode != e->original.st_ino)
+            j++;
+        if (j > count || rows[j].gone || rows[j].parent != parent)
+            return 0;
+        c.pos = rows[j].start;
+        c.limit = rows[j].end;
+        if (!(rows[j].changed ? adjusted(&c, e, parent) : node(&c, e, parent, !i)) ||
+            c.pos != c.limit)
+            return 0;
+        rows[j].gone = 1;
+        if (j == target)
+            *next = i;
+    }
+    return *next != SIZE_MAX;
+}
+
+int ac_seal_remaining(const ac_storage_guard *g, const ac_archive_seal *seal, size_t removed,
+                      ac_home_stage_result *view, size_t *next)
+{
+    _Static_assert(AC_LEAF_LAST - AC_LEAF_RECYCLE + 1 == AC_HOME_HISTORY, "private recycle roots");
+    if (seal->index >= AC_HOME_HISTORY || seal->transfer < AC_REMOVE_HOME ||
+        removed > seal->job.entries || seal->job.entries > AC_STAGE_ENTRIES ||
+        seal->stage.location != AC_PARENT_BASE)
+        return 0;
+    ac_home_leaf leaf = (ac_home_leaf)(AC_LEAF_RECYCLE + seal->index);
+    if (ac_home_tree_capture(g, &seal->stage, leaf, seal->job.parent, seal->job.inode, view))
+        return 0;
+    if (sealed_remainder(g, seal, view->evidence, removed, next))
+        return 1;
+    ac_home_stage_drop(view);
+    return 0;
 }

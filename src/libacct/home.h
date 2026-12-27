@@ -17,7 +17,13 @@ typedef struct {
     uint64_t inode, birth, seal, entries; /* seal covers template, contents and attributes */
 } ac_home_job;
 
-typedef enum { AC_HOME_NO_USE, AC_HOME_INSPECT, AC_HOME_FINISH, AC_HOME_RELEASE } ac_home_use;
+typedef enum {
+    AC_HOME_NO_USE,
+    AC_HOME_INSPECT,
+    AC_HOME_FINISH,
+    AC_HOME_RELEASE,
+    AC_HOME_RETIRE
+} ac_home_use;
 typedef struct {
     ac_home_job job;
     ac_home_use use;

@@ -99,6 +99,14 @@ static int proof(delivery *a, receipt *r)
     return !ward_free_zero(&blob.block) && ok;
 }
 
+int ac_seal_applied(acct_domain *d, const ac_archive_seal *seal, uint64_t completion)
+{
+    delivery a = {.d = d, .seal = *seal};
+    receipt r;
+    return completion && proof(&a, &r) && r.value.outcome == AC_HOME_APPLIED &&
+           r.value.attempt == completion && r.value.marker == completion;
+}
+
 /* A new attempt can replace only the immediately preceding NO_EFFECT.
  * If a crash leaves that old record, it never applies to the new attempt. */
 static int publish(delivery *a, ac_home_delivery outcome, uint64_t occupant)

@@ -570,8 +570,19 @@ ward_err_t ac_home_stage_prepare(const ac_storage_guard *g, const ac_home_stage_
 
 const char *ac_home_leaf_name(ac_home_leaf leaf)
 {
-    static const char *const names[] = {stage, destination, "moved", ".home-retired"};
-    return (unsigned)leaf <= AC_LEAF_RETIRED ? names[leaf] : NULL;
+    static const char *const names[] = {stage,
+                                        destination,
+                                        "moved",
+                                        ".home-retired",
+                                        ".home-recycle-0",
+                                        ".home-recycle-1",
+                                        ".home-recycle-2",
+                                        ".home-recycle-3",
+                                        ".home-recycle-4",
+                                        ".home-recycle-5",
+                                        ".home-recycle-6",
+                                        ".home-recycle-7"};
+    return (unsigned)leaf < sizeof(names) / sizeof(*names) ? names[leaf] : NULL;
 }
 
 ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,

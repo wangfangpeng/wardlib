@@ -17,10 +17,17 @@ typedef struct {
     size_t offset, size, index;
     ac_transfer transfer;
 } ac_archive_seal;
-enum { AC_SIDECAR_SEAL, AC_SIDECAR_COPY, AC_SIDECAR_RESULT, AC_SIDECARS };
+enum { AC_SIDECAR_SEAL, AC_SIDECAR_COPY, AC_SIDECAR_RESULT, AC_SIDECAR_RETIRE, AC_SIDECARS };
 const char *ac_sidecar(size_t index, unsigned file);
 ac_home_leaf ac_transfer_leaf(ac_transfer transfer, int installed);
 int ac_seal_available(const ac_storage_guard *g, size_t index);
+int ac_seal_removed(const acct_domain *d, size_t index, ac_archive_seal *seal);
+int ac_seal_applied(acct_domain *d, const ac_archive_seal *seal, uint64_t completion);
+/* Rewalk the fixed recycle root. Return a live, independently enumerated
+ * tree and the next leaf within it. Names from disk evidence are never used
+ * as filesystem operands. */
+int ac_seal_remaining(const ac_storage_guard *g, const ac_archive_seal *seal, size_t removed,
+                      ac_home_stage_result *view, size_t *next);
 int ac_seal_previous(const acct_domain *d, ac_archive_seal *seal);
 int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan *plan,
                   const ac_home_stage_result *tree, uint64_t ticket, acct_id id, uint64_t actor,

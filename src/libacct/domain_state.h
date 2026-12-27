@@ -40,6 +40,7 @@ struct acct_domain {
     ac_release_record released;
     ac_release_record prior[AC_HOME_HISTORY - 1];
     size_t retired;
+    uint64_t retire_mask; /* permanent bit per started, released quarantine */
     const ac_release_record *releasing;
     size_t unchanged_slot; /* 1-based, valid only during group cancellation */
     struct acct_archive *archive;

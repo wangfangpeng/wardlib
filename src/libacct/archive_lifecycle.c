@@ -1,5 +1,6 @@
 #include "archive_lifecycle.h"
 #include "archive_seal.h"
+#include "archive_retire.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -130,7 +131,7 @@ static int physical(lifecycle *c, acct_domain *d)
         return 1;
     if (fstatat(g->dir.fd, ac_home_leaf_name(ac_transfer_leaf(c->transfer, 1)), &root,
                 AT_SYMLINK_NOFOLLOW))
-        return errno == ENOENT;
+        return errno == ENOENT && (c->transfer == AC_MOVE || ac_archive_quarantine_free(d));
     c->diagnostic = AC_HOME_EXIT_DIRECTORY;
     return 0;
 }

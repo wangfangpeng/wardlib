@@ -158,7 +158,8 @@ static int home_suite(int (*run)(int root))
                                  ".archive-1.copy",
                                  ".archive-home-seal",
                                  ".archive-home-seal.copy",
-                                 ".archive-home-result"};
+                                 ".archive-home-result",
+                                 ".archive-home-retire"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
         WARD_CHECK(!unlinkat(dir, names[i], 0) || errno == ENOENT);
     for (size_t k = 1; k < AC_HOME_HISTORY; k++)
