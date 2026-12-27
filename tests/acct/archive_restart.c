@@ -15,11 +15,24 @@ typedef enum {
     READ_ERROR,
     READ_TRUNCATED,
     READ_CHANGED,
+    READ_DEVICE,
+    READ_OWNER,
+    READ_LINK,
+    READ_MODE,
+    STAGE_STAT,
     WRITE_ERROR,
     CLEANUP_ERROR,
     UNCERTAIN,
     BEFORE_DECISION,
-    AFTER_DECISION
+    AFTER_DECISION,
+    READ_INODE,
+    LOG_STAT,
+    SLOT_STAT,
+    LOG_READ,
+    LOG_CHANGED,
+    OWNER_LOCK,
+    GROUP_LOCK,
+    CLOSE_ERROR
 } fault;
 static fault inject;
 
@@ -29,6 +42,46 @@ static int take(fault f)
         return 0;
     inject = NONE;
     return 1;
+}
+
+/* The induced errors are confined to archive.c. Never change the real
+ * owner or device, and always release a descriptor before reporting EIO. */
+int archive_close_file(int fd)
+{
+    int rc = close(fd);
+    if (!rc && take(CLOSE_ERROR)) {
+        errno = EIO;
+        return -1;
+    }
+    return rc;
+}
+
+int archive_stat(int fd, const char *path, struct stat *out, int flags)
+{
+    if ((!strcmp(path, AC_ARCHIVE_NAME) && take(LOG_STAT)) ||
+        (!strcmp(path, ".archive-0") && take(SLOT_STAT)) ||
+        (!strcmp(path, ".archive-0.copy") && take(STAGE_STAT))) {
+        errno = EIO;
+        return -1;
+    }
+    return fstatat(fd, path, out, flags);
+}
+
+ac_tx_rc archive_load(ac_checkpoint_file file, unsigned char *bytes, size_t size)
+{
+    if (take(LOG_READ))
+        return AC_TX_RESTRICT;
+    ac_tx_rc rc = ac_checkpoint_load(file, bytes, size);
+    if (!rc && size && take(LOG_CHANGED))
+        bytes[0] ^= 1;
+    return rc;
+}
+
+ward_err_t archive_validate(const ac_storage_guard *guard, ac_storage_key key)
+{
+    if (take(key == AC_STORAGE_A ? OWNER_LOCK : GROUP_LOCK))
+        return WARD_TRUST;
+    return ac_storage_revalidate(guard, key);
 }
 
 int archive_sync(int fd)
@@ -59,6 +112,16 @@ ward_err_t archive_read(ward_dir_t dir, ward_leaf_t leaf, size_t limit, ward_blo
         return WARD_IO;
     ward_err_t rc = ward_fs_read_file(dir, leaf, limit, out);
     if (!rc && out->length) {
+        if (take(READ_DEVICE))
+            out->info.st_dev = out->info.st_dev == 0 ? 1 : 0;
+        if (take(READ_OWNER))
+            out->info.st_uid = 0;
+        if (take(READ_LINK))
+            out->info.st_nlink = 2;
+        if (take(READ_MODE))
+            out->info.st_mode |= 0044;
+        if (take(READ_INODE))
+            ++out->info.st_ino;
         if (take(READ_TRUNCATED))
             --out->length;
         if (take(READ_CHANGED))
@@ -185,8 +248,9 @@ static int io_failure(int root)
         actor.role = ACCT_INSPECT;
         WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) == ACCT_DENIED && !d);
         actor.role = ACCT_ADMIN;
-        const fault errors[] = {NO_MEMORY,  SYNC_FILE,      SYNC_DIR,
-                                READ_ERROR, READ_TRUNCATED, READ_CHANGED};
+        const fault errors[] = {NO_MEMORY,      SYNC_FILE,    SYNC_DIR,   READ_ERROR,
+                                READ_TRUNCATED, READ_CHANGED, READ_INODE, LOG_STAT,
+                                LOG_READ,       OWNER_LOCK,   GROUP_LOCK};
         for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); ++i) {
             inject = errors[i];
             WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) ==
@@ -194,7 +258,8 @@ static int io_failure(int root)
             WARD_CHECK(!d && inject == NONE);
         }
         WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d) && !check_users(d, 1, 10));
-        WARD_CHECK(!acct_archive_close(&d));
+        inject = CLOSE_ERROR;
+        WARD_CHECK(acct_archive_close(&d) == ACCT_IO && !d && inject == NONE);
         return 0;
     }
     acct_id id;
@@ -226,10 +291,77 @@ static int io_failure(int root)
     return 0;
 }
 
+static void *wrong_thread(void *context)
+{
+    acct_domain *d = context;
+    acct_view *v = NULL;
+    int denied = acct_snapshot(d, NULL, &v) == ACCT_RECOVERY && !v &&
+                 acct_archive_close(&d) == ACCT_DENIED && d == context;
+    return denied ? NULL : context;
+}
+
+static int storage_checks(int root)
+{
+    acct_execution actor = {
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    const acct_config cfg = {
+        .key = {9, 8, 7}, .context = &actor, .current = current, .gshadow = 1, .retention = 100};
+    acct_domain *d = NULL;
+    WARD_CHECK(!acct_open(&cfg, seed, &d));
+    WARD_CHECK(acct_archive_close(&d) == ACCT_INVALID && d);
+    acct_close(&d);
+    WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) == ACCT_RECOVERY && !d);
+    const fault init[] = {LOG_STAT, SLOT_STAT, NO_BUFFER, WRITE_ERROR};
+    for (size_t i = 0; i < sizeof(init) / sizeof(*init); ++i) {
+        inject = init[i];
+        WARD_CHECK(acct_archive_open(&cfg, root, seed, &d) == ACCT_RECOVERY && !d &&
+                   inject == NONE);
+    }
+    WARD_CHECK(!acct_archive_open(&cfg, root, seed, &d));
+    pthread_t thread;
+    void *ret;
+    WARD_CHECK(!pthread_create(&thread, NULL, wrong_thread, d));
+    WARD_CHECK(!pthread_join(thread, &ret) && !ret && !check_users(d, 1, 10));
+    int fd = openat(root, "offline-fixture", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    WARD_CHECK(fd >= 0);
+    const fault faults[] = {LOG_CHANGED, LOG_READ, OWNER_LOCK, GROUP_LOCK};
+    for (size_t i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
+        acct_view *v = NULL;
+        inject = faults[i];
+        WARD_CHECK(acct_snapshot(d, NULL, &v) == ACCT_RECOVERY && !v && inject == NONE);
+        WARD_CHECK(acct_snapshot(d, NULL, &v) == ACCT_RECOVERY && !v);
+        WARD_CHECK(!acct_archive_close(&d) && !acct_archive_open(&cfg, root, NULL, &d));
+    }
+    /* A legal-looking replacement must not inherit the open handle's pins. */
+    WARD_CHECK(!renameat(fd, ".archive-1", fd, "displaced"));
+    int file = openat(fd, ".archive-1", O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    WARD_CHECK(file >= 0 && !close(file));
+    acct_view *v = NULL;
+    WARD_CHECK(acct_snapshot(d, NULL, &v) == ACCT_RECOVERY && !v);
+    WARD_CHECK(!acct_archive_close(&d) && !renameat(fd, "displaced", fd, ".archive-1"));
+    WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+    WARD_CHECK(!linkat(fd, ".archive-1", fd, "extra", 0));
+    WARD_CHECK(acct_snapshot(d, NULL, &v) == ACCT_RECOVERY && !v);
+    WARD_CHECK(!acct_archive_close(&d));
+    WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) == ACCT_RECOVERY && !d);
+    WARD_CHECK(!unlinkat(fd, "extra", 0));
+    WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d) && !check_users(d, 1, 10));
+    WARD_CHECK(!acct_archive_close(&d));
+    WARD_CHECK(!linkat(fd, AC_ARCHIVE_NAME, fd, "extra", 0));
+    WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) == ACCT_RECOVERY && !d);
+    WARD_CHECK(!unlinkat(fd, "extra", 0));
+    file = openat(fd, AC_ARCHIVE_NAME, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    WARD_CHECK(file >= 0 && !ftruncate(file, 1) && !close(file));
+    WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) == ACCT_RECOVERY && !d);
+    WARD_CHECK(!close(fd));
+    return 0;
+}
+
 int main(void)
 {
     if (!geteuid() || getuid() != geteuid() || getgid() != getegid())
         return 77;
+    WARD_CHECK(!isolated(storage_checks));
     for (scenario = NO_MEMORY; scenario <= AFTER_DECISION; ++scenario)
         WARD_CHECK(!isolated(io_failure));
     static const ac_tx_step common[] = {AC_TX_RECEIPT,     AC_TX_RETIRE,        AC_TX_STABLE_PAGE,

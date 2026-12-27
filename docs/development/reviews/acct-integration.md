@@ -48,3 +48,9 @@
 上述构建均通过，无跳过。另在隔离 Linux arm64、GCC 12.2、glibc 2.36 下，以非特权身份执行 16 个程序并通过。32 个实现文件合并行覆盖 97.12%，分支覆盖 92.10%。其中 `archive_codec.c` 分支覆盖 88.40%，`archive.c` 为 76.98%，后者仍需补测。上述行覆盖率不等同于 TST-01 语句覆盖率。
 
 在仓库根目录按[构建说明](acct-host.md)启用 `WARD_ACCT_MODEL` 和 `WARD_DEV02_PREVIEW` 或更高组合，执行 `ctest --test-dir build/acct-host -R '^acct\.archive' --output-on-failure --no-tests=error`。默认内存入口不访问文件。
+
+### 首批故障补测
+
+在 `16c4044` 上对[测试替身](../../../tests/acct/archive_fault.h)和[重开用例](../../../tests/acct/archive_restart.c)补充建档和重开时的 I/O 失败、元数据不一致、错误线程访问、确认关闭报错后可重新独占打开、打开期间的副本替换和检查点变化。重开之前原句柄持续限访，错误线程的调用单独拒绝，不影响原线程。独立审核通过。
+
+只合并三个归档测试程序的新 LLVM 计数，`archive.c` 行覆盖 96.58%、分支覆盖 88.49%，`archive_codec.c` 分别为 98.88%、88.53%。复跑 Release 306 项、静态分析 228 项、ASan 230 项、TSan 228 项和隔离 Linux 的 16 个程序，全部通过。
