@@ -241,7 +241,7 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
         op->event.epoch = op->audit.epoch = epoch;
         op->event.operation = op->audit.operation = r->id.number;
     }
-    NUMBER(op->event.changed_tables, unsigned, (ACCT_HOME_BIT << 3) - 1u);
+    NUMBER(op->event.changed_tables, unsigned, ((AC_MOVE_COPY + 1u) << ACCT_HOME_SHIFT) - 1u);
     NUMBER(op->event.changes, size_t, ACCT_BATCH_MAX);
     NUMBER(op->audit.old_skipped, size_t, op->event.changes);
     unsigned transfer = op->event.changed_tables >> ACCT_HOME_SHIFT;
@@ -275,7 +275,10 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
             (op->completion && op->completion != op->attempt) ||
             (slot->owner.scope != ACCT_ACCOUNTS && slot->owner.scope != ACCT_MIXED) ||
             !(op->event.changed_tables & (1u << AC_PASSWD)) ||
-            ((transfer != AC_MOVE) != !!(op->event.changed_tables & (1u << AC_SHADOW))))
+            (transfer == AC_MOVE_COPY &&
+             (op->attempt > 2 || (op->completion && op->completion != 2))) ||
+            ((transfer != AC_MOVE && transfer != AC_MOVE_COPY) !=
+             !!(op->event.changed_tables & (1u << AC_SHADOW))))
             return 0;
     }
     int failure = slot->owner.scope == ACCT_FAILURES;
@@ -416,19 +419,24 @@ static int releases(wire *w, timeline *t, ac_domain key)
         ac_release_record *r = &t->records[i];
         if (!release_fields(w, r, key))
             return 0;
-        NUMBER(r->transfer, ac_transfer, AC_REMOVE_MOVED);
+        NUMBER(r->transfer, ac_transfer, AC_MOVE_COPY);
+        if (r->transfer == AC_MOVE_COPY && r->completion != 2)
+            return 0;
         if (i) {
             const ac_release_record *prior = &t->records[i - 1];
             if (prior->epoch >= r->epoch - 1 || prior->id.request >= r->original.request ||
                 prior->id.number.number >= r->original.number.number)
                 return 0;
-            int removed = prior->transfer == AC_REMOVE_HOME || prior->transfer == AC_REMOVE_MOVED;
+            if (prior->transfer == AC_MOVE_COPY)
+                return 0;
+            int removed = ac_transfer_removes(prior->transfer);
             int same =
                 prior->owner.serial == r->owner.serial && prior->owner.account == r->owner.account;
             if (removed ? (r->transfer != AC_INSTALL || same)
-                        : (!same || (prior->transfer == AC_MOVE ? r->transfer != AC_REMOVE_MOVED
-                                                                : (r->transfer != AC_MOVE &&
-                                                                   r->transfer != AC_REMOVE_HOME))))
+                        : (!same || (prior->transfer == AC_MOVE
+                                         ? r->transfer != AC_REMOVE_MOVED
+                                         : (r->transfer != AC_MOVE && r->transfer != AC_MOVE_COPY &&
+                                            r->transfer != AC_REMOVE_HOME))))
                 return 0;
         } else if (r->transfer == AC_REMOVE_MOVED)
             return 0;
@@ -690,7 +698,7 @@ static int history(wire *w, acct_domain *d, const ac_tx_state *s, uint64_t curre
     const uint64_t tag = UINT64_C(0x3154524343414100);
     uint64_t allowed = 0;
     for (size_t i = 0; i < t.count; i++)
-        if (t.records[i].transfer >= AC_REMOVE_HOME && t.records[i].epoch <= s->epoch &&
+        if (ac_transfer_quarantines(t.records[i].transfer) && t.records[i].epoch <= s->epoch &&
             !(s->log.area != AC_TX_IDLE && s->log.owner.scope == ACCT_HOME_RELEASE &&
               s->log.id.number == t.records[i].id.number.number))
             allowed |= UINT64_C(1) << i;

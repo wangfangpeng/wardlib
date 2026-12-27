@@ -54,7 +54,7 @@ static acct_rc preflight(acct_domain *d, acct_execution *who, void *ctx)
     if (ac_old_pending(d))
         return ACCT_BUSY;
     if (ac_seal_next(d) >= AC_HOME_HISTORY || d->old_count >= AC_OLD_LIMIT ||
-        (d->released.epoch && d->released.transfer < AC_REMOVE_HOME))
+        (d->released.epoch && !ac_transfer_removes(d->released.transfer)))
         return ACCT_LIMIT;
     if (acct_by_ticket(d, s->ticket) || ac_old_ticket(d, s->ticket))
         return ACCT_CONFLICT;
@@ -96,7 +96,8 @@ static acct_rc prepare(void *ctx, acct_domain *d, const acct_execution *who, acc
     c->out->parent_level = c->tree.parent_level;
     if (rc)
         return rc == WARD_TOO_LARGE ? ACCT_LIMIT : ACCT_CONFLICT;
-    if (!ac_seal_write(d, candidate, &c->plan, &c->tree, s->ticket, id, who->grant, AC_INSTALL))
+    if (!ac_seal_write(d, candidate, &c->plan, &c->tree, s->ticket, id, who->grant, AC_INSTALL,
+                       NULL))
         return ACCT_CONFLICT;
     *ticket = s->ticket;
     return ACCT_OK;

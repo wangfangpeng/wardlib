@@ -25,6 +25,7 @@ struct ac_home_tree {
     const char *capture_root;
     dev_t device;
     ino_t root;
+    int peer;
     int stage_fd; /* Pin through the external move. Prevent inode reuse. */
     size_t held;
     component chain[AC_PARENT_GROUP];
@@ -51,4 +52,9 @@ const char *ac_home_leaf_name(ac_home_leaf leaf);
 ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,
                                 ac_home_leaf leaf, uint64_t expected_parent,
                                 uint64_t expected_inode, ac_home_stage_result *out);
+ward_err_t ac_home_tree_capture_peer(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                     int installed, uint64_t expected_parent,
+                                     uint64_t expected_inode, ac_home_stage_result *out);
+ward_err_t ac_home_peer_copy(const ac_storage_guard *g, const ac_home_stage_result *source_tree,
+                             ac_home_stage_result *out);
 #endif

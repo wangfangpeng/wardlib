@@ -644,7 +644,12 @@ def check_home_route(rows, observed):
     required(replay, '#include "home_vectors.inc"', "ac_archive_useradd(", "home_step(", "home_inspect(")
     required(source("archive_lifecycle.c"), "ac_archive_lifecycle(")
     vectors = without_comments(Path(__file__).with_name("archive_lifecycle_vectors.c").read_text(encoding="utf-8"))
-    required(vectors, '#include "home_lifecycle.inc"', '#include "option_probes.h"',
+    fixture = without_comments(Path(__file__).with_name("archive_lifecycle_fixture.h").read_text(encoding="utf-8"))
+    required(fixture, '#include "home_lifecycle.inc"')
+    cross = without_comments(Path(__file__).with_name("archive_cross_restart.c").read_text(encoding="utf-8"))
+    required(cross, '#include "archive_lifecycle_fixture.h"', '"mv11"', "ac_archive_lifecycle(",
+             "acct_archive_attach_peer(", "home_step(", "home_release(", "acct_archive_home_retire(")
+    required(vectors, '#include "archive_lifecycle_fixture.h"', '#include "option_probes.h"',
              "ac_archive_lifecycle(", "ac_archive_useradd(", "home_step(", "home_release(",
              "useradd.12", "useradd.15", "userdel.03", "usermod.11")
     required(Path(__file__).with_name("option_probes.h").read_text(encoding="utf-8"),

@@ -154,6 +154,7 @@ static int home_dispose_fixture(int root)
                                  ".archive-home-seal",
                                  ".archive-home-seal.copy",
                                  ".archive-home-result",
+                                 ".archive-home-target",
                                  ".archive-home-retire"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
         WARD_CHECK(!unlinkat(dir, names[i], 0) || errno == ENOENT);

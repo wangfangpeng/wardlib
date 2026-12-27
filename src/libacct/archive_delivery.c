@@ -3,6 +3,7 @@
 #endif
 #include "archive_seal.h"
 #include "archive_release.h"
+#include "archive_cross.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -101,6 +102,8 @@ static int proof(delivery *a, receipt *r)
 
 int ac_seal_applied(acct_domain *d, const ac_archive_seal *seal, uint64_t completion)
 {
+    if (seal->transfer == AC_MOVE_COPY)
+        return completion == 2 && ac_cross_applied(d, seal);
     delivery a = {.d = d, .seal = *seal};
     receipt r;
     return completion && proof(&a, &r) && r.value.outcome == AC_HOME_APPLIED &&
@@ -415,6 +418,15 @@ int ac_archive_done(acct_domain *d, acct_execution *who, acct_id original,
     if (!ac_home_same_id(current, original) || slot->result.outcome != AC_TX_NEW ||
         slot->result.epoch != d->tx.epoch || !ac_seal_read(d, k, d->current, &a.seal))
         return 0;
+    if (a.seal.transfer == AC_MOVE_COPY) {
+        int done = ac_cross_done(d, who, k, access, &a.seal);
+        if (done) {
+            *job = a.seal.job;
+            *completion = d->ops[k].completion;
+        }
+        ac_seal_drop(&a.seal);
+        return done;
+    }
     ac_home_sample sample;
     int confirmed = observe(&a, original.number, &sample) == AC_HOME_IO_OK &&
                     sample.task.phase == AC_HOME_DONE && sample.stage.kind == AC_HOME_ABSENT &&
@@ -455,6 +467,9 @@ static acct_rc coordinate(acct_domain *d, acct_execution *who, void *ctx)
     size_t k = 0;
     while (k < AC_TX_SLOTS && d->tx.slots[k].result.id.number != a->id.number.number)
         ++k;
+    if (k != AC_TX_SLOTS && (d->ops[k].event.changed_tables >> ACCT_HOME_SHIFT) == AC_MOVE_COPY &&
+        d->ops[k].ticket != p->ticket)
+        return ACCT_DENIED;
     if (k == AC_TX_SLOTS || !p->ticket || d->ops[k].ticket != p->ticket ||
         !(d->ops[k].event.changed_tables & ACCT_HOME_BIT))
         return ACCT_NOT_FOUND;
@@ -468,7 +483,10 @@ static acct_rc coordinate(acct_domain *d, acct_execution *who, void *ctx)
     a->who = who;
     a->k = k;
     ac_home_store store = {a, lookup, observe, save};
-    a->status = a->report ? finish(a, &store) : inspect(a, &store);
+    a->status = a->seal.transfer == AC_MOVE_COPY
+                    ? ac_cross_visit(d, who, k, p, &a->seal, a->notice, a->report)
+                : a->report ? finish(a, &store)
+                            : inspect(a, &store);
     ac_seal_drop(&a->seal);
     return ACCT_OK;
 }

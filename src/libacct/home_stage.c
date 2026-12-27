@@ -132,7 +132,8 @@ static ward_err_t verify_parents(const ac_storage_guard *g, const ac_home_tree *
 {
     /* verify_root also checks real/effective IDs, non-root ownership of
      * the guard and parent, and their binding under the fixture. */
-    ward_err_t rc = ac_storage_revalidate(g, AC_STORAGE_A);
+    ward_err_t rc =
+        tree->peer ? ac_storage_peer_revalidate(g) : ac_storage_revalidate(g, AC_STORAGE_A);
     if (rc)
         return rc;
     struct stat parent;
@@ -159,7 +160,10 @@ static ward_err_t boundary(const ac_storage_guard *g, const ac_home_tree *tree,
                            ac_home_stage_cause *cause)
 {
     ward_err_t rc = verify_parents(g, tree);
-    return rc ? rc : absent(stage_parent(g, tree), destination, cause, AC_STAGE_OCCUPIED);
+    return rc ? rc
+              : absent(stage_parent(g, tree),
+                       tree->peer ? ac_home_leaf_name(AC_LEAF_MOVED) : destination, cause,
+                       AC_STAGE_OCCUPIED);
 }
 
 static int allowed(const ac_home_tree *tree, const struct stat *st)
@@ -409,7 +413,7 @@ static ward_err_t check_plan(const ac_home_stage_plan *plan, const ac_home_stage
     if (!valid(plan) || !expected || expected->state != AC_STAGE_READY || !expected->evidence)
         return WARD_INVALID;
     ac_home_tree *tree = expected->evidence;
-    if (tree->count != expected->entries || tree->bytes != expected->bytes ||
+    if (tree->peer || tree->count != expected->entries || tree->bytes != expected->bytes ||
         !same_plan(plan, &tree->plan))
         return WARD_CONCURRENT_MOD;
     return WARD_OK;
@@ -585,15 +589,16 @@ const char *ac_home_leaf_name(ac_home_leaf leaf)
     return (unsigned)leaf < sizeof(names) / sizeof(*names) ? names[leaf] : NULL;
 }
 
-ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,
-                                ac_home_leaf leaf, uint64_t expected_parent,
-                                uint64_t expected_inode, ac_home_stage_result *out)
+static ward_err_t capture_tree(const ac_storage_guard *g, int peer, const ac_home_stage_plan *plan,
+                               ac_home_leaf leaf, uint64_t expected_parent, uint64_t expected_inode,
+                               ac_home_stage_result *out)
 {
     if (!out || !valid(plan) || !ac_home_leaf_name(leaf))
         return WARD_INVALID;
     *out = (ac_home_stage_result){0};
     struct stat parent;
-    if (ac_storage_revalidate(g, AC_STORAGE_A) || fstat(g->dir.fd, &parent))
+    if ((peer ? ac_storage_peer_revalidate(g) : ac_storage_revalidate(g, AC_STORAGE_A)) ||
+        fstat(g->dir.fd, &parent))
         return WARD_TRUST;
     ac_home_tree *tree = calloc(1, sizeof(*tree));
     if (!tree)
@@ -603,6 +608,7 @@ ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_p
     tree->device = g->device;
     tree->root = parent.st_ino;
     tree->capture_root = ac_home_leaf_name(leaf);
+    tree->peer = peer;
     out->evidence = tree;
     ward_err_t rc = pin_parents(g, tree, out);
     int fd = stage_parent(g, tree);
@@ -625,6 +631,90 @@ ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_p
     }
     for (size_t i = 0; i <= tree->count; i++)
         tree->nodes[i].copy = tree->nodes[i].original;
+    out->entries = tree->count;
+    out->bytes = tree->bytes;
+    out->state = AC_STAGE_READY;
+    return WARD_OK;
+}
+
+ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                ac_home_leaf leaf, uint64_t expected_parent,
+                                uint64_t expected_inode, ac_home_stage_result *out)
+{
+    return capture_tree(g, 0, plan, leaf, expected_parent, expected_inode, out);
+}
+
+ward_err_t ac_home_tree_capture_peer(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                     int installed, uint64_t expected_parent,
+                                     uint64_t expected_inode, ac_home_stage_result *out)
+{
+    if (!plan || plan->location != AC_PARENT_BASE)
+        return WARD_INVALID;
+    return capture_tree(g, 1, plan, installed ? AC_LEAF_MOVED : AC_LEAF_STAGE, expected_parent,
+                        expected_inode, out);
+}
+
+/* The private capture supplies the names and bounded data. Never use a
+ * name from a persistent manifest. The clone owns independent buffers and
+ * pins its own newly-created root until both footprints have been saved. */
+ward_err_t ac_home_peer_copy(const ac_storage_guard *g, const ac_home_stage_result *source_tree,
+                             ac_home_stage_result *out)
+{
+    if (!out || !source_tree || !source_tree->evidence || out == source_tree)
+        return WARD_INVALID;
+    *out = (ac_home_stage_result){0};
+    const ac_home_tree *src = source_tree->evidence;
+    if (check_plan(&src->plan, source_tree) || src->plan.location != AC_PARENT_BASE ||
+        src->count > AC_STAGE_ENTRIES || src->bytes > AC_STAGE_BYTES ||
+        src->capture_root != destination)
+        return WARD_INVALID;
+    struct stat parent;
+    if (ac_storage_peer_revalidate(g) || fstat(g->dir.fd, &parent))
+        return WARD_TRUST;
+    ac_home_tree *tree = calloc(1, sizeof(*tree));
+    if (!tree)
+        return WARD_NOMEM;
+    out->evidence = tree;
+    tree->peer = 1;
+    tree->stage_fd = -1;
+    tree->device = g->device;
+    tree->root = parent.st_ino;
+    tree->plan = src->plan;
+    tree->bytes = src->bytes;
+    tree->count = src->count;
+    ward_err_t rc = WARD_OK;
+    for (size_t i = 0; i <= tree->count; i++) {
+        entry *e = &tree->nodes[i];
+        *e = src->nodes[i];
+        e->data = (ward_block_t){0};
+        if (S_ISREG(e->original.st_mode) && e->original.st_size) {
+            size_t length = (size_t)e->original.st_size;
+            void *payload = malloc(length);
+            if (!payload) {
+                rc = WARD_NOMEM;
+                break;
+            }
+            e->data = (ward_block_t){payload, length};
+            memcpy(payload, src->nodes[i].data.data, length);
+        }
+    }
+    int fd = g->dir.fd;
+    if (!rc)
+        rc = boundary(g, tree, NULL);
+    if (!rc && mkdirat(fd, stage, 0700))
+        rc = io_failure();
+    if (!rc)
+        rc = create_entry(g, tree, 0, fd, NULL);
+    if (!rc && fsync(fd))
+        rc = io_failure();
+    if (!rc)
+        rc = inspect(tree, 0, fd, 0, CHECK_STAGE, NULL);
+    if (!rc)
+        rc = boundary(g, tree, NULL);
+    if (rc) {
+        ac_home_stage_drop(out);
+        return rc;
+    }
     out->entries = tree->count;
     out->bytes = tree->bytes;
     out->state = AC_STAGE_READY;

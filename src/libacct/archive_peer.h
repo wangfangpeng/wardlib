@@ -5,7 +5,7 @@
 /* The trusted HOST monitor supplies the primary account domain and one
  * private auxiliary fixture. The four identity fields on each side are
  * observations of pinned descriptors, never command-line path selectors.
- * Same-device fixtures exercise binding only. Linux requires mount IDs. */
+ * Same-device fixtures exercise the protocol only. Linux requires mount IDs. */
 typedef struct {
     ac_domain key;
     uint64_t grant, session, service, boot, ticket, issued, expires;

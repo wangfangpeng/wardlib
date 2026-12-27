@@ -3,6 +3,7 @@
 #endif
 #include "archive_retire.h"
 #include "archive_release.h"
+#include "archive_cross.h"
 #include "archive_seal.h"
 
 #include <errno.h>
@@ -150,7 +151,7 @@ static size_t last_removal(const acct_domain *d)
 {
     size_t count = acct_releases(d);
     while (count) {
-        if (acct_released(d, --count)->transfer >= AC_REMOVE_HOME)
+        if (ac_transfer_quarantines(acct_released(d, --count)->transfer))
             return count;
     }
     return AC_HOME_HISTORY;
@@ -189,7 +190,9 @@ static int refresh(const retirement *t, acct_execution *who, const request *r)
         return 0;
     int ok = fresh.size == t->seal.size &&
              !memcmp(fresh.data.data, t->seal.data.data, t->seal.size) &&
-             ac_seal_applied(d, &fresh, t->record->completion);
+             ac_seal_applied(d, &fresh, t->record->completion) &&
+             (fresh.transfer != AC_MOVE_COPY || t->current.step == DONE ||
+              ac_cross_destination(d, who, &fresh, r->access.expires));
     ac_seal_drop(&fresh);
     return ok;
 }
@@ -337,8 +340,8 @@ static acct_rc retire(acct_domain *d, acct_execution *who, void *ctx)
     if (index == acct_releases(d))
         return ACCT_CONFLICT;
     const ac_release_record *record = acct_released(d, index);
-    if (record->transfer < AC_REMOVE_HOME || !ac_home_same_id(r->original, record->original) ||
-        !ac_home_same_id(r->release, record->id))
+    if (!ac_transfer_quarantines(record->transfer) ||
+        !ac_home_same_id(r->original, record->original) || !ac_home_same_id(r->release, record->id))
         return ACCT_CONFLICT;
     retirement t;
     if (!select_record(d, index, &t))

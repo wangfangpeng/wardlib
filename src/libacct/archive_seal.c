@@ -1,5 +1,6 @@
 #include "archive_seal.h"
 #include "home_tree.h"
+#include "archive_peer_internal.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -46,7 +47,8 @@ static size_t physical(const acct_domain *d, size_t generation)
 
 const char *ac_sidecar(size_t index, unsigned file)
 {
-#define FILES(base) {base "-seal", base "-seal.copy", base "-result", base "-retire"}
+#define FILES(base)                                                                                \
+    {base "-seal", base "-seal.copy", base "-result", base "-retire", base "-target"}
     static const char *const names[][AC_SIDECARS] = {
         FILES(".archive-home"),   FILES(".archive-home-1"), FILES(".archive-home-2"),
         FILES(".archive-home-3"), FILES(".archive-home-4"), FILES(".archive-home-5"),
@@ -119,9 +121,11 @@ enum {
 enum {
     NODE_WORDS = 13,
     CHAIN_WORDS = 5,
-    SEAL_LIMIT = 8 * HEADER + AC_ID_NAME_MAX + 2 * AC_LINE_BYTES +
-        8 * CHAIN_WORDS * AC_PARENT_COUNT + (8 * NODE_WORDS + STAGE_NAME) * (AC_STAGE_ENTRIES + 1) +
-        AC_STAGE_BYTES
+    TREE_LIMIT = 8 * CHAIN_WORDS * AC_PARENT_COUNT +
+        (8 * NODE_WORDS + STAGE_NAME) * (AC_STAGE_ENTRIES + 1) + AC_STAGE_BYTES,
+    CROSS_WORDS = 10,
+    ORDINARY_LIMIT = 8 * HEADER + AC_ID_NAME_MAX + 2 * AC_LINE_BYTES + TREE_LIMIT,
+    SEAL_LIMIT = ORDINARY_LIMIT + 8 * CROSS_WORDS + TREE_LIMIT
 };
 
 typedef struct {
@@ -242,6 +246,31 @@ int ac_seal_route(ac_home_parent location, ac_span home)
            !memchr(home.data + n, '/', home.size - n);
 }
 
+int ac_seal_cross_path(ac_span home)
+{
+    static const char path[] = "/work/view/";
+    size_t n = sizeof(path) - 1;
+    return ac_account_path(home) && home.size > n && !memcmp(home.data, path, n) &&
+           !memchr(home.data + n, '/', home.size - n);
+}
+
+static int append_copy(cursor *c, acct_domain *d, const ac_home_tree *tree,
+                       const ac_home_stage_result *target, uint64_t ticket)
+{
+    ac_peer_binding *peer = ac_archive_companion(d);
+    const ac_archive_peer *p = &peer->authority;
+    const ac_home_tree *copy = target->evidence;
+    if (!peer->attached || peer->blocked || !copy || !copy->peer || p->ticket != ticket ||
+        ac_storage_peer_revalidate(&peer->guard) || copy->root != p->child ||
+        copy->count != tree->count || copy->bytes != tree->bytes)
+        return 0;
+    uint64_t values[CROSS_WORDS] = {p->source_device, p->source_root, p->source_child,
+                                    p->source_mount,  p->device,      p->root,
+                                    p->child,         p->mount,       copy->nodes[0].copy.st_ino,
+                                    p->boot};
+    return words(c, values, CROSS_WORDS) && footprint(c, &peer->guard, copy, 0);
+}
+
 static int publish(const ac_storage_guard *g, const cursor *c, size_t index)
 {
     if (!ac_seal_available(g, index))
@@ -260,13 +289,14 @@ static int publish(const ac_storage_guard *g, const cursor *c, size_t index)
 
 int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan *plan,
                   const ac_home_stage_result *result, uint64_t ticket, acct_id id, uint64_t actor,
-                  ac_transfer transfer)
+                  ac_transfer transfer, const ac_home_stage_result *target)
 {
     const ac_storage_guard *g = ac_archive_guard(d);
     const ac_home_tree *tree = result->evidence;
     const ac_home_stage_plan *stage = &tree->plan;
     ac_record row;
-    if (ac_image_find(transfer >= AC_REMOVE_HOME ? d->current : candidate, AC_PASSWD,
+    if ((transfer == AC_MOVE_COPY) != !!target ||
+        ac_image_find(ac_transfer_removes(transfer) ? d->current : candidate, AC_PASSWD,
                       (ac_span){plan->name, plan->name_size}, &row, NULL))
         return 0;
     const uint64_t header[HEADER] = {magic + (uint64_t)transfer,
@@ -302,19 +332,51 @@ int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan 
                                      plan->name_size,
                                      plan->home_size,
                                      plan->skel_size};
-    ward_block_t storage = {malloc(SEAL_LIMIT), SEAL_LIMIT};
+    size_t limit = target ? SEAL_LIMIT : ORDINARY_LIMIT;
+    ward_block_t storage = {malloc(limit), limit};
     if (!storage.data)
         return 0;
-    cursor c = {storage.data, 0, SEAL_LIMIT, 0};
+    cursor c = {storage.data, 0, limit, 0};
     int ok = words(&c, header, HEADER) && consume(&c, plan->name, plan->name_size) &&
              consume(&c, plan->home, plan->home_size) && consume(&c, plan->skel, plan->skel_size) &&
-             footprint(&c, g, tree, 0) && !ward_store_le(c.bytes, c.pos, 8, 8, c.pos) &&
+             footprint(&c, g, tree, 0) && (!target || append_copy(&c, d, tree, target, ticket)) &&
+             !ward_store_le(c.bytes, c.pos, 8, 8, c.pos) &&
              !ac_storage_revalidate(g, AC_STORAGE_A) && publish(g, &c, ac_seal_next(d));
     return !ward_free_zero(&storage) && ok;
 }
 
+/* Copies have equal encoded lengths, even when directory order, inode
+ * assignments, directory sizes and timestamps differ across filesystems. */
+static int split_copy(ac_archive_seal *s, const uint64_t h[HEADER])
+{
+    if (s->size < s->offset + 8 * CROSS_WORDS)
+        return 0;
+    size_t payload = s->size - s->offset - 8 * CROSS_WORDS;
+    if (payload % 2)
+        return 0;
+    s->source_end = s->offset + payload / 2;
+    uint64_t v[CROSS_WORDS];
+    for (size_t i = 0; i < CROSS_WORDS; i++)
+        if (ward_load_le(s->data.data, s->size, s->source_end + 8 * i, 8, &v[i]))
+            return 0;
+    if (v[0] != h[DEVICE] || v[2] != h[PARENT] || !v[1] || v[1] == v[2] || !v[5] || !v[6] ||
+        !v[8] || v[5] == v[6] || v[6] == v[8] || v[9] != 1 ||
+        (v[0] == v[4]
+             ? (v[1] == v[5] || v[1] == v[6] || v[2] == v[5] || v[2] == v[6] || h[INODE] == v[8])
+             : (!v[3] || !v[7] || v[3] == v[7])))
+        return 0;
+    s->source_root = v[1];
+    s->source_mount = v[3];
+    s->target_device = v[4];
+    s->target_root = v[5];
+    s->target_parent = v[6];
+    s->target_mount = v[7];
+    s->target_inode = v[8];
+    return 1;
+}
+
 static int decode(const acct_domain *d, size_t slot, const ac_image *image,
-                  const ac_old_record *old, ac_archive_seal *s)
+                  const ac_old_record *old, ac_archive_seal *s, int require_current)
 {
     int retired = slot == AC_TX_SLOTS && !old;
     const ac_release_record *previous = retired ? acct_released(d, s->generation) : &d->released;
@@ -359,14 +421,18 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image,
     s->offset = (size_t)(8 * HEADER + h[NAME_SIZE] + h[HOME_SIZE] + h[SKEL_SIZE]);
     uint64_t minimum = s->offset + 8 * CHAIN_WORDS * (h[LOCATION] + 1) +
                        8 * NODE_WORDS * (h[COUNT] + 1) + h[BYTES];
-    if (minimum > s->size || s->size > minimum + STAGE_NAME * h[COUNT])
+    s->source_end = s->size;
+    if ((s->transfer == AC_MOVE_COPY && !split_copy(s, h)) || minimum > s->source_end ||
+        s->source_end > minimum + STAGE_NAME * h[COUNT])
         return 0;
     ac_span name = {(const char *)s->data.data + 8 * HEADER, (size_t)h[NAME_SIZE]};
     ac_span home = {name.data + name.size, (size_t)h[HOME_SIZE]};
     ac_span skel = {home.data + home.size, (size_t)h[SKEL_SIZE]};
     ac_id_snapshot subject;
     ac_record row;
-    if (!ac_seal_route((ac_home_parent)h[LOCATION], home) || !ac_account_path(skel))
+    if (s->transfer == AC_MOVE_COPY
+            ? (!ac_seal_cross_path(home) || !ac_seal_route(AC_PARENT_BASE, skel))
+            : (!ac_seal_route((ac_home_parent)h[LOCATION], home) || !ac_account_path(skel)))
         return 0;
     ac_owner owner = {d->cfg.key, h[SERIAL], h[ACCOUNT]};
     if (old) {
@@ -377,7 +443,14 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image,
             h[LOCATION] != old->location || h[COUNT] != old->entries ||
             (!old->entries && h[BYTES]) || !ac_name_valid(name))
             return 0;
-    } else if (s->transfer >= AC_REMOVE_HOME) {
+    } else if (retired && s->transfer == AC_MOVE_COPY && !require_current) {
+        /* Released history is independent of any later rename or deletion.
+         * Mutating retirement additionally checks the current mapping. */
+        if (!ac_name_valid(name) || owner.serial > h[VERSION] ||
+            owner.account > image->ids.version.issued || h[USER_ID] >= UINT32_MAX ||
+            h[GROUP_ID] >= UINT32_MAX)
+            return 0;
+    } else if (ac_transfer_removes(s->transfer)) {
         ac_id_result found = ac_id_read(&image->ids, name, &subject);
         if (!owner.account || !owner.serial || owner.serial > image->ids.version.epoch ||
             owner.account > image->ids.version.issued || home.size != skel.size ||
@@ -443,7 +516,7 @@ static int read_seal(const acct_domain *d, size_t slot, const ac_image *image, s
             if (ward_free_zero(&data.block))
                 ok = 0;
         }
-        if (!ok || (i && !decode(d, slot, image, old, s))) {
+        if (!ok || (i && !decode(d, slot, image, old, s, 0))) {
             ac_seal_drop(s);
             return 0;
         }
@@ -464,8 +537,16 @@ int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_ar
 
 int ac_seal_removed(const acct_domain *d, size_t index, ac_archive_seal *s)
 {
-    return index < acct_releases(d) && acct_released(d, index)->transfer >= AC_REMOVE_HOME &&
+    return index < acct_releases(d) && ac_transfer_quarantines(acct_released(d, index)->transfer) &&
            read_seal(d, AC_TX_SLOTS, d->current, index, NULL, s);
+}
+
+int ac_seal_current_copy(const acct_domain *d, const ac_archive_seal *seal)
+{
+    if (seal->transfer != AC_MOVE_COPY || seal->generation >= acct_releases(d))
+        return 0;
+    ac_archive_seal live = *seal;
+    return decode(d, AC_TX_SLOTS, d->current, NULL, &live, 1);
 }
 
 int ac_seal_old(const acct_domain *d, size_t index, ac_archive_seal *seal)
@@ -549,9 +630,9 @@ int ac_seal_selected(acct_domain *d, const ac_image *image, uint64_t id, uint64_
         for (size_t i = 0; i < image->ids.count; i++) {
             const ac_owner *row = &image->ids.rows[i].owner;
             if (owner->serial == row->serial && owner->account == row->account)
-                return d->released.transfer < AC_REMOVE_HOME;
+                return !ac_transfer_removes(d->released.transfer);
         }
-        return d->released.transfer >= AC_REMOVE_HOME;
+        return ac_transfer_removes(d->released.transfer);
     }
     for (size_t k = 0; k < AC_TX_SLOTS; k++) {
         const operation *op = &d->ops[k];
@@ -576,7 +657,7 @@ int ac_seal_validate(const ac_storage_guard *g, const ac_archive_seal *s, int in
     if (ac_home_tree_capture(g, &s->stage, leaf, s->job.parent, s->job.inode, &view))
         return 0;
     const ac_home_tree *tree = view.evidence;
-    cursor c = {s->data.data, s->offset, s->size, 1};
+    cursor c = {s->data.data, s->offset, s->source_end, 1};
     int fd = tree->held ? tree->chain[tree->held - 1].fd : g->dir.fd;
     struct stat st;
     int ok = (tree->nodes[0].original.st_mode & 07777u) ==
@@ -588,6 +669,27 @@ int ac_seal_validate(const ac_storage_guard *g, const ac_archive_seal *s, int in
         *parent = fcntl(fd, F_DUPFD_CLOEXEC, 0);
         ok = *parent >= 0;
     }
+    ac_home_stage_drop(&view);
+    return ok;
+}
+
+int ac_seal_target(acct_domain *d, const ac_archive_seal *s, int installed)
+{
+    ac_peer_binding *peer = ac_archive_companion(d);
+    const ac_archive_peer *p = &peer->authority;
+    if (s->transfer != AC_MOVE_COPY || !peer->attached || peer->blocked ||
+        p->ticket != s->job.ticket || p->source_device != s->job.mount ||
+        p->source_root != s->source_root || p->source_child != s->job.parent ||
+        p->source_mount != s->source_mount || p->device != s->target_device ||
+        p->root != s->target_root || p->child != s->target_parent || p->mount != s->target_mount)
+        return 0;
+    ac_home_stage_result view = {0};
+    if (ac_home_tree_capture_peer(&peer->guard, &s->stage, installed, s->target_parent,
+                                  s->target_inode, &view))
+        return 0;
+    cursor c = {s->data.data, s->source_end + 8 * CROSS_WORDS, s->size, 1};
+    int ok = view.entries == s->job.entries &&
+             footprint(&c, &peer->guard, view.evidence, installed) && c.pos == c.limit;
     ac_home_stage_drop(&view);
     return ok;
 }
@@ -683,7 +785,7 @@ static int sealed_remainder(const ac_storage_guard *g, const ac_archive_seal *se
                             const ac_home_tree *live, size_t removed, size_t *next)
 {
     retained rows[AC_STAGE_ENTRIES + 1] = {0};
-    cursor c = {seal->data.data, seal->offset, seal->size, 1};
+    cursor c = {seal->data.data, seal->offset, seal->source_end, 1};
     size_t count = (size_t)seal->job.entries, target = 0;
     struct stat st;
     if (live->count != count - removed || fstat(g->dir.fd, &st) || !directory(&c, &st) ||
@@ -714,7 +816,7 @@ int ac_seal_remaining(const ac_storage_guard *g, const ac_archive_seal *seal, si
                       ac_home_stage_result *view, size_t *next)
 {
     _Static_assert(AC_LEAF_LAST - AC_LEAF_RECYCLE + 1 == AC_HOME_HISTORY, "private recycle roots");
-    if (seal->index >= AC_HOME_HISTORY || seal->transfer < AC_REMOVE_HOME ||
+    if (seal->index >= AC_HOME_HISTORY || !ac_transfer_quarantines(seal->transfer) ||
         removed > seal->job.entries || seal->job.entries > AC_STAGE_ENTRIES ||
         seal->stage.location != AC_PARENT_BASE)
         return 0;

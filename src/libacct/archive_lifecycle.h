@@ -14,6 +14,7 @@ typedef struct {
     ac_span from, to;
     uint32_t uid;
     int never_bound;
+    int cross_volume;  /* explicitly mapped destination on the attached root */
     int parent_absent; /* monitor's explicit negative parent lookup */
 } ac_archive_lifecycle_setup;
 

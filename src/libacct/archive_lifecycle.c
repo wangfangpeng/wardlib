@@ -1,6 +1,7 @@
 #include "archive_lifecycle.h"
 #include "archive_seal.h"
 #include "archive_retire.h"
+#include "archive_peer_internal.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -88,7 +89,7 @@ static int predecessor(lifecycle *c, acct_domain *d)
     if (!d->released.epoch)
         return !s->previous && (s->never_bound ? !s->source_inode : s->source_inode == c->inode);
     if (s->previous != d->released.ticket || s->never_bound ||
-        d->released.transfer >= AC_REMOVE_HOME ||
+        ac_transfer_quarantines(d->released.transfer) ||
         (d->released.transfer == AC_MOVE && c->transfer != AC_REMOVE_MOVED && !c->unchanged))
         return 0;
     ac_archive_seal prior;
@@ -136,6 +137,30 @@ static int physical(lifecycle *c, acct_domain *d)
     return 0;
 }
 
+/* A HOST parent and a live companion permit a copy, never a cross-device
+ * rename. Keep both the command deadline and the peer authorization valid
+ * through the final decision. */
+static int peer_ready(lifecycle *c, acct_domain *d, const acct_execution *who, int prepared)
+{
+    if (c->transfer != AC_MOVE_COPY)
+        return 1;
+    acct_execution now = *who;
+    if (now.now < d->store.now)
+        now.now = d->store.now;
+    if (ac_peer_validate(d, &now, c->setup.ticket))
+        return 0;
+    ac_peer_binding *p = ac_archive_companion(d);
+    if (now.now >= c->until || c->until > p->authority.expires)
+        return 0;
+    struct stat occupied;
+    if (!fstatat(p->guard.dir.fd, ac_home_leaf_name(AC_LEAF_MOVED), &occupied,
+                 AT_SYMLINK_NOFOLLOW)) {
+        c->diagnostic = AC_HOME_EXIT_DIRECTORY;
+        return 0;
+    }
+    return errno == ENOENT && (prepared || object_absent(&p->guard, AC_LEAF_STAGE));
+}
+
 static acct_rc check(acct_domain *d, acct_execution *who, void *ctx)
 {
     lifecycle *c = ctx;
@@ -170,7 +195,7 @@ static acct_rc check(acct_domain *d, acct_execution *who, void *ctx)
         c->diagnostic = AC_HOME_EXIT_DIRECTORY;
         return ACCT_CONFLICT;
     }
-    int move = c->transfer == AC_MOVE;
+    int move = c->transfer == AC_MOVE || c->transfer == AC_MOVE_COPY;
     if (!move && d->released.epoch && d->released.transfer == AC_MOVE)
         c->transfer = AC_REMOVE_MOVED;
     ac_span path = move ? s->to : s->from;
@@ -182,8 +207,11 @@ static acct_rc check(acct_domain *d, acct_execution *who, void *ctx)
             c->diagnostic = AC_HOME_EXIT_DIRECTORY;
         return ACCT_CONFLICT;
     }
-    if (move && !ac_seal_route(AC_PARENT_BASE, path))
+    if (s->cross_volume ? !ac_seal_cross_path(path)
+                        : (move && !ac_seal_route(AC_PARENT_BASE, path)))
         return ACCT_UNSUPPORTED;
+    if (!peer_ready(c, d, who, 0))
+        return c->diagnostic == AC_HOME_EXIT_DIRECTORY ? ACCT_CONFLICT : ACCT_DENIED;
     c->plan.home_size = path.size;
     memcpy(c->plan.home, path.data, path.size);
     c->plan.skel_size = s->from.size;
@@ -203,7 +231,8 @@ static acct_rc prepare(void *ctx, acct_domain *d, const acct_execution *who, acc
 {
     lifecycle *c = ctx;
     const ac_archive_lifecycle_setup *s = &c->setup;
-    if (s->epoch != d->tx.epoch || c->actor != who->grant || !physical(c, d))
+    if (s->epoch != d->tx.epoch || c->actor != who->grant || !peer_ready(c, d, who, 0) ||
+        !physical(c, d))
         return ACCT_CONFLICT;
     c->id = id;
     if (s->never_bound)
@@ -214,7 +243,14 @@ static acct_rc prepare(void *ctx, acct_domain *d, const acct_execution *who, acc
     if (ac_home_tree_capture(ac_archive_guard(d), &stage, ac_transfer_leaf(c->transfer, 0),
                              c->parent, c->inode, &tree))
         return ACCT_CONFLICT;
-    int ok = ac_seal_write(d, candidate, &c->plan, &tree, s->ticket, id, who->grant, c->transfer);
+    ac_home_stage_result target = {0};
+    int ok =
+        (!s->cross_volume || (peer_ready(c, d, who, 0) &&
+                              !ac_home_peer_copy(&ac_archive_companion(d)->guard, &tree, &target) &&
+                              peer_ready(c, d, who, 1))) &&
+        ac_seal_write(d, candidate, &c->plan, &tree, s->ticket, id, who->grant, c->transfer,
+                      s->cross_volume ? &target : NULL);
+    ac_home_stage_drop(&target);
     ac_home_stage_drop(&tree);
     if (!ok)
         return ACCT_CONFLICT;
@@ -236,7 +272,9 @@ static int verify(void *ctx, acct_domain *d)
     if (k == AC_TX_SLOTS || !ac_seal_read(d, k, d->staged, &seal))
         return 0;
     int parent = -1;
-    int ok = ac_seal_validate(ac_archive_guard(d), &seal, 0, &parent) && !close(parent);
+    int ok = peer_ready(c, d, &d->ops[k].issuer, 1) &&
+             ac_seal_validate(ac_archive_guard(d), &seal, 0, &parent) && !close(parent) &&
+             (!c->setup.cross_volume || ac_seal_target(d, &seal, 0));
     ac_seal_drop(&seal);
     return ok;
 }
@@ -268,12 +306,13 @@ acct_rc ac_archive_lifecycle(const ac_dispatch_profile *profile,
         return rc;
     }
     if (!setup || !profile->creation || (unsigned)setup->never_bound > 1 ||
-        (unsigned)setup->parent_absent > 1 || !setup->from.data ||
-        setup->from.size > AC_LINE_BYTES || setup->to.size > AC_LINE_BYTES ||
+        (unsigned)setup->parent_absent > 1 || (unsigned)setup->cross_volume > 1 ||
+        !setup->from.data || setup->from.size > AC_LINE_BYTES || setup->to.size > AC_LINE_BYTES ||
         edit.target.size > AC_ID_NAME_MAX)
         return ACCT_INVALID;
     int move = edit.tool == AC_TOOL_USERMOD;
-    if ((move && !equal(edit.changes[0].value, setup->to)) || (!move && setup->to.size))
+    if ((setup->cross_volume && (!move || setup->never_bound || setup->parent_absent)) ||
+        (move && !equal(edit.changes[0].value, setup->to)) || (!move && setup->to.size))
         return ACCT_DENIED;
     uint32_t mask = 1u << (unsigned)edit.changes[0].kind;
     if (!profile->deliver || !(profile->edit_tools & (1u << (unsigned)edit.tool)) ||
@@ -285,7 +324,7 @@ acct_rc ac_archive_lifecycle(const ac_dispatch_profile *profile,
     c->diagnostic = AC_HOME_NO_EXIT;
     c->actor = profile->creation->grant;
     c->until = until;
-    c->transfer = move ? AC_MOVE : AC_REMOVE_HOME;
+    c->transfer = setup->cross_volume ? AC_MOVE_COPY : move ? AC_MOVE : AC_REMOVE_HOME;
     c->setup = *setup;
     c->plan.name_size = edit.target.size;
     memcpy(c->plan.name, edit.target.data, edit.target.size);

@@ -3,7 +3,19 @@
 
 #include "dispatch.h"
 
-typedef enum { AC_INSTALL, AC_MOVE, AC_REMOVE_HOME, AC_REMOVE_MOVED } ac_transfer;
+typedef enum { AC_INSTALL, AC_MOVE, AC_REMOVE_HOME, AC_REMOVE_MOVED, AC_MOVE_COPY } ac_transfer;
+
+/* A copied home has a live owner and an isolated source. Unlike deletion
+ * only the latter is eligible for separately authorized retirement. */
+static inline int ac_transfer_removes(ac_transfer kind)
+{
+    return kind == AC_REMOVE_HOME || kind == AC_REMOVE_MOVED;
+}
+
+static inline int ac_transfer_quarantines(ac_transfer kind)
+{
+    return ac_transfer_removes(kind) || kind == AC_MOVE_COPY;
+}
 
 /* Transfer source retained in the journal, including the deletion
  * tombstone. No current account or directory name can substitute for it. */

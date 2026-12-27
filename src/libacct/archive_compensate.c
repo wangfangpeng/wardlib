@@ -26,8 +26,10 @@ static int absent(int parent, const char *name)
 
 static int unused(const ac_storage_guard *g, size_t slot)
 {
-    return absent(g->dir.fd, ac_sidecar(slot, AC_SIDECAR_RESULT)) &&
-           absent(g->dir.fd, ac_sidecar(slot, AC_SIDECAR_RETIRE));
+    for (unsigned kind = AC_SIDECAR_RESULT; kind < AC_SIDECARS; kind++)
+        if (!absent(g->dir.fd, ac_sidecar(slot, kind)))
+            return 0;
+    return 1;
 }
 
 /* All physical paths are resolved from the fixed fixture and the original

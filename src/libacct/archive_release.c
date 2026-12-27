@@ -1,4 +1,5 @@
 #include "archive_release.h"
+#include "archive_peer_internal.h"
 
 typedef struct {
     ac_release_record record;
@@ -77,6 +78,8 @@ static acct_rc release(acct_domain *d, acct_execution *who, void *ctx)
     for (size_t k = 0; k < AC_TX_SLOTS; k++)
         if (d->tx.slots[k].result.id.number == record->original.number.number)
             record->transfer = (ac_transfer)(d->ops[k].event.changed_tables >> ACCT_HOME_SHIFT);
+    if (record->transfer == AC_MOVE_COPY && r->until > ac_archive_companion(d)->authority.expires)
+        return ACCT_DENIED;
     record->owner = job.subject;
     record->ticket = job.ticket;
     record->actor = who->grant;
