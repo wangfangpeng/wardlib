@@ -145,6 +145,10 @@ typedef struct {
  * hands off the id before constructing a one-shot immutable plan. */
 ac_tx_rc ac_tx_reserve(const ac_tx_store *store, ac_tx_request owner, uint64_t until,
                        ac_tx_result *out);
+/* Same protocol, excluding one still-needed operation from slot reuse.
+ * A zero pin is equivalent to ac_tx_reserve. */
+ac_tx_rc ac_tx_reserve_pinned(const ac_tx_store *store, ac_tx_request owner, uint64_t until,
+                              ac_tx_id pin, ac_tx_result *out);
 ac_tx_rc ac_tx_apply(const ac_tx_store *store, ac_tx_request owner, ac_tx_id id,
                      const ac_tx_plan *plan, ac_tx_result *out);
 ac_tx_rc ac_tx_cancel(const ac_tx_store *store, ac_tx_request owner, ac_tx_id id,

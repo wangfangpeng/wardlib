@@ -347,6 +347,12 @@ static int available(const ac_tx_store *store, const ac_tx_slot *slot)
 ac_tx_rc ac_tx_reserve(const ac_tx_store *store, ac_tx_request owner, uint64_t until,
                        ac_tx_result *out)
 {
+    return ac_tx_reserve_pinned(store, owner, until, (ac_tx_id){0}, out);
+}
+
+ac_tx_rc ac_tx_reserve_pinned(const ac_tx_store *store, ac_tx_request owner, uint64_t until,
+                              ac_tx_id pin, ac_tx_result *out)
+{
     if (!out)
         return AC_TX_INVALID;
     *out = (ac_tx_result){0};
@@ -369,9 +375,12 @@ ac_tx_rc ac_tx_reserve(const ac_tx_store *store, ac_tx_request owner, uint64_t u
             *out = slot->result;
             return AC_TX_OK;
         }
-        if (k == AC_TX_SLOTS && available(store, slot))
+        if (k == AC_TX_SLOTS && (!pin.number || !id_equal(pin, slot->result.id)) &&
+            available(store, slot))
             k = i;
     }
+    if (pin.number && find(&s, pin) == AC_TX_SLOTS)
+        return AC_TX_CONFLICT;
     if (owner.request <= s.last_request)
         return AC_TX_UNKNOWN;
     if (k == AC_TX_SLOTS || s.issued == UINT64_MAX)

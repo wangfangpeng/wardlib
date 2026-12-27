@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "archive_seal.h"
+#include "archive_release.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -183,7 +184,7 @@ static int fresh(delivery *a)
     return same;
 }
 
-static int same_id(acct_id x, acct_id y)
+int ac_home_same_id(acct_id x, acct_id y)
 {
     return x.key.root == y.key.root && x.key.ns == y.key.ns && x.key.id == y.key.id &&
            x.number.domain == y.number.domain && x.number.number == y.number.number &&
@@ -370,16 +371,71 @@ static ac_home_rc inspect(delivery *a, const ac_home_store *store)
     return AC_HOME_OK;
 }
 
+int ac_home_authority(const ac_archive_home_access *p, acct_id id, const acct_execution *who,
+                      ac_home_use use)
+{
+    /* This isolated monitor models one boot. Revocation rotates grant. */
+    return p->use == use && ac_home_same_id(p->id, id) && p->grant == who->grant &&
+           p->session == who->session && p->service == who->service && p->boot == 1 && p->issued &&
+           p->issued <= who->now && p->expires > who->now && p->expires <= who->expires;
+}
+
+/* The release path has independent authority. Recheck both the immutable
+ * account decision and the exact installed image on every authorization. */
+int ac_archive_done(acct_domain *d, acct_execution *who, acct_id original,
+                    const ac_archive_home_access *access, ac_home_job *job, uint64_t *completion)
+{
+    if (!ac_home_authority(access, original, who, AC_HOME_RELEASE))
+        return 0;
+    size_t k = 0;
+    while (k < AC_TX_SLOTS && d->tx.slots[k].result.id.number != original.number.number)
+        ++k;
+    if (k == AC_TX_SLOTS || !d->ops[k].completion || d->ops[k].ticket != access->ticket)
+        return 0;
+    const ac_tx_slot *slot = &d->tx.slots[k];
+    acct_id current = {d->cfg.key, slot->result.id, slot->owner.request,
+                       (acct_scope)slot->owner.scope};
+    delivery a = {.d = d, .who = who, .access = *access, .id = original, .k = k};
+    if (!ac_home_same_id(current, original) || slot->result.outcome != AC_TX_NEW ||
+        slot->result.epoch != d->tx.epoch || !ac_seal_read(d, k, d->current, &a.seal))
+        return 0;
+    ac_home_sample sample;
+    int confirmed = observe(&a, original.number, &sample) == AC_HOME_IO_OK &&
+                    sample.task.phase == AC_HOME_DONE && sample.stage.kind == AC_HOME_ABSENT &&
+                    sample.final.kind == AC_HOME_DIRECTORY &&
+                    sample.proof.outcome == AC_HOME_APPLIED &&
+                    sample.proof.attempt == sample.task.attempt &&
+                    sample.proof.marker == sample.task.completion;
+    if (confirmed) {
+        *job = a.seal.job;
+        *completion = sample.task.completion;
+    }
+    ac_seal_drop(&a.seal);
+    return confirmed;
+}
+
 static acct_rc coordinate(acct_domain *d, acct_execution *who, void *ctx)
 {
     delivery *a = ctx;
     const ac_archive_home_access *p = &a->access;
-    /* This isolated monitor models one boot. Revocation rotates grant. */
-    if (p->use != (a->report ? AC_HOME_FINISH : AC_HOME_INSPECT) || !same_id(p->id, a->id) ||
-        p->grant != who->grant || p->session != who->session || p->service != who->service ||
-        p->boot != 1 || !p->issued || p->issued > who->now || p->expires <= who->now ||
-        p->expires > who->expires)
+    if (!ac_home_authority(p, a->id, who, a->report ? AC_HOME_FINISH : AC_HOME_INSPECT))
         return ACCT_DENIED;
+    const ac_release_record *r = &d->released;
+    if (r->epoch) {
+        int first = ac_home_same_id(a->id, r->original);
+        if (a->report || (!first && !ac_home_same_id(a->id, r->id)) || p->ticket != r->ticket ||
+            acct_refresh(d, who, (acct_deadline){p->issued, p->expires}))
+            return ACCT_DENIED;
+        a->notice->account = AC_TX_NEW;
+        a->notice->operation = a->id.number;
+        acct_id related = first ? r->id : r->original;
+        a->notice->related = related.number;
+        a->notice->related_request = related.request;
+        a->notice->related_scope = related.scope;
+        a->notice->progress = AC_HOME_RELEASED;
+        a->status = AC_HOME_OK;
+        return ACCT_OK;
+    }
     size_t k = 0;
     while (k < AC_TX_SLOTS && d->tx.slots[k].result.id.number != a->id.number.number)
         ++k;
@@ -389,7 +445,7 @@ static acct_rc coordinate(acct_domain *d, acct_execution *who, void *ctx)
     const ac_tx_slot *slot = &d->tx.slots[k];
     acct_id current = {d->cfg.key, slot->result.id, slot->owner.request,
                        (acct_scope)slot->owner.scope};
-    if (!same_id(current, a->id) || slot->result.outcome != AC_TX_NEW ||
+    if (!ac_home_same_id(current, a->id) || slot->result.outcome != AC_TX_NEW ||
         slot->result.epoch != d->tx.epoch || !ac_seal_read(d, k, d->current, &a->seal))
         return ACCT_RECOVERY;
     a->d = d;

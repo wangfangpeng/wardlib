@@ -125,6 +125,8 @@ static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx
         if (rc)
             return rc;
     }
+    if (step == AC_TX_PUBLISH && d->releasing)
+        d->released = *d->releasing;
     if (step == AC_TX_EPOCH) {
         discard(d->previous, sizeof(*d->previous));
         d->previous = d->current;
@@ -181,6 +183,8 @@ static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
 
 int acct_held(const acct_domain *d)
 {
+    if (d->released.epoch && d->released.epoch <= d->tx.epoch)
+        return 0;
     for (size_t i = 0; i < AC_TX_SLOTS; ++i)
         if (d->tx.slots[i].result.outcome == AC_TX_NEW &&
             (d->ops[i].event.changed_tables & ACCT_HOME_BIT))
@@ -310,7 +314,7 @@ static acct_rc locate(acct_domain *d, const acct_execution *who, acct_id id, siz
 static acct_rc issue_locked(acct_domain *d, const acct_execution *who, uint64_t request,
                             acct_scope scope, uint64_t until, acct_id *out)
 {
-    if (acct_held(d))
+    if (acct_held(d) && !(scope == ACCT_HOME_RELEASE && d->releasing))
         return ACCT_BUSY;
     if (until > who->expires || until <= who->now)
         return ACCT_DENIED;
@@ -319,7 +323,8 @@ static acct_rc issue_locked(acct_domain *d, const acct_execution *who, uint64_t 
     acct_id id = {.key = d->cfg.key, .request = request, .scope = scope};
     ac_tx_result result;
     d->issuing = who;
-    acct_rc rc = from_tx(ac_tx_reserve(&d->store, binding(d, who, id), until, &result));
+    ac_tx_id pin = d->releasing ? d->releasing->original.number : (ac_tx_id){0};
+    acct_rc rc = from_tx(ac_tx_reserve_pinned(&d->store, binding(d, who, id), until, pin, &result));
     d->issuing = NULL;
     if (!rc) {
         if (slot_of(d, result.id) == AC_TX_SLOTS)
@@ -454,7 +459,7 @@ acct_rc acct_audit_lookup(acct_domain *d, acct_id id, acct_audit_record *out)
 
 static acct_rc reserved(acct_domain *d, const acct_execution *who, acct_id id, size_t *k)
 {
-    if (acct_held(d))
+    if (acct_held(d) && !(id.scope == ACCT_HOME_RELEASE && d->releasing))
         return ACCT_BUSY;
     ac_tx_result result;
     acct_rc rc = locate(d, who, id, k, &result);
@@ -537,7 +542,7 @@ acct_rc acct_snapshot(acct_domain *d, const acct_id *id, acct_view **out)
     acct_view *v = calloc(1, sizeof(*v));
     if (!v)
         return ACCT_LIMIT;
-    if (id && id->scope == ACCT_FAILURES) {
+    if (id && (id->scope == ACCT_FAILURES || id->scope == ACCT_HOME_RELEASE)) {
         acct_view_drop(&v);
         return ACCT_DENIED;
     }
@@ -975,7 +980,7 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
         if (rc)
             return rc;
         acct_execution fresh = *who;
-        rc = acct_refresh(d, &fresh, (acct_deadline){.until = d->tx.slots[k].until});
+        rc = acct_refresh(d, &fresh, (acct_deadline){d->store.now, d->tx.slots[k].until});
         if (rc)
             return rc;
     }
@@ -1019,13 +1024,15 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
                                    .operation = tx.id.number,
                                    .changed_tables = mask,
                                    .changes = p->count};
-    d->ops[k].audit = (acct_audit_record){.operation = tx.id.number,
-                                          .epoch = tx.epoch + 1,
-                                          .changes = p->count,
-                                          .old_skipped = p->old_skipped,
-                                          .kind = failure          ? ACCT_AUDIT_FAILURE
-                                                  : p->old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD
-                                                                   : ACCT_AUDIT_EDIT};
+    d->ops[k].audit =
+        (acct_audit_record){.operation = tx.id.number,
+                            .epoch = tx.epoch + 1,
+                            .changes = p->count,
+                            .old_skipped = p->old_skipped,
+                            .kind = p->id.scope == ACCT_HOME_RELEASE ? ACCT_AUDIT_HOME_RELEASE
+                                    : failure                        ? ACCT_AUDIT_FAILURE
+                                    : p->old_skipped                 ? ACCT_AUDIT_ADMIN_NO_OLD
+                                                                     : ACCT_AUDIT_EDIT};
     d->staged = p->candidate;
     p->candidate = NULL;
     d->creation = p->hook;
@@ -1071,12 +1078,13 @@ acct_rc acct_recover(acct_domain *d)
     if (rc)
         return rc;
     rc = from_tx(ac_tx_recover(&d->store));
-    /* The archive's private settlement has no resumable caller-side plan.
+    /* Private settlements and releases have no resumable caller-side plan.
      * A crash after its reservation but before BEGIN leaves no decision.
      * Resolve just those slots. Ordinary edit plans may still be in use. */
     for (size_t i = 0; !rc && i < AC_TX_SLOTS; ++i) {
         const ac_tx_slot *slot = &d->tx.slots[i];
-        if (slot->owner.scope == ACCT_FAILURES && slot->result.outcome == AC_TX_RESERVED) {
+        if ((slot->owner.scope == ACCT_FAILURES || slot->owner.scope == ACCT_HOME_RELEASE) &&
+            slot->result.outcome == AC_TX_RESERVED) {
             ac_tx_result result;
             rc = from_tx(ac_tx_cancel(&d->store, slot->owner, slot->result.id, &result));
         }
@@ -1279,6 +1287,43 @@ acct_rc acct_checked_update(acct_domain *d, const acct_view *v, const ac_span *n
         rc = leave(d, rc);
     }
     acct_plan_drop(&p);
+    return rc;
+}
+
+/* Release owns a dedicated reservation. Only this operation may enter
+ * while the archive is held, and it cannot recycle the original slot.
+ * The candidate copies every account, history and ledger unchanged. */
+acct_rc acct_commit_release(acct_domain *d, acct_execution *who, ac_release_record *release,
+                            const ac_creation_hook *hook, uint64_t until, ac_tx_result *receipt)
+{
+    if (!acct_held(d) || d->released.epoch || !d->archive || !hook)
+        return ACCT_CONFLICT;
+    if (d->tx.epoch == UINT64_MAX)
+        return ACCT_LIMIT;
+    acct_plan plan = {.domain = d, .who = *who, .epoch = d->tx.epoch, .count = 1, .hook = hook};
+    plan.candidate = malloc(sizeof(*plan.candidate));
+    if (!plan.candidate)
+        return ACCT_LIMIT;
+    *plan.candidate = *d->current;
+    release->epoch = d->tx.epoch + 1;
+    d->releasing = release;
+    acct_rc rc = issue_locked(d, who, release->id.request, ACCT_HOME_RELEASE, until, &plan.id);
+    if (!rc) {
+        release->id = plan.id;
+        d->ops[slot_of(d, plan.id.number)].prepared = 1;
+        rc = commit(d, &plan, who, receipt);
+        /* Before BEGIN, an authorization or evidence change can abort
+         * without any recovery. Resolve the private reservation now. */
+        if (rc && plan.candidate) {
+            if (ac_tx_cancel(&d->store, binding(d, who, plan.id), plan.id.number, receipt) ||
+                receipt->outcome != AC_TX_OLD)
+                rc = ACCT_RECOVERY;
+        } else if (rc || receipt->outcome != AC_TX_NEW) {
+            rc = ACCT_UNKNOWN;
+        }
+    }
+    d->releasing = NULL;
+    discard(plan.candidate, sizeof(*plan.candidate));
     return rc;
 }
 

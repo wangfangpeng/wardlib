@@ -54,6 +54,9 @@ ac_home_rc ac_home_gate_step(ac_journal *j, const ac_home_gate *gate, const ac_h
 enum { AC_HOME_NO_EXIT = -1, AC_HOME_EXIT_DIRECTORY = 12, AC_HOME_NOTICE_CAP = 192 };
 typedef struct {
     ac_tx_id operation;
+    ac_tx_id related; /* released archive only, original and release point to each other */
+    uint64_t related_request;
+    acct_scope related_scope;
     ac_tx_outcome account;
     ac_home_progress progress;
     int restricted, exit_code;

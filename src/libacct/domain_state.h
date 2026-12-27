@@ -15,6 +15,15 @@ typedef struct {
     int prepared, unchanged;
 } operation;
 
+/* One private physical binding per synthetic fixture. The retained
+ * confirmation survives both ordinary transaction slots. */
+typedef struct {
+    acct_id original, id;
+    ac_owner owner;
+    uint64_t ticket, completion, epoch;
+    uint64_t actor, session, service;
+} ac_release_record;
+
 struct acct_domain {
     pthread_mutex_t mutex;
     pid_t process;
@@ -26,6 +35,8 @@ struct acct_domain {
     ac_id_map checkpoint;
     const acct_execution *issuing;
     const ac_creation_hook *creation;
+    ac_release_record released;
+    const ac_release_record *releasing;
     size_t unchanged_slot; /* 1-based, valid only during group cancellation */
     struct acct_archive *archive;
     ac_failure_handler failure;
@@ -41,6 +52,8 @@ typedef acct_rc (*acct_maintenance)(acct_domain *d, acct_execution *who, void *c
 acct_rc acct_locked(acct_domain *d, void *context, acct_maintenance run);
 acct_rc acct_refresh(acct_domain *d, acct_execution *who, acct_deadline limits);
 int acct_held(const acct_domain *d);
+acct_rc acct_commit_release(acct_domain *d, acct_execution *who, ac_release_record *release,
+                            const ac_creation_hook *hook, uint64_t until, ac_tx_result *receipt);
 
 /* The archive adapter stages only a disposable failure candidate. On
  * success, the domain reserves and commits while still under the same lock.

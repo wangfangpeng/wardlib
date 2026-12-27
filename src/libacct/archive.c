@@ -120,14 +120,16 @@ static int load_image(acct_domain *d, uint64_t epoch, uint64_t id, ac_image *ima
         const char *name = names[slot][i];
         struct stat st;
         ok = !fstatat(a->guard.dir.fd, name, &st, AT_SYMLINK_NOFOLLOW) && private_file(a, &st) &&
-             !ward_fs_read_file(a->guard.dir, (ward_leaf_t){name, strlen(name)}, AC_ARCHIVE_LIMIT,
-                                &data[i]) &&
+             !ward_fs_read_file(a->guard.dir, (ward_leaf_t){name, strlen(name)},
+                                AC_ARCHIVE_IMAGE_LIMIT, &data[i]) &&
              ward_fs_same_version(&data[i].info, &st);
         if (ok)
             a->pins[slot][i] = st;
     }
     if (ok)
         ok = data[0].length == data[1].length &&
+             ac_archive_release_image(d, epoch, data[0].block.data, data[1].block.data,
+                                      &data[0].length) &&
              ac_archive_decode(image, checkpoint, &d->cfg, epoch, id, book, data[0].block.data,
                                data[1].block.data, data[0].length) &&
              ac_book_bound(book, d, epoch, id) && ac_seal_selected(d, image, id, epoch);
@@ -148,18 +150,19 @@ static int stage(acct_domain *d, const ac_tx_state *state, uint64_t epoch, uint6
     ac_archive_book *book = &a->books[slot];
     if (a->active[slot] || book->version != book_version(state, epoch))
         return 0;
-    ward_block_t buffer = {malloc(AC_ARCHIVE_LIMIT), AC_ARCHIVE_LIMIT};
+    ward_block_t buffer = {malloc(AC_ARCHIVE_IMAGE_LIMIT), AC_ARCHIVE_IMAGE_LIMIT};
     if (!buffer.data)
         return 0;
     size_t length = 0;
-    int ok = ac_archive_encode(image, &d->cfg, epoch, id, book, buffer.data, &length);
+    int ok = ac_archive_encode(image, &d->cfg, epoch, id, book, buffer.data, &length) &&
+             ac_archive_release_image(d, epoch, buffer.data, NULL, &length);
     for (size_t i = 0; i < 2 && ok; i++) {
         const char *name = names[slot][i];
         ward_blob_t data = {0};
         int equal = 0;
         ok = publish(a, name, !id, buffer.data, length) &&
-             !ward_fs_read_file(a->guard.dir, (ward_leaf_t){name, strlen(name)}, AC_ARCHIVE_LIMIT,
-                                &data) &&
+             !ward_fs_read_file(a->guard.dir, (ward_leaf_t){name, strlen(name)},
+                                AC_ARCHIVE_IMAGE_LIMIT, &data) &&
              private_file(a, &data.info) && data.length == length &&
              !ward_ct_memcmp(buffer.data, data.block.data, length, &equal) && equal;
         if (ok)

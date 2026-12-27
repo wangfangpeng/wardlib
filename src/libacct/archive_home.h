@@ -43,4 +43,18 @@ ac_home_rc acct_archive_home_inspect(acct_domain *d, acct_id id,
                                      const ac_archive_home_access *access, ac_home_notice *notice);
 ac_home_rc acct_archive_home_step(acct_domain *d, acct_id id, const ac_archive_home_access *access,
                                   ac_home_report *report);
+
+typedef struct {
+    acct_id id;
+    ac_tx_result receipt;
+    int repeated;
+} ac_archive_release_result;
+
+/* Separate, operation-bound authority. A completed delivery stays
+ * restricted until a new account decision. Repeating the same request
+ * under current authority returns the release number without reapplying.
+ * In case of uncertainty retain any issued id and reopen before querying. */
+acct_rc acct_archive_home_release(acct_domain *d, acct_id original,
+                                  const ac_archive_home_access *access, uint64_t request,
+                                  uint64_t until, ac_archive_release_result *out);
 #endif

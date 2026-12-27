@@ -243,7 +243,13 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
     NUMBER(op->event.changed_tables, unsigned, (ACCT_HOME_BIT << 1) - 1u);
     NUMBER(op->event.changes, size_t, ACCT_BATCH_MAX);
     NUMBER(op->audit.old_skipped, size_t, op->event.changes);
-    if (op->event.changed_tables & ACCT_HOME_BIT) {
+    int release = slot->owner.scope == ACCT_HOME_RELEASE;
+    if (release) {
+        U64(op->ticket);
+        if (!op->ticket || op->event.changed_tables != ACCT_HOME_BIT || op->event.changes != 1 ||
+            op->audit.old_skipped)
+            return 0;
+    } else if (op->event.changed_tables & ACCT_HOME_BIT) {
         U64(op->ticket);
         U64(op->attempt);
         U64(op->completion);
@@ -260,7 +266,8 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
         return 0;
     if (w->reading) {
         op->audit.changes = op->event.changes;
-        op->audit.kind = failure                 ? ACCT_AUDIT_FAILURE
+        op->audit.kind = release                 ? ACCT_AUDIT_HOME_RELEASE
+                         : failure               ? ACCT_AUDIT_FAILURE
                          : op->audit.old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD
                                                  : ACCT_AUDIT_EDIT;
     }
@@ -306,6 +313,144 @@ static int manifest(wire *w, ac_tx_log *log, const acct_config *cfg)
     return 1;
 }
 
+/* A single private binding is retired by a new account decision. The
+ * history lives in both the selected checkpoint and generation, independent
+ * of the normal receipt slots. Legacy images end before this extension. */
+static const uint64_t release_magic = UINT64_C(0x314c455243434141);
+
+static int release_fields(wire *w, ac_release_record *r, ac_domain key)
+{
+    if (w->reading) {
+        r->original.key = r->id.key = r->owner.domain = key;
+        r->original.number.domain = r->id.number.domain = key.id;
+        r->id.scope = ACCT_HOME_RELEASE;
+    }
+    U64(r->original.number.number);
+    U64(r->original.request);
+    NUMBER(r->original.scope, acct_scope, ACCT_MIXED);
+    U64(r->id.number.number);
+    U64(r->id.request);
+    U64(r->owner.serial);
+    U64(r->owner.account);
+    U64(r->ticket);
+    U64(r->completion);
+    U64(r->epoch);
+    U64(r->actor);
+    U64(r->session);
+    U64(r->service);
+    return r->original.number.number && r->original.number.number < r->id.number.number &&
+           r->original.request && r->original.request < r->id.request &&
+           (r->original.scope == ACCT_ACCOUNTS || r->original.scope == ACCT_MIXED) &&
+           r->owner.serial && r->owner.account && r->ticket && r->completion && r->epoch >= 3 &&
+           r->actor && r->session && r->service;
+}
+
+int ac_archive_release_image(const acct_domain *d, uint64_t epoch, unsigned char *data,
+                             const unsigned char *copy, size_t *length)
+{
+    ac_release_record record = d->releasing ? *d->releasing : d->released;
+    if (!record.epoch || epoch < record.epoch)
+        return 1;
+    unsigned char bytes[AC_RELEASE_BYTES];
+    wire w = {bytes, sizeof(bytes), 0, 0};
+    if (!constant(&w, release_magic) || !release_fields(&w, &record, d->cfg.key) ||
+        w.pos != sizeof(bytes))
+        return 0;
+    if (copy) {
+        if (*length < sizeof(bytes))
+            return 0;
+        *length -= sizeof(bytes);
+        return !memcmp(data + *length, bytes, sizeof(bytes)) &&
+               !memcmp(copy + *length, bytes, sizeof(bytes));
+    }
+    if (*length > AC_ARCHIVE_LIMIT)
+        return 0;
+    memcpy(data + *length, bytes, sizeof(bytes));
+    *length += sizeof(bytes);
+    return 1;
+}
+
+static int release_binding(const acct_domain *d, const ac_tx_state *s, const ac_release_record *h,
+                           uint64_t current)
+{
+    int publishing = s->log.area != AC_TX_IDLE && s->log.marker != AC_TX_NONE &&
+                     s->log.owner.scope == ACCT_HOME_RELEASE;
+    if (publishing &&
+        (!h->epoch || h->epoch != s->log.plan.epoch + 1 || h->id.number.number != s->log.id.number))
+        return 0;
+    if (h->epoch &&
+        (h->id.request > s->last_request || h->id.number.number > s->issued ||
+         (h->epoch > s->epoch && (!publishing || current != h->original.number.number)) ||
+         (h->epoch == s->epoch && current != h->id.number.number) ||
+         (h->epoch < s->epoch &&
+          (current == h->id.number.number || current == h->original.number.number))))
+        return 0;
+    int original = 0, release = 0;
+    uint64_t held_ticket = 0;
+    for (size_t i = 0; i < AC_TX_SLOTS; i++) {
+        const ac_tx_slot *slot = &s->slots[i];
+        const ac_tx_result *r = &slot->result;
+        const operation *op = &d->ops[i];
+        int home = r->outcome == AC_TX_NEW && (op->event.changed_tables & ACCT_HOME_BIT);
+        if (!h->epoch) {
+            if (home) {
+                if (slot->owner.scope == ACCT_HOME_RELEASE || r->epoch != s->epoch ||
+                    r->id.number != current)
+                    return 0;
+                if (op->completion)
+                    held_ticket = op->ticket;
+            }
+            continue;
+        }
+        if (r->id.number == h->original.number.number ||
+            slot->owner.request == h->original.request ||
+            (r->outcome == AC_TX_NEW && r->epoch == h->epoch - 1)) {
+            if (!home || r->id.number != h->original.number.number ||
+                slot->owner.request != h->original.request ||
+                slot->owner.scope != h->original.scope || r->epoch != h->epoch - 1 ||
+                op->ticket != h->ticket || op->completion != h->completion)
+                return 0;
+            original = 1;
+        } else if (r->id.number == h->id.number.number || slot->owner.request == h->id.request ||
+                   (r->outcome == AC_TX_NEW && r->epoch == h->epoch)) {
+            if (r->id.number != h->id.number.number || slot->owner.request != h->id.request ||
+                slot->owner.scope != ACCT_HOME_RELEASE || op->ticket != h->ticket ||
+                slot->owner.actor != h->actor || op->issuer.service != h->service ||
+                op->issuer.session != h->session ||
+                (r->outcome == AC_TX_NEW ? r->epoch != h->epoch
+                                         : r->outcome != AC_TX_RESERVED || !publishing))
+                return 0;
+            release = 1;
+        } else if (home)
+            return 0;
+    }
+    if (!h->epoch && s->log.area != AC_TX_IDLE && s->log.owner.scope == ACCT_HOME_RELEASE) {
+        for (size_t i = 0; i < AC_TX_SLOTS; ++i)
+            if (s->slots[i].result.id.number == s->log.id.number)
+                return held_ticket &&
+                       (s->slots[i].result.outcome == AC_TX_OLD || d->ops[i].ticket == held_ticket);
+        return 0;
+    }
+    return !h->epoch || (original && release) || (!publishing && s->issued > h->id.number.number);
+}
+
+static int history(wire *w, acct_domain *d, const ac_tx_state *s, uint64_t current)
+{
+    ac_release_record record = d->released;
+    if (!w->reading && d->releasing && s->log.marker != AC_TX_NONE)
+        record = *d->releasing;
+    uint64_t marker = record.epoch ? release_magic : 0;
+    if (!scalar(w, &marker) || (marker && marker != release_magic))
+        return 0;
+    if (marker && !release_fields(w, &record, d->cfg.key))
+        return 0;
+    if (!release_binding(d, s, &record, current))
+        return 0;
+    if (w->reading)
+        d->released = record;
+    return 1;
+}
+
 static const uint64_t journal_magic = UINT64_C(0x31584e5443434141);
 
 static int journal(wire *w, acct_domain *d, ac_tx_state *s, uint64_t *operation_id,
@@ -337,12 +482,8 @@ static int journal(wire *w, acct_domain *d, ac_tx_state *s, uint64_t *operation_
     for (size_t i = 0; i < AC_TX_SLOTS; i++)
         if (!reservation(w, &d->cfg, s, i, &d->ops[i]))
             return 0;
-    for (size_t i = 0; i < AC_TX_SLOTS; i++) {
-        const ac_tx_result *r = &s->slots[i].result;
-        if (r->outcome == AC_TX_NEW && (d->ops[i].event.changed_tables & ACCT_HOME_BIT) &&
-            (r->epoch != s->epoch || r->id.number != *operation_id))
-            return 0;
-    }
+    if (!history(w, d, s, *operation_id))
+        return 0;
     if (s->log.area == AC_TX_IDLE &&
         (s->images[AC_TX_META].version != s->epoch || s->images[AC_TX_AUDIT].version != s->epoch ||
          (d->cfg.recipients && s->images[AC_TX_OUTBOX].version != s->epoch)))
@@ -383,6 +524,7 @@ int ac_archive_unpack(acct_domain *d, uint64_t *operation_id, uint64_t *sequence
     uint64_t latest = a > b ? a : b;
     wire in = {pair + ((latest & 1u) ? AC_ARCHIVE_FRAME : 0), AC_ARCHIVE_PAGE, 0, 1};
     d->tx = (ac_tx_state){0};
+    d->released = (ac_release_record){0};
     (void)ward_memzero(d->ops, sizeof(d->ops));
     if (!journal(&in, d, &d->tx, operation_id, sequence) || *sequence != latest)
         return 0;

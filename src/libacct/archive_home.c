@@ -49,6 +49,10 @@ static acct_rc preflight(acct_domain *d, acct_execution *who, void *ctx)
     c->epoch = d->tx.epoch;
     if (!c->plan.create)
         return ACCT_OK;
+    /* This fixture has exactly one physical slot. Retirement and reuse
+     * require a new, independently authenticated binding. */
+    if (d->released.epoch)
+        return ACCT_LIMIT;
     if (!s->ticket || !matches(s->home, c->plan.home, c->plan.home_size) ||
         !matches(s->skel, c->plan.skel, c->plan.skel_size))
         return ACCT_DENIED;

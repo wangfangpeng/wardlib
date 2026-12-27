@@ -343,9 +343,19 @@ int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_ar
 
 int ac_seal_selected(acct_domain *d, const ac_image *image, uint64_t id, uint64_t epoch)
 {
+    if (d->released.epoch && epoch <= d->released.epoch) {
+        const ac_owner *owner = &d->released.owner;
+        for (size_t i = 0; i < image->ids.count; i++) {
+            const ac_owner *row = &image->ids.rows[i].owner;
+            if (owner->serial == row->serial && owner->account == row->account)
+                return 1;
+        }
+        return 0;
+    }
     for (size_t k = 0; k < AC_TX_SLOTS; k++) {
         const operation *op = &d->ops[k];
-        if (d->tx.slots[k].result.id.number != id || !(op->event.changed_tables & ACCT_HOME_BIT))
+        if (d->released.epoch || d->tx.slots[k].owner.scope == ACCT_HOME_RELEASE ||
+            d->tx.slots[k].result.id.number != id || !(op->event.changed_tables & ACCT_HOME_BIT))
             continue;
         ac_archive_seal seal;
         if (op->event.epoch != epoch || !ac_seal_read(d, k, image, &seal))
