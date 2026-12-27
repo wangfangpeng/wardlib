@@ -89,13 +89,18 @@ acct_rc acct_domain_visit(acct_domain *d, const acct_view *v, ac_span name, void
 
 /* Private marker operations never grant an ordinary write snapshot.
  * Both helpers run exclusively under acct_locked after authorization. */
+static inline int acct_import_scope(uint64_t scope)
+{
+    return scope >= ACCT_IMPORT_USERADD && scope <= ACCT_IMPORT_CHPASSWD;
+}
 static inline int acct_marker_scope(uint64_t scope)
 {
-    return scope >= ACCT_USER_LOCK && scope <= ACCT_GROUP_RESTRICT;
+    return scope >= ACCT_USER_LOCK && scope <= ACCT_IMPORT_CHPASSWD;
 }
 static inline int acct_group_marker(uint64_t scope)
 {
-    return scope == ACCT_GROUP_CLEAR || scope == ACCT_GROUP_RESTRICT;
+    return scope == ACCT_GROUP_CLEAR || scope == ACCT_GROUP_RESTRICT ||
+           scope == ACCT_IMPORT_GROUPADD || scope == ACCT_IMPORT_GROUPMOD;
 }
 static inline acct_audit_kind acct_marker_audit(uint64_t scope)
 {
@@ -108,14 +113,50 @@ static inline acct_audit_kind acct_marker_audit(uint64_t scope)
         return ACCT_AUDIT_GROUP_CLEAR;
     case ACCT_GROUP_RESTRICT:
         return ACCT_AUDIT_GROUP_RESTRICT;
+    case ACCT_IMPORT_USERADD:
+        return ACCT_AUDIT_IMPORT_USERADD;
+    case ACCT_IMPORT_USERMOD:
+        return ACCT_AUDIT_IMPORT_USERMOD;
+    case ACCT_IMPORT_GROUPADD:
+        return ACCT_AUDIT_IMPORT_GROUPADD;
+    case ACCT_IMPORT_GROUPMOD:
+        return ACCT_AUDIT_IMPORT_GROUPMOD;
+    case ACCT_IMPORT_CHPASSWD:
+        return ACCT_AUDIT_IMPORT_CHPASSWD;
     default:
         return ACCT_AUDIT_NONE;
+    }
+}
+/* Only a password import can include an existing history. Creation also
+ * installs the corresponding public row and an empty user history. */
+static inline int acct_marker_shape(uint64_t scope, unsigned fields, size_t count,
+                                    size_t exceptions)
+{
+    const unsigned history = 1u << AC_TABLES, shadow = 1u << AC_SHADOW, gshadow = 1u << AC_GSHADOW;
+    if (!count || count > ACCT_BATCH_MAX || exceptions > count ||
+        (count != 1 && scope != ACCT_IMPORT_CHPASSWD))
+        return 0;
+    switch (scope) {
+    case ACCT_IMPORT_USERADD:
+        return !exceptions && fields == ((1u << AC_PASSWD) | shadow | history);
+    case ACCT_IMPORT_GROUPADD:
+        return !exceptions && fields == ((1u << AC_GROUP) | gshadow);
+    case ACCT_IMPORT_USERMOD:
+    case ACCT_IMPORT_CHPASSWD:
+        return fields == shadow || (exceptions && fields == (shadow | history));
+    case ACCT_IMPORT_GROUPMOD:
+        return !exceptions && fields == gshadow;
+    default:
+        return !exceptions && fields == (acct_group_marker(scope) ? gshadow : shadow);
     }
 }
 acct_rc acct_reserve_marker(acct_domain *d, const acct_execution *who, uint64_t request,
                             acct_scope scope, uint64_t until, acct_id *out);
 acct_rc acct_commit_marker(acct_domain *d, const acct_execution *who, acct_id id, uint64_t epoch,
-                           ac_image **candidate, ac_tx_result *out);
+                           ac_image **candidate, size_t changes, size_t exceptions,
+                           ac_tx_result *out);
+
+acct_rc acct_check_age(const ac_image *image, ac_span name);
 
 /* Allocate an empty, unexposed domain for initialization or trusted restore. */
 acct_rc acct_domain_new(const acct_config *cfg, acct_domain **out);

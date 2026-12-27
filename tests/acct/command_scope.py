@@ -759,10 +759,38 @@ def check_admin(rows, observed):
         register(rows, observed, key, "HOST_ADMIN")
 
 
+def check_imports(rows, observed):
+    replay = without_comments(Path(__file__).with_name("archive_import_vectors.c").read_text(encoding="utf-8"))
+    required(replay, '#include "option_probes.h"', "ac_archive_import_run(", "ac_dispatch_lookup(",
+             "acct_notify_next(", "acct_audit_lookup(", "audit.unverified", "audit.exceptions",
+             "AC_TX_PUBLISH", "wiped(&input)", 'equal(s.fields[1], imported ? "!IMPORT"')
+    required(source("archive_import.c"), "ac_archive_import_run(")
+    with Path(__file__).with_name("adm_fields.tsv").open(encoding="ascii", newline="") as f:
+        fields = {(r["case_id"], r["probe"]): r for r in csv.DictReader(f, delimiter="\t")}
+    for key in IMPORT_FLAGS:
+        tool = key.split(".")[0]
+        new = tool.endswith("add")
+        group = tool.startswith("group")
+        target = "extra" if new else "aux" if group else "outer"
+        numeric = (1003 if new else 1002) if group else (1001 if new else 1000)
+        required(replay, f'{{"{key}", "{target}", ACCT_IMPORT_{tool.upper()}, '
+                 f'ACCT_AUDIT_IMPORT_{tool.upper()}, {numeric},')
+        a, b = fields[key, "primary"], fields[key, "alternate"]
+        data, protected = ("group", "gshadow") if group else ("passwd", "shadow")
+        expected = target + "/imported" + ("" if group else "/dated")
+        check(expected in a[protected].split(",") and "imported" not in b[protected],
+              f"unexpected import effect at {key}")
+        label = f"{target}/gid-{numeric}" if group else f"{target}/uid-{numeric}-gid-1000"
+        check(label in a[data].split(",") and (label not in b[data].split(",")) == new, key)
+        for k in (("passwd", "shadow") if group else ("group", "gshadow")):
+            check(a[k] == b[k], f"changed unrelated field at {key}")
+        register(rows, observed, key, "HOST_IMPORT")
+
+
 def table(rows):
     labels = {"HOST_OPTION": "常规选项编号", "HOST_CREATION": "受信创建",
               "HOST_HELP": "帮助", "HOST_DEFAULTS": "默认值适配器", "HOST_HOME": "目录任务",
-              "HOST_ADMIN": "管理操作"}
+              "HOST_ADMIN": "管理操作", "HOST_IMPORT": "授权导入"}
     limited = {"HOST_REFUSED": "策略拒绝", "HOST_DISABLED": "条件裁剪"}
     groups = (*labels, *limited)
     lines = ["| 命令 | 基础行 .00 | " + " | ".join([*labels.values(), *limited.values()])
@@ -1249,6 +1277,7 @@ def audit(check_review=True):
     check_home_route(rows, observed)
     check_policy(rows, observed)
     check_admin(rows, observed)
+    check_imports(rows, observed)
     check_home_overrides()
     check_home_parents()
     check_age_observations()

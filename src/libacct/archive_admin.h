@@ -17,7 +17,8 @@ typedef struct {
 
 typedef struct {
     ac_dispatch_result edit;
-    int exit_code; /* -1 means there is no attributable command result. */
+    ac_span notice; /* static import warning only */
+    int exit_code;  /* -1 means there is no attributable command result. */
 } ac_archive_admin_result;
 
 /* These private mask bits are rejected by the ordinary dispatcher. */

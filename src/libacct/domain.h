@@ -45,6 +45,11 @@ typedef enum {
     ACCT_USER_UNLOCK,
     ACCT_GROUP_CLEAR,
     ACCT_GROUP_RESTRICT,
+    ACCT_IMPORT_USERADD,
+    ACCT_IMPORT_USERMOD,
+    ACCT_IMPORT_GROUPADD,
+    ACCT_IMPORT_GROUPMOD,
+    ACCT_IMPORT_CHPASSWD,
     ACCT_SCOPE_END
 } acct_scope;
 typedef enum { ACCT_INSPECT = 1, ACCT_ADMIN, ACCT_DELIVER, ACCT_MIGRATE } acct_role;
@@ -101,11 +106,17 @@ typedef enum {
     ACCT_AUDIT_USER_LOCK,
     ACCT_AUDIT_USER_UNLOCK,
     ACCT_AUDIT_GROUP_CLEAR,
-    ACCT_AUDIT_GROUP_RESTRICT
+    ACCT_AUDIT_GROUP_RESTRICT,
+    ACCT_AUDIT_IMPORT_USERADD,
+    ACCT_AUDIT_IMPORT_USERMOD,
+    ACCT_AUDIT_IMPORT_GROUPADD,
+    ACCT_AUDIT_IMPORT_GROUPMOD,
+    ACCT_AUDIT_IMPORT_CHPASSWD
 } acct_audit_kind;
 typedef struct {
     uint64_t epoch, operation;
     size_t changes, old_skipped;
+    size_t unverified, exceptions; /* imported rows and approved history exceptions */
     acct_audit_kind kind;
 } acct_audit_record;
 

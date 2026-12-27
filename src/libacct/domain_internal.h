@@ -39,6 +39,12 @@ acct_rc ac_dispatch_checked(const ac_dispatch_profile *profile, const ac_span *a
                             uint64_t request, uint64_t until, ac_dispatch_result *out,
                             const ac_creation_hook *hook);
 
+/* Calculate a private import's candidate in the authorized, immutable index.
+ * No ordinary edit ID, plan or live archive handle is accepted as authority. */
+acct_rc ac_dispatch_import_create(const ac_dispatch_profile *profile, const ac_scratch *index,
+                                  const ac_span *argv, size_t argc, const ac_image *src,
+                                  ac_image *dest);
+
 /* For the group CLI only. These three spellings are rejected as
  * executable edits. Probe their member value using an ADMIN write view. */
 acct_rc ac_dispatch_group_member_probe(const ac_dispatch_profile *profile, ac_span target,

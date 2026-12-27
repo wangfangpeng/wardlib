@@ -640,6 +640,59 @@ static acct_rc user_values(const ac_creation_policy *cfg, const ac_scratch *inde
     return ACCT_OK;
 }
 
+/* Common allocation after capturing a verified, grant-bound group index. */
+static acct_rc provision_index(const ac_dispatch_profile *p, const ac_scratch *index,
+                               const ac_cmd_binding *binding, ac_cmd_request *r, char ages[3][20],
+                               ac_create_buffer *buffer, ac_group_error *error)
+{
+    const ac_creation_policy *cfg = p->creation;
+    int user = r->tool == AC_TOOL_USERADD;
+    int removing = r->tool == AC_TOOL_USERDEL;
+    acct_rc rc = ACCT_OK;
+    uint32_t default_group = cfg->default_group;
+    if (!rc && user && buffer)
+        rc = user_values(cfg, index, binding, r, buffer, &default_group);
+    for (size_t i = 0; !rc && i < r->count; ++i) {
+        ac_change *c = &r->changes[i];
+        if (c->kind == AC_USER_CREATE || c->kind == AC_GROUP_CREATE)
+            rc = allocate_id(cfg, index, binding, c, r->tool == AC_TOOL_GROUPADD, error);
+        if (!rc && !binding->own_group && (c->kind == AC_USER_CREATE || c->kind == AC_USER_PRIMARY))
+            rc = resolve_group(index, binding, cfg, default_group,
+                               c->kind == AC_USER_CREATE ? &c->primary : &c->id);
+    }
+    if (!rc && removing && cfg->login.values[AC_DEF_USER_GROUPS].value)
+        rc = private_group_drop(p, index, r);
+    if (!rc && binding->own_group) {
+        ac_cmd_binding automatic = {.next = 1, .system = binding->system};
+        ac_change group = {.kind = AC_GROUP_CREATE, .name = r->target};
+        rc = allocate_id(cfg, index, &automatic, &group, 0, error);
+        if (!rc) {
+            if (r->count == ACCT_BATCH_MAX || r->changes[0].kind != AC_USER_CREATE)
+                rc = ACCT_LIMIT;
+            else {
+                r->changes[0].primary = group.id;
+                memmove(r->changes + 1, r->changes, r->count * sizeof(ac_change));
+                r->changes[0] = group;
+                ++r->count;
+            }
+        }
+    }
+    if (rc || !user)
+        return rc;
+    if (binding->system)
+        return allow_edits(p, r);
+    if (r->count > ACCT_BATCH_MAX - 3)
+        return ACCT_LIMIT;
+    for (unsigned i = 0; i < 3; ++i) {
+        ac_def_value value = cfg->login.values[AC_DEF_PASS_MIN + i];
+        r->changes[r->count++] = (ac_change){.kind = AC_USER_AGE,
+                                             .name = r->target,
+                                             .field = 4 + i,
+                                             .value = number_text(value.value, ages[i])};
+    }
+    return allow_edits(p, r);
+}
+
 /* All edits, including implicit ages, pass through the same operation and
  * change masks. The domain rejects stale epochs and grants during prepare
  * and apply, so no candidate can survive a competing creation. */
@@ -672,49 +725,75 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
             return rc;
         }
     }
-    uint32_t default_group = cfg->default_group;
-    if (!rc && user && buffer)
-        rc = user_values(cfg, &index, binding, r, buffer, &default_group);
-    for (size_t i = 0; !rc && i < r->count; ++i) {
-        ac_change *c = &r->changes[i];
-        if (c->kind == AC_USER_CREATE || c->kind == AC_GROUP_CREATE)
-            rc = allocate_id(cfg, &index, binding, c, r->tool == AC_TOOL_GROUPADD, error);
-        if (!rc && !binding->own_group && (c->kind == AC_USER_CREATE || c->kind == AC_USER_PRIMARY))
-            rc = resolve_group(&index, binding, cfg, default_group,
-                               c->kind == AC_USER_CREATE ? &c->primary : &c->id);
-    }
-    if (!rc && removing && cfg->login.values[AC_DEF_USER_GROUPS].value)
-        rc = private_group_drop(p, &index, r);
-    if (!rc && binding->own_group) {
-        ac_cmd_binding automatic = {.next = 1, .system = binding->system};
-        ac_change group = {.kind = AC_GROUP_CREATE, .name = r->target};
-        rc = allocate_id(cfg, &index, &automatic, &group, 0, error);
-        if (!rc) {
-            if (r->count == ACCT_BATCH_MAX || r->changes[0].kind != AC_USER_CREATE)
-                rc = ACCT_LIMIT;
-            else {
-                r->changes[0].primary = group.id;
-                memmove(r->changes + 1, r->changes, r->count * sizeof(ac_change));
-                r->changes[0] = group;
-                ++r->count;
-            }
-        }
-    }
+    if (!rc)
+        rc = provision_index(p, &index, binding, r, ages, buffer, error);
     (void)ward_memzero(&index, sizeof(index));
-    if (rc || !user)
+    return rc;
+}
+
+/* The trusted import has no general edit plan. Only an exact automatic
+ * allocation, with no home or private-group effects, is projected here. */
+acct_rc ac_dispatch_import_create(const ac_dispatch_profile *p, const ac_scratch *index,
+                                  const ac_span *argv, size_t argc, const ac_image *src,
+                                  ac_image *dest)
+{
+    if (!p || !p->creation || !index || !src || !dest || src == dest)
+        return ACCT_INVALID;
+    ac_cmd_request r;
+    ac_cmd_binding b;
+    acct_rc rc = ac_cmd_parse_bound(argv, argc, &r, &b);
+    if (rc)
         return rc;
-    if (binding->system)
-        return allow_edits(p, r);
-    if (r->count > ACCT_BATCH_MAX - 3)
-        return ACCT_LIMIT;
-    for (unsigned i = 0; i < 3; ++i) {
-        ac_def_value value = cfg->login.values[AC_DEF_PASS_MIN + i];
-        r->changes[r->count++] = (ac_change){.kind = AC_USER_AGE,
-                                             .name = r->target,
-                                             .field = 4 + i,
-                                             .value = number_text(value.value, ages[i])};
+    int user = r.tool == AC_TOOL_USERADD;
+    if ((!user && r.tool != AC_TOOL_GROUPADD) || r.count != 1 || !b.next || b.own_group ||
+        b.group_force || b.system || b.range_min || b.range_max ||
+        (user && (!b.no_home || !b.no_group || b.default_group || b.no_log_init)))
+        return ACCT_UNSUPPORTED;
+    rc = allow_edits(p, &r);
+    if (!rc)
+        rc = creation_inputs(p, &b, &r, 0);
+    if (rc)
+        return rc;
+    ac_create_buffer *buffer = NULL;
+    if (user) {
+        const ac_creation_policy *cfg = p->creation;
+        if (!cfg->user_source || cfg->default_group || !cfg->file.data ||
+            cfg->file.size > AC_LINE_BYTES)
+            return ACCT_INVALID;
+        buffer = malloc(sizeof(*buffer));
+        if (!buffer)
+            return ACCT_LIMIT;
+        memcpy(buffer->file, cfg->file.data, cfg->file.size);
     }
-    return allow_edits(p, r);
+    char ages[3][20];
+    ac_group_error ignored = AC_GERR_NONE;
+    rc = provision_index(p, index, &b, &r, ages, buffer, &ignored);
+    ac_image *tmp = !rc && r.count > 1 ? malloc(sizeof(*tmp)) : NULL;
+    if (!rc && r.count > 1 && !tmp)
+        rc = ACCT_LIMIT;
+    const ac_image *current = src;
+    ac_scratch scratch;
+    for (size_t i = 0; !rc && i < r.count; ++i) {
+        const ac_change *c = &r.changes[i];
+        if (i && c->kind != AC_USER_AGE && c->kind != AC_USER_HOME && c->kind != AC_USER_SHELL) {
+            rc = ACCT_UNSUPPORTED;
+            break;
+        }
+        ac_image *next = (r.count - i) % 2 ? dest : tmp;
+        ac_id_result status = ac_image_rewrite(current, c, next, &scratch);
+        if (status)
+            rc = status == AC_ID_LIMIT ? ACCT_LIMIT : ACCT_CONFLICT;
+        current = next;
+    }
+    if (buffer) {
+        (void)ward_memzero(buffer, sizeof(*buffer));
+        free(buffer);
+    }
+    if (tmp) {
+        ac_image_clear(tmp);
+        free(tmp);
+    }
+    return rc;
 }
 
 static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cmd_binding *binding,

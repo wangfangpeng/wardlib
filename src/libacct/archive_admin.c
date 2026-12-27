@@ -1,5 +1,4 @@
-#include "archive_admin.h"
-#include "domain_state.h"
+#include "archive_admin_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -7,7 +6,7 @@
 #define S(t) ((ac_span){(t), sizeof(t) - 1})
 #define BIT(n) (UINT32_C(1) << (unsigned)(n))
 
-_Static_assert((unsigned)AC_EDIT_BOUND + ACCT_GROUP_RESTRICT - ACCT_USER_LOCK < 32,
+_Static_assert((unsigned)AC_EDIT_BOUND + ACCT_IMPORT_CHPASSWD - ACCT_USER_LOCK < 32,
                "marker permissions");
 
 uint32_t ac_admin_mask(acct_scope purpose)
@@ -25,7 +24,7 @@ static int key(ac_domain x, ac_domain y)
     return x.root == y.root && x.ns == y.ns && x.id == y.id;
 }
 
-static int owner(ac_owner x, ac_owner y)
+int ac_admin_owner(ac_owner x, ac_owner y)
 {
     return key(x.domain, y.domain) && x.serial == y.serial && x.account == y.account;
 }
@@ -62,37 +61,33 @@ static acct_rc permission(const ac_dispatch_profile *p, const ac_archive_admin_a
     if (!(p->edit_tools & tool) || !(p->edit_mask & required) || (p->side_effect_mask & required) ||
         a->purpose != scope || !a->target.data || !equals(a->target, name) || !a->identity ||
         a->identity == UINT32_MAX || equals(name, S("root")) ||
-        (group && !owner(a->owner, (ac_owner){0})))
+        (group && !ac_admin_owner(a->owner, (ac_owner){0})))
         return ACCT_DENIED;
     return ACCT_OK;
 }
-
-typedef struct {
-    ac_archive_admin_access access;
-    uint64_t request, until;
-    ac_image *candidate;
-    ac_dispatch_result edit;
-} marker;
 
 /* Recheck the monitor projection on both sides of the delivery callback.
  * No username or predicted GID can stand in for a different epoch. */
-static acct_rc authorize(const acct_domain *d, const acct_execution *who, const marker *m)
+static acct_rc authorize(const acct_domain *d, const acct_execution *who, const ac_admin_job *m)
 {
-    const ac_archive_admin_access *a = &m->access;
     if (acct_held(d))
         return ACCT_BUSY;
-    if (!key(d->cfg.key, a->key) || who->grant != a->grant || who->session != a->session ||
-        who->service != a->service || !a->issued || a->issued > who->now || who->now >= m->until ||
-        m->until > a->expires || a->expires > who->expires)
-        return ACCT_DENIED;
-    if (d->tx.epoch != a->epoch || d->current->ids.version.config != a->config)
-        return ACCT_CONFLICT;
-    if (acct_group_marker(a->purpose) && !d->cfg.gshadow)
-        return ACCT_UNSUPPORTED;
+    for (size_t i = 0; i < m->count; i++) {
+        const ac_archive_admin_access *a = &m->access[i];
+        if (a->purpose != m->access[0].purpose || !key(d->cfg.key, a->key) ||
+            who->grant != a->grant || who->session != a->session || who->service != a->service ||
+            !a->issued || a->issued > who->now || who->now >= m->until || m->until > a->expires ||
+            a->expires > who->expires)
+            return ACCT_DENIED;
+        if (d->tx.epoch != a->epoch || d->current->ids.version.config != a->config)
+            return ACCT_CONFLICT;
+        if (acct_group_marker(a->purpose) && !d->cfg.gshadow)
+            return ACCT_UNSUPPORTED;
+    }
     return ACCT_OK;
 }
 
-static int unique_group(const ac_image *image, ac_span target, ac_scratch *scratch)
+int ac_admin_unique_group(const ac_image *image, ac_span target, ac_scratch *scratch)
 {
     ac_span files[AC_TABLES];
     for (size_t i = 0; i < AC_TABLES; i++)
@@ -134,7 +129,7 @@ static acct_rc select_label(acct_scope purpose, ac_span src, ac_span *dst)
 /* Every real user transition consumes a credential generation, including
  * the first unlock of an imported !FIXTURE whose local marked flag is 0.
  * Neither the stable owner, history nor the independent disable bit moves. */
-static acct_rc advance(ac_id_map *expected, ac_span name, int lock)
+acct_rc ac_admin_advance(ac_id_map *expected, ac_span name, int lock)
 {
     ac_id_snapshot id;
     if (ac_id_read(expected, name, &id))
@@ -148,11 +143,11 @@ static acct_rc advance(ac_id_map *expected, ac_span name, int lock)
     return rc == AC_ID_LIMIT ? ACCT_LIMIT : rc ? ACCT_RECOVERY : ACCT_OK;
 }
 
-static acct_rc prepare(acct_domain *d, marker *m)
+static acct_rc prepare(acct_domain *d, ac_admin_job *m)
 {
     ac_scratch scratch;
     const ac_image *src = d->current;
-    const ac_archive_admin_access *a = &m->access;
+    const ac_archive_admin_access *a = m->access;
     int group = acct_group_marker(a->purpose);
     ac_kind file = group ? AC_GSHADOW : AC_SHADOW;
     if (ac_image_check(src, &d->checkpoint, &scratch))
@@ -164,7 +159,7 @@ static acct_rc prepare(acct_domain *d, marker *m)
         return found == AC_ID_MISSING ? ACCT_NOT_FOUND : ACCT_RECOVERY;
     if (!equals(public_row.fields[1], S("x")) || public_row.number[2] != a->identity)
         return ACCT_DENIED;
-    if (group && !unique_group(src, a->target, &scratch))
+    if (group && !ac_admin_unique_group(src, a->target, &scratch))
         return ACCT_CONFLICT;
     if (ac_image_find(src, file, a->target, &protected_row, NULL))
         return ACCT_RECOVERY;
@@ -174,7 +169,7 @@ static acct_rc prepare(acct_domain *d, marker *m)
         return rc;
     if (!group) {
         ac_id_snapshot id;
-        if (ac_id_read(&src->ids, a->target, &id) || !owner(id.target.owner, a->owner) ||
+        if (ac_id_read(&src->ids, a->target, &id) || !ac_admin_owner(id.target.owner, a->owner) ||
             id.target.uid != a->identity || (id.target.marked && !equals(old, S("!FIXTURE"))))
             return ACCT_DENIED;
     }
@@ -197,7 +192,7 @@ static acct_rc prepare(acct_domain *d, marker *m)
         memset(dest->bytes + dest->length, 0, table->length - dest->length);
     ac_id_map expected = d->checkpoint;
     if (!group)
-        rc = advance(&expected, a->target, a->purpose == ACCT_USER_LOCK);
+        rc = ac_admin_advance(&expected, a->target, a->purpose == ACCT_USER_LOCK);
     if (rc)
         return rc;
     m->candidate->ids = expected;
@@ -206,12 +201,12 @@ static acct_rc prepare(acct_domain *d, marker *m)
 
 static acct_rc reserve(acct_domain *d, acct_execution *who, void *ctx)
 {
-    marker *m = ctx;
+    ac_admin_job *m = ctx;
     acct_rc rc = authorize(d, who, m);
     if (!rc && m->request <= d->tx.last_request)
         return ACCT_CONFLICT;
     if (!rc)
-        rc = prepare(d, m);
+        rc = m->prepare(d, m);
     if (!rc)
         rc = acct_refresh(d, who, (acct_deadline){who->now, m->until});
     if (rc)
@@ -221,16 +216,17 @@ static acct_rc reserve(acct_domain *d, acct_execution *who, void *ctx)
         m->edit.unchanged = 1;
         return ACCT_OK;
     }
-    return acct_reserve_marker(d, who, m->request, m->access.purpose, m->until, &m->edit.id);
+    return acct_reserve_marker(d, who, m->request, m->access->purpose, m->until, &m->edit.id);
 }
 
 static acct_rc apply(acct_domain *d, acct_execution *who, void *ctx)
 {
-    marker *m = ctx;
+    ac_admin_job *m = ctx;
     acct_rc rc = authorize(d, who, m);
     if (rc)
         return rc;
-    return acct_commit_marker(d, who, m->edit.id, m->access.epoch, &m->candidate, &m->edit.receipt);
+    return acct_commit_marker(d, who, m->edit.id, m->access->epoch, &m->candidate, m->changes,
+                              m->exceptions, &m->edit.receipt);
 }
 
 static acct_rc resolve(acct_domain *d, ac_dispatch_result *edit, acct_rc cause)
@@ -244,6 +240,31 @@ static acct_rc resolve(acct_domain *d, ac_dispatch_result *edit, acct_rc cause)
         return ACCT_UNKNOWN;
     edit->receipt = status;
     return cause;
+}
+
+acct_rc ac_admin_execute(const ac_dispatch_profile *profile, ac_admin_job *job,
+                         ac_archive_admin_result *out)
+{
+    const ac_dispatch_profile p = *profile;
+    acct_rc rc = acct_locked(p.domain, job, reserve);
+    if (!rc && !job->edit.unchanged) {
+        rc = p.deliver(p.context, job->edit.id);
+        if (!rc)
+            rc = acct_locked(p.domain, job, apply);
+        if (rc)
+            rc = resolve(p.domain, &job->edit, rc);
+        else if (job->edit.receipt.outcome != AC_TX_NEW)
+            rc = ACCT_UNKNOWN;
+    }
+    if (job->candidate) {
+        ac_image_clear(job->candidate);
+        free(job->candidate);
+        job->candidate = NULL;
+    }
+    out->edit = job->edit;
+    if (!rc)
+        out->exit_code = 0;
+    return rc;
 }
 
 acct_rc ac_archive_admin_run(const ac_dispatch_profile *profile,
@@ -271,27 +292,15 @@ acct_rc ac_archive_admin_run(const ac_dispatch_profile *profile,
     rc = permission(profile, access, scope, argv[2]);
     if (rc)
         return rc;
-    ac_dispatch_profile p = *profile;
     char name[AC_ID_NAME_MAX];
     memcpy(name, argv[2].data, argv[2].size);
-    marker m = {.access = *access, .request = request, .until = until};
-    m.access.target = (ac_span){name, argv[2].size};
-    rc = acct_locked(p.domain, &m, reserve);
-    if (!rc && !m.edit.unchanged) {
-        rc = p.deliver(p.context, m.edit.id);
-        if (!rc)
-            rc = acct_locked(p.domain, &m, apply);
-        if (rc)
-            rc = resolve(p.domain, &m.edit, rc);
-        else if (m.edit.receipt.outcome != AC_TX_NEW)
-            rc = ACCT_UNKNOWN;
-    }
-    if (m.candidate) {
-        ac_image_clear(m.candidate);
-        free(m.candidate);
-    }
-    out->edit = m.edit;
-    if (!rc)
-        out->exit_code = 0;
-    return rc;
+    ac_archive_admin_access a = *access;
+    a.target = (ac_span){name, argv[2].size};
+    ac_admin_job job = {.access = &a,
+                        .count = 1,
+                        .changes = 1,
+                        .request = request,
+                        .until = until,
+                        .prepare = prepare};
+    return ac_admin_execute(profile, &job, out);
 }

@@ -30,7 +30,7 @@ struct acct_plan {
     acct_execution who;
     acct_id id;
     uint64_t epoch;
-    size_t count, old_skipped;
+    size_t count, old_skipped, exceptions;
     ac_image *candidate;
     const ac_creation_hook *hook;
 };
@@ -886,7 +886,7 @@ acct_rc acct_prepare_sort(acct_domain *d, const acct_view *v, acct_plan **out)
 
 /* Check final values only. Changes in a batch may temporarily invert
  * min/max. A renamed owner stays in scope, a removed owner no longer does. */
-static acct_rc check_age(const ac_image *image, ac_span name)
+acct_rc acct_check_age(const ac_image *image, ac_span name)
 {
     ac_record row;
     if (ac_image_find(image, AC_SHADOW, name, &row, NULL) != AC_ID_OK)
@@ -952,7 +952,7 @@ acct_rc acct_prepare_detail(acct_domain *d, const acct_view *v, const ac_change 
         const ac_subject *s = &p->candidate->ids.rows[i];
         for (size_t j = 0; j < changed_count; ++j)
             if (s->owner.account == changed_age[j]) {
-                rc = check_age(p->candidate, (ac_span){s->name, s->size});
+                rc = acct_check_age(p->candidate, (ac_span){s->name, s->size});
                 break;
             }
     }
@@ -1054,6 +1054,8 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
                             .epoch = tx.epoch + 1,
                             .changes = p->count,
                             .old_skipped = p->old_skipped,
+                            .unverified = acct_import_scope(p->id.scope) ? p->count : 0,
+                            .exceptions = p->exceptions,
                             .kind = acct_marker_scope(p->id.scope) ? acct_marker_audit(p->id.scope)
                                     : p->id.scope == ACCT_HOME_RELEASE ? ACCT_AUDIT_HOME_RELEASE
                                     : failure                          ? ACCT_AUDIT_FAILURE
@@ -1287,7 +1289,7 @@ acct_rc acct_checked_update(acct_domain *d, const acct_view *v, const ac_span *n
                 ac_id_snapshot target;
                 rc = from_image(ac_id_read(&expected, names[i], &target));
                 if (!rc)
-                    rc = check_age(p->candidate, names[i]);
+                    rc = acct_check_age(p->candidate, names[i]);
                 if (!rc)
                     rc = from_image(
                         ac_id_apply(&expected, &target, (ac_id_edit){.op = AC_CREDENTIAL}));
@@ -1326,7 +1328,8 @@ acct_rc acct_reserve_marker(acct_domain *d, const acct_execution *who, uint64_t 
 }
 
 acct_rc acct_commit_marker(acct_domain *d, const acct_execution *who, acct_id id, uint64_t epoch,
-                           ac_image **candidate, ac_tx_result *out)
+                           ac_image **candidate, size_t changes, size_t exceptions,
+                           ac_tx_result *out)
 {
     if (!d->archive || !acct_marker_scope(id.scope) || !candidate || !*candidate)
         return ACCT_INVALID;
@@ -1334,12 +1337,17 @@ acct_rc acct_commit_marker(acct_domain *d, const acct_execution *who, acct_id id
     acct_rc rc = reserved(d, who, id, &k);
     if (rc)
         return rc;
-    unsigned field = acct_group_marker(id.scope) ? AC_GSHADOW : AC_SHADOW;
     if (epoch != d->tx.epoch || d->ops[k].prepared ||
-        changed(d->current, *candidate) != (1u << field))
+        !acct_marker_shape(id.scope, changed(d->current, *candidate), changes, exceptions))
         return ACCT_CONFLICT;
-    acct_plan plan = {
-        .domain = d, .who = *who, .id = id, .epoch = epoch, .count = 1, .candidate = *candidate};
+    acct_plan plan = {.domain = d,
+                      .who = *who,
+                      .id = id,
+                      .epoch = epoch,
+                      .count = changes,
+                      .old_skipped = acct_import_scope(id.scope) ? changes : 0,
+                      .exceptions = exceptions,
+                      .candidate = *candidate};
     d->ops[k].prepared = 1;
     rc = commit(d, &plan, who, out);
     *candidate = plan.candidate;

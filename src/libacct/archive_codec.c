@@ -199,6 +199,35 @@ static int issuer(wire *w, acct_execution *a)
            !a->effective_uid && a->role == ACCT_ADMIN;
 }
 
+/* Dedicated tags cannot alias a plain old_skipped count. Keep the v1
+ * page width while independently binding the import reason and counts. */
+static int admin_audit(wire *w, uint64_t scope, operation *op)
+{
+    acct_audit_record *entry = &op->audit;
+    size_t n = op->event.changes;
+    if (!w->reading && (entry->kind != acct_marker_audit(scope) || entry->changes != n))
+        return 0;
+    if (acct_import_scope(scope)) {
+        const uint64_t tag = UINT64_C(0x31504d4900000000) | scope | (n << 8u) | (n << 16u);
+        uint64_t value = tag;
+        if (!w->reading) {
+            if (entry->old_skipped != n || entry->unverified != n || entry->exceptions > n)
+                return 0;
+            value |= (uint64_t)entry->exceptions << 24u;
+        }
+        if (!scalar(w, &value) || (value & ~UINT64_C(0xff000000)) != tag)
+            return 0;
+        if (w->reading) {
+            entry->old_skipped = entry->unverified = n;
+            entry->exceptions = (size_t)((value >> 24u) & 255u);
+        }
+    } else if (entry->old_skipped || entry->unverified || entry->exceptions ||
+               !constant(w, UINT64_C(0x31524b4d00000000) + scope)) {
+        return 0;
+    }
+    return acct_marker_shape(scope, op->event.changed_tables, n, entry->exceptions);
+}
+
 /* Preserve the original issuer on R. Bind notification and audit metadata
  * to the in-flight or committed operation, never to a cancelled candidate. */
 static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t index, operation *op)
@@ -244,17 +273,13 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
     }
     NUMBER(op->event.changed_tables, unsigned, ((AC_MOVE_COPY + 1u) << ACCT_HOME_SHIFT) - 1u);
     NUMBER(op->event.changes, size_t, ACCT_BATCH_MAX);
-    /* Marker scopes never skipped a plaintext comparison. Bind the audit
-     * reason independently using this word, retaining the old page layout. */
     int marker = acct_marker_scope(slot->owner.scope);
     if (marker) {
-        unsigned field = acct_group_marker(slot->owner.scope) ? AC_GSHADOW : AC_SHADOW;
-        if (op->event.changes != 1 || op->event.changed_tables != (1u << field) ||
-            op->audit.old_skipped ||
-            (!w->reading && op->audit.kind != acct_marker_audit(slot->owner.scope)) ||
-            !constant(w, UINT64_C(0x31524b4d00000000) + slot->owner.scope))
+        if (!admin_audit(w, slot->owner.scope, op))
             return 0;
     } else {
+        if (op->audit.unverified || op->audit.exceptions)
+            return 0;
         NUMBER(op->audit.old_skipped, size_t, op->event.changes);
     }
     unsigned transfer = op->event.changed_tables >> ACCT_HOME_SHIFT;
