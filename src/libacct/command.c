@@ -143,25 +143,32 @@ static int append_users(ac_cmd_tool cmd, ac_span flag)
     return cmd == AC_TOOL_GROUPMOD && equals(flag, "-aU");
 }
 
-int ac_cmd_takes_next(ac_span tool, ac_span flag)
+int ac_cmd_option_arity(ac_span tool, ac_span flag)
 {
     if (!tool.data || !flag.data || flag.size < 2 || flag.data[0] != '-')
-        return 0;
+        return -1;
     if (equals(tool, "chpasswd"))
         return equals(flag, "-c") || equals(flag, "--crypt-method") || equals(flag, "-s") ||
-               equals(flag, "--sha-rounds");
+                       equals(flag, "--sha-rounds")
+                   ? 1
+                   : -1;
     ac_cmd_tool cmd = command(tool);
     if (append_users(cmd, flag))
         return 1;
     for (size_t i = 0; i < sizeof(accepted) / sizeof(accepted[0]); ++i) {
-        if (accepted[i].cmd != cmd || accepted[i].k >= LIST)
+        if (accepted[i].cmd != cmd)
             continue;
         if (flag.data[1] == '-'
                 ? equals((ac_span){flag.data + 2, flag.size - 2}, accepted[i].long_name)
                 : (flag.size == 2 && flag.data[1] == accepted[i].short_name))
-            return 1;
+            return accepted[i].k < LIST;
     }
-    return 0;
+    return -1;
+}
+
+int ac_cmd_takes_next(ac_span tool, ac_span flag)
+{
+    return ac_cmd_option_arity(tool, flag) == 1;
 }
 
 static acct_rc name_ok(ac_span s)

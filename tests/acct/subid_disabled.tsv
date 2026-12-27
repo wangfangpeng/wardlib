@@ -1,0 +1,11 @@
+case_id	probe	command	exit	outer	target	home	stdout_bytes	stderr_bytes
+useradd.08	primary	useradd -r -F -N -g base -M extra	2	-	-	-	0	2001
+usermod.20	primary	usermod -v 210000-210001 outer	2	-	-	-	0	1807
+usermod.21	primary	usermod -V 200000-200009 outer	2	-	-	-	0	1807
+usermod.22	primary	usermod -w 210000-210001 outer	2	-	-	-	0	1807
+usermod.23	primary	usermod -W 200000-200009 outer	2	-	-	-	0	1807
+useradd.08	alternate	useradd --add-subids-for-system -r -N -g base -M outer	2	-	-	-	0	2025
+usermod.20	alternate	usermod --add-subuids invalid outer	2	-	-	-	0	1821
+usermod.21	alternate	usermod --del-subuids invalid outer	2	-	-	-	0	1821
+usermod.22	alternate	usermod --add-subgids invalid outer	2	-	-	-	0	1821
+usermod.23	alternate	usermod --del-subgids invalid outer	2	-	-	-	0	1821

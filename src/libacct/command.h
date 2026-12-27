@@ -89,6 +89,10 @@ acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *ou
 /* Attach a validated, nonempty default expiry to a creation request
  * after checking that an explicit expiry was not present. */
 acct_rc ac_cmd_add_expiry(ac_cmd_request *r, ac_span text);
+/* Lexical lookup of one exact bare option, without an attached argument.
+ * Returns -1 for an unknown flag, 0 for a switch, 1 for a required value.
+ * It does not recognize the separate adapters' extra options. */
+int ac_cmd_option_arity(ac_span tool, ac_span flag);
 /* For the help scanner, after validating all argv slices. */
 int ac_cmd_takes_next(ac_span tool, ac_span flag);
 #endif

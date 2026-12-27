@@ -40,6 +40,9 @@ acct_model_test(records)
 acct_model_test(home_plan "${model}/home_plan.c" "${model}/command.c" "${model}/defaults.c"
     "${model}/user_defaults.c")
 acct_model_test(usage "${model}/usage.c" "${model}/command.c")
+foreach(name IN ITEMS option_policy option_policy_vectors)
+    acct_model_test(${name} "${model}/option_policy.c" "${model}/command.c")
+endforeach()
 acct_model_test(user_defaults "${model}/defaults.c" "${model}/user_defaults.c")
 foreach(name IN ITEMS identity inventory diagnose defaults failure transaction executor command age_display home)
     acct_model_test(${name} "${model}/${name}.c")
@@ -194,6 +197,7 @@ if(WARD_DEV09_FUZZ)
 endif()
 
 set(acct_sources "${model}/verify.c" "${model}/domain_internal.h" "${model}/domain_state.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/option_policy_vectors.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch_fixture.h" "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch_restart.c"
     "${model}/batch_failure.h" "${model}/batch_failure.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_delivery_fault.h"
@@ -227,7 +231,7 @@ set(acct_sources "${model}/verify.c" "${model}/domain_internal.h" "${model}/doma
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/files.c" "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/defaults.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/user_defaults.c")
 foreach(module IN ITEMS records identity inventory diagnose defaults image policy failure transaction
-        domain archive archive_ledger archive_failcmd storage home_stage home_plan home_gate journal executor ledger credential batch command dispatch failcmd preflight chpasswd usage user_defaults age_display sort home)
+        domain archive archive_ledger archive_failcmd storage home_stage home_plan home_gate journal executor ledger credential batch command option_policy dispatch failcmd preflight chpasswd usage user_defaults age_display sort home)
     list(APPEND acct_sources "${model}/${module}.c" "${model}/${module}.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/${module}.c")
 endforeach()

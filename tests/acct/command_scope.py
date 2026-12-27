@@ -660,26 +660,93 @@ def check_home_route(rows, observed):
         item["status"] = "HOST_HOME"
 
 
+DENIALS = {
+    "name": ("useradd.01", "usermod.02", "pwck.01"),
+    "unique": ("useradd.18", "usermod.12", "groupadd.05", "groupmod.05"),
+    "force": ("userdel.01", "groupdel.01"),
+    "method": ("chpasswd.04",),
+}
+DISABLED = {
+    "selinux": ("useradd.26", "useradd.27", "userdel.06", "usermod.24", "usermod.25"),
+    "subids": ("useradd.08", "usermod.20", "usermod.21", "usermod.22", "usermod.23"),
+}
+
+
+def check_subids_off():
+    path = Path(__file__).with_name("subid_disabled.tsv")
+    raw = path.read_bytes()
+    check(hashlib.sha256(raw).hexdigest() ==
+          "4512d0570cde23bccb132235c14a1b9da5304221d707b70b4194290c2800e635",
+          "review --disable-subordinate-ids observations")
+    disabled = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    with path.with_name("option_observations.tsv").open(encoding="ascii", newline="") as f:
+        enabled = [r for r in csv.DictReader(f, delimiter="\t") if r["case_id"] in DISABLED["subids"]]
+    check(len(enabled) == len(disabled) == 10, "subid sample count")
+    for a, b in zip(enabled, disabled):
+        check(all(a[k] == b[k] for k in ("case_id", "probe", "command")), "subid argv")
+        check(a["stdin"] == "empty" and (a["exit"] == "0") == (a["probe"] == "primary"),
+              "subid enabled control")
+        check(b["exit"] == "2" and b["stdout_bytes"] == "0" and int(b["stderr_bytes"]) > 0 and
+              b["outer"] == b["target"] == b["home"] == "-", "subid disabled control")
+
+
+def register(rows, observed, key, status):
+    row = next(r for r in rows if r["case_id"] == key)
+    check(row["status"] == "NOT_MAPPED" and key in observed, f"duplicate route {key}")
+    row["status"] = status
+
+
+def check_policy(rows, observed):
+    check_subids_off()
+    rules = only(r"static\s+const\s+rule\s+rules\[\]\s*=\s*\{(.*?)\}\s*;", source("option_policy.c"))
+    item = re.compile(r'\{\s*"([a-z]+\.\d\d)"\s*,\s*"(-[a-zA-Z]|)"\s*,\s*"(--[a-z0-9-]+)"\s*,'
+                      r'\s*([01])\s*,\s*AC_OPTION_([A-Z0-9_]+)\s*\}')
+    check(not item.sub("", rules).strip(" \t\r\n,"), "review HOST policy layout")
+    choices = item.findall(rules)
+    actual = {k: (flag, name, int(value), reason) for k, flag, name, value, reason in choices}
+    check(len(actual) == len(choices) == 20, "review HOST policy count")
+    replay = without_comments(Path(__file__).with_name("option_policy_vectors.c").read_text(encoding="utf-8"))
+    required(replay, '#include "option_probes.h"', "ac_option_policy(", "probe_arguments(", "PROBE_COUNT")
+    reasons = {"name": "BADNAME", "unique": "NON_UNIQUE", "force": "FORCE_DELETE",
+               "method": "MD5", "subids": "SUBIDS", "selinux": "SELINUX"}
+    for status, groups in (("HOST_REFUSED", DENIALS), ("HOST_DISABLED", DISABLED)):
+        for reason, keys in groups.items():
+            for key in keys:
+                row = next(r for r in rows if r["case_id"] == key)
+                aliases = row["form"].split(", ")
+                name, *value = aliases[-1].split()
+                short = aliases[0] if len(aliases) == 2 else ""
+                check(actual.get(key) == (short, name, int(bool(value)), reasons[reason]),
+                      f"policy rule drift at {key}")
+                required(replay, f'{{"{key}", AC_OPTION_{reasons[reason]},')
+                register(rows, observed, key, status)
+
+
 def table(rows):
     labels = {"HOST_OPTION": "常规选项编号", "HOST_CREATION": "受信创建",
               "HOST_HELP": "帮助", "HOST_DEFAULTS": "默认值适配器", "HOST_HOME": "目录任务"}
-    groups = tuple(labels)
-    lines = ["| 命令 | 基础行 .00 | " + " | ".join(labels.values()) + " | 已映射 | 未映射 | 选项总数 |",
+    limited = {"HOST_REFUSED": "策略拒绝", "HOST_DISABLED": "条件裁剪"}
+    groups = (*labels, *limited)
+    lines = ["| 命令 | 基础行 .00 | " + " | ".join([*labels.values(), *limited.values()])
+             + " | 有功能入口 | 待处理 | 选项总数 |",
              "| " + "--- | " * (len(groups) + 2) + "---: | ---: | ---: |"]
     for cmd in CASES:
         subset = [r for r in rows if r["command"] == cmd]
-        ids = [[r["case_id"].split(".")[1] for r in subset if r["status"] == s] for s in groups]
-        mapped = sum(map(len, ids))
+        ids = {s: [r["case_id"].split(".")[1] for r in subset if r["status"] == s] for s in groups}
+        implemented = sum(len(ids[s]) for s in labels)
+        pending = sum(r["status"] == "NOT_MAPPED" for r in subset)
         total = len(subset) - 1
+        check(total == sum(map(len, ids.values())) + pending, f"unclassified options for {cmd}")
         base = {"HOST_BASE": "可用受限形式", "HOST_BOUND": "须受信配置",
                 "NEEDS_OPTIONS": "须加选项"}[subset[0]["status"]]
-        cells = " | ".join("、".join(group) or "无" for group in ids)
-        lines.append(f"| {cmd} | {base} | {cells} | {mapped} | {total-mapped} | {total} |")
+        cells = " | ".join("、".join(ids[s]) or "无" for s in groups)
+        lines.append(f"| {cmd} | {base} | {cells} | {implemented} | {pending} | {total} |")
     totals = Counter(r["status"] for r in rows)
     cells = " | ".join(str(totals[s]) for s in groups)
-    mapped, missing = sum(totals[s] for s in groups), totals["NOT_MAPPED"]
-    check(mapped + missing == 123, "unclassified options")
-    lines.append(f"| 合计 | {len(CASES)} 行 | {cells} | {mapped} | {missing} | {mapped+missing} |")
+    implemented = sum(totals[s] for s in labels)
+    pending = totals["NOT_MAPPED"]
+    check(sum(totals[s] for s in groups) + pending == 123, "option total")
+    lines.append(f"| 合计 | {len(CASES)} 行 | {cells} | {implemented} | {pending} | 123 |")
     return "\n".join(lines)
 
 
@@ -1105,6 +1172,7 @@ def audit(check_review=True):
     check_group_help()
     check_home_observations(rows)
     check_home_route(rows, observed)
+    check_policy(rows, observed)
     check_home_overrides()
     check_home_parents()
     check_age_observations()
