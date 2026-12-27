@@ -25,7 +25,9 @@ enum variant {
     NUM_BOTH = NUM_GID | NUM_NAME,
     NUM_PADDED = NUM_NONE | 4,
     NUM_ALIASES = NUM_BOTH | 8,
-    NUM_ALL = NUM_ALIASES | NUM_PADDED
+    NUM_ALL = NUM_ALIASES | NUM_PADDED,
+    SYS_FIRST = 32,
+    SYS_LAST = 63
 };
 typedef struct {
     const char *label;
@@ -43,6 +45,27 @@ static const example cases[] = {
 #include "group_vectors.inc"
 };
 #undef GROUP
+
+#define LIST_CASE(id, code, gid, m, h, ...)                                                        \
+    {.label = id,                                                                                  \
+     .setup = STD,                                                                                 \
+     .reference = code,                                                                            \
+     .base = 1000,                                                                                 \
+     .aux = 1002,                                                                                  \
+     .extra = gid,                                                                                 \
+     .members = m,                                                                                 \
+     .companion = h,                                                                               \
+     .args = {__VA_ARGS__}},
+static const example lists[] = {
+#include "group_list_vectors.inc"
+};
+#undef LIST_CASE
+
+#define COMBINED(id, code, ...) {.label = id, .reference = code, .args = {__VA_ARGS__}},
+static const example combined[] = {
+#include "group_combined_vectors.inc"
+};
+#undef COMBINED
 
 #define NUMERIC(id, var, code, ...)                                                                \
     {.label = id,                                                                                  \
@@ -81,6 +104,24 @@ static const example ranges[] = {
 #include "group_range_vectors.inc"
 };
 #undef RANGE
+
+/* Low five bits describe the set of occupied system GIDs, 995..999. */
+#define SYS_GID(id, mask, code, gid, ...)                                                          \
+    {.label = id,                                                                                  \
+     .setup = (enum variant)(SYS_FIRST + (mask)),                                                  \
+     .reference = code,                                                                            \
+     .base = 1000,                                                                                 \
+     .aux = 1002,                                                                                  \
+     .extra = gid,                                                                                 \
+     .members = "a",                                                                               \
+     .added = "",                                                                                  \
+     .args = {__VA_ARGS__}},
+static const example systems[] = {
+#include "group_sysgid_vectors.inc"
+};
+#undef SYS_GID
+
+static const char *const sysnames[] = {"sys995", "sys996", "sys997", "sys998", "sys999"};
 
 /* Place possible decimal/octal interpretations before the exact names. */
 static const struct {
@@ -140,7 +181,24 @@ static int open_fixture(enum variant v, int paired, acct_domain **out, ac_creati
                    : S("GID_MIN 1000\nGID_MAX 1010\nSYS_GID_MIN 995\nSYS_GID_MAX 999\n");
     }
     char group[256], companion[256];
-    if (v >= NUM_NONE) {
+    if (v >= SYS_FIRST) {
+        defs = S("GID_MIN 1000\nGID_MAX 1010\nSYS_GID_MIN 995\nSYS_GID_MAX 999\n");
+        size_t g = files[AC_GROUP].size, h = files[AC_GSHADOW].size;
+        memcpy(group, files[AC_GROUP].data, g);
+        memcpy(companion, files[AC_GSHADOW].data, h);
+        for (unsigned i = 0; i < 5; ++i) {
+            if (!(v & BIT(i)))
+                continue;
+            int a = snprintf(group + g, sizeof(group) - g, "%s:x:%u:\n", sysnames[i], 995 + i);
+            int b = snprintf(companion + h, sizeof(companion) - h, "%s:!::\n", sysnames[i]);
+            WARD_CHECK(a > 0 && (size_t)a < sizeof(group) - g);
+            WARD_CHECK(b > 0 && (size_t)b < sizeof(companion) - h);
+            g += (size_t)a;
+            h += (size_t)b;
+        }
+        files[AC_GROUP] = (ac_span){group, g};
+        files[AC_GSHADOW] = (ac_span){companion, h};
+    } else if (v >= NUM_NONE) {
         size_t g = files[AC_GROUP].size, h = files[AC_GSHADOW].size;
         memcpy(group, files[AC_GROUP].data, g);
         memcpy(companion, files[AC_GSHADOW].data, h);
@@ -222,7 +280,17 @@ static int inspect(acct_domain *domain, const example *e, int paired)
         WARD_CHECK(!check_group(&idx, 3, S("sysgrp"), 998, "", ""));
         ++count;
     }
-    if (e->setup >= NUM_NONE) {
+    if (e->setup >= SYS_FIRST) {
+        size_t row = 3;
+        for (unsigned i = 0; i < 5; ++i) {
+            if (!(e->setup & BIT(i)))
+                continue;
+            ac_span name = {sysnames[i], strlen(sysnames[i])};
+            WARD_CHECK(!check_group(&idx, row, name, 995 + i, "", ""));
+            ++row;
+            ++count;
+        }
+    } else if (e->setup >= NUM_NONE) {
         int modify = !strcmp(e->args[0], "groupmod");
         int rename = e->label[0] == 'v';
         size_t argc = 0;
@@ -257,9 +325,11 @@ static int inspect(acct_domain *domain, const example *e, int paired)
     for (size_t i = 1; i < idx.used[AC_PASSWD]; ++i)
         WARD_CHECK(idx.rows[AC_PASSWD][i].id == 1000 + i && idx.rows[AC_PASSWD][i].primary == base);
     WARD_CHECK(!check_group(&idx, 0, S("root"), 0, "", ""));
-    WARD_CHECK(!check_group(&idx, 1, S("base"), base, "", ""));
+    ac_span base_name = ok && !strcmp(e->label, "q12") ? S("mainteam") : S("base");
+    ac_span aux_name = ok && !strcmp(e->label, "q08") ? S("team") : S("aux");
+    WARD_CHECK(!check_group(&idx, 1, base_name, base, "", ""));
     if (aux)
-        WARD_CHECK(!check_group(&idx, 2, S("aux"), aux, ok ? e->members : initial, "d"));
+        WARD_CHECK(!check_group(&idx, 2, aux_name, aux, ok ? e->members : initial, "d"));
     if (extra)
         WARD_CHECK(!check_group(&idx, count - 1, S("extra"), extra, e->added, aux ? "" : "d"));
     memset(&idx, 0, sizeof(idx));
@@ -269,7 +339,7 @@ static int inspect(acct_domain *domain, const example *e, int paired)
     return 0;
 }
 
-static int run(const example *e, int paired)
+static int run_profile(const example *e, int paired, unsigned system_force)
 {
     ac_creation_policy policy;
     ac_dispatch_profile p = {.edit_tools = BIT(AC_TOOL_GROUPADD) | BIT(AC_TOOL_GROUPMOD) |
@@ -278,6 +348,7 @@ static int run(const example *e, int paired)
                              .creation = &policy,
                              .deliver = deliver};
     WARD_CHECK(!open_fixture(e->setup, paired, &p.domain, &policy));
+    policy.allow_system_group_force = system_force;
     ac_span argv[12];
     size_t n = 0;
     while (n < sizeof(argv) / sizeof(*argv) && e->args[n]) {
@@ -290,10 +361,15 @@ static int run(const example *e, int paired)
     WARD_CHECK(rc == e->expected);
     if (rc != ACCT_OK) {
         WARD_CHECK(!out.unchanged && out.receipt.outcome != AC_TX_NEW);
-    } else if (n == 2 && !strcmp(e->args[1], "--help")) {
+        if (e->label[0] == 'q')
+            WARD_CHECK(!out.id.request);
+    } else if ((n == 2 && !strcmp(e->args[1], "--help")) || !strcmp(e->label, "m26")) {
         WARD_CHECK(out.kind == AC_CMD_HELP && out.help.size && !out.id.request);
     } else {
-        int existing = !strcmp(e->args[0], "groupadd") && !strcmp(e->args[n - 1], "aux");
+        const char *target = e->args[n - 1];
+        int existing =
+            !strcmp(e->args[0], "groupadd") &&
+            (!strcmp(target, "aux") || !strcmp(target, "sysgrp") || !strcmp(target, "sys998"));
         WARD_CHECK(out.kind == AC_CMD_EDIT && out.id.request == 1 && out.unchanged == existing);
         WARD_CHECK(out.receipt.outcome == (existing ? AC_TX_OLD : AC_TX_NEW));
         WARD_CHECK(out.receipt.epoch == (existing ? 1u : 2u));
@@ -303,29 +379,131 @@ static int run(const example *e, int paired)
     return 0;
 }
 
+static int run(const example *e, int paired)
+{
+    return run_profile(e, paired, 0);
+}
+
+static int system_cases(void)
+{
+    WARD_CHECK(sizeof(systems) / sizeof(*systems) == 56);
+    size_t accepted = 0, denied = 0, different = 0;
+    for (size_t i = 0; i < sizeof(systems) / sizeof(*systems); ++i) {
+        example e = systems[i];
+        unsigned id = (unsigned)i + 1;
+        e.expected = id >= 52               ? ACCT_DENIED
+                     : id == 43 || id == 48 ? ACCT_CONFLICT
+                     : e.reference          ? ACCT_LIMIT
+                                            : ACCT_OK;
+        if (id == 47 || id == 49)
+            e.extra = 0; /* The target already exists, the group count cannot grow. */
+        if (id == 50 || id == 51)
+            e.added = "b"; /* AG-01 requires the companion to be updated as well. */
+        for (int paired = 0; paired <= 1; ++paired) {
+            WARD_CHECK(!run_profile(&e, paired, 1));
+            if (!strcmp(e.args[2], "-f")) {
+                example blocked = e;
+                blocked.expected = ACCT_DENIED;
+                WARD_CHECK(!run(&blocked, paired));
+            } else
+                WARD_CHECK(!run(&e, paired));
+        }
+        if (e.expected == ACCT_OK)
+            ++accepted;
+        else if (e.reference)
+            ++denied;
+        else
+            ++different;
+    }
+    WARD_CHECK(accepted == 46 && denied == 5 && different == 5);
+    return 0;
+}
+
 static int range_cases(void)
 {
     /* w01..12: no force outside the effective range, even for an already
-     * used number or name. w13..24: no system force permission. */
+     * used number or name. w13..24: replay both system force policies. */
     static const acct_rc ordinary[] = {ACCT_OK,     ACCT_OK, ACCT_DENIED, ACCT_DENIED,
                                        ACCT_DENIED, ACCT_OK, ACCT_OK,     ACCT_DENIED,
                                        ACCT_DENIED, ACCT_OK, ACCT_DENIED, ACCT_LIMIT};
-    size_t different = 0;
+    static const acct_rc authorized[] = {
+        ACCT_UNSUPPORTED, ACCT_UNSUPPORTED, ACCT_OK,     ACCT_DENIED, ACCT_OK,     ACCT_OK,
+        ACCT_OK,          ACCT_DENIED,      ACCT_DENIED, ACCT_OK,     ACCT_DENIED, ACCT_LIMIT};
+    size_t different = 0, enabled = 0;
     WARD_CHECK(sizeof(ranges) / sizeof(*ranges) == 24);
     for (size_t i = 0; i < sizeof(ranges) / sizeof(*ranges); ++i) {
         example e = ranges[i];
-        e.expected = i < sizeof(ordinary) / sizeof(*ordinary) ? ordinary[i] : ACCT_UNSUPPORTED;
+        e.expected = i < sizeof(ordinary) / sizeof(*ordinary) ? ordinary[i] : ACCT_DENIED;
         WARD_CHECK(!run(&e, 1));
         WARD_CHECK(!run(&e, 0));
         WARD_CHECK(!e.reference || e.expected != ACCT_OK);
         different += (e.reference == 0) != (e.expected == ACCT_OK);
+        if (i >= 12)
+            e.expected = authorized[i - 12];
+        if (i == 21)
+            e.extra = 0;
+        WARD_CHECK(!run_profile(&e, 1, 1) && !run_profile(&e, 0, 1));
+        enabled += (e.reference == 0) != (e.expected == ACCT_OK);
     }
-    WARD_CHECK(different == 17);
+    WARD_CHECK(different == 17 && enabled == 12);
+    return 0;
+}
+
+/* Each 12-case block contains seven single, nonempty lists, a
+ * separators-only value, two missing users and two repeated options. */
+static int list_cases(void)
+{
+    WARD_CHECK(sizeof(lists) / sizeof(*lists) == 36);
+    size_t accepted = 0, rejected = 0, different = 0, stale = 0;
+    for (size_t i = 0; i < sizeof(lists) / sizeof(*lists); ++i) {
+        example e = lists[i];
+        size_t sample = i % 12;
+        e.expected = sample < 7                               ? ACCT_OK
+                     : i < 12 && (sample == 8 || sample == 9) ? ACCT_NOT_FOUND
+                                                              : ACCT_FORMAT;
+        stale += !e.reference && bits(e.members) != bits(e.companion);
+        if (i >= 24) {
+            e.added = e.members;
+            e.members = "a";
+        } else {
+            WARD_CHECK(e.extra == 1002);
+            e.extra = 0;
+        }
+        WARD_CHECK(!run(&e, 1) && !run(&e, 0));
+        WARD_CHECK(!e.reference || e.expected != ACCT_OK);
+        if (e.expected == ACCT_OK)
+            ++accepted;
+        else if (e.reference)
+            ++rejected;
+        else
+            ++different;
+    }
+    WARD_CHECK(accepted == 21 && rejected == 6 && different == 9 && stale == 28);
+    return 0;
+}
+
+/* Four forms for each action. Only explicit empty replacement requests
+ * a clear. A malformed append must not partially rename or renumber. */
+static int combined_cases(void)
+{
+    WARD_CHECK(sizeof(combined) / sizeof(*combined) == 12);
+    for (size_t i = 0; i < sizeof(combined) / sizeof(*combined); ++i) {
+        example e = combined[i];
+        WARD_CHECK(e.reference == 0);
+        e.expected = i % 4 == 3 ? ACCT_OK : ACCT_FORMAT;
+        e.base = i / 4 == 1 ? 1000 : 1004;
+        e.aux = 1002;
+        e.members = i / 4 == 1 ? "" : "a";
+        WARD_CHECK(!run(&e, 1) && !run(&e, 0));
+    }
     return 0;
 }
 
 int main(void)
 {
+    WARD_CHECK(!combined_cases());
+    WARD_CHECK(!list_cases());
+    WARD_CHECK(!system_cases());
     WARD_CHECK(!range_cases());
     size_t differ = 0, stale = 0, locks = 0, shared = 0, both = 0;
     WARD_CHECK(sizeof(numeric) / sizeof(*numeric) == 20);
@@ -359,7 +537,7 @@ int main(void)
         if (e->reference && strchr(e->side_files, 'L'))
             ++locks;
     }
-    WARD_CHECK(differ == 21 && both == 52 && stale == 27 && shared == 21 && locks == 5);
+    WARD_CHECK(differ == 15 && both == 58 && stale == 27 && shared == 26 && locks == 5);
     printf("Linux and HOST decision differences %zu, Linux member set differences %zu, "
            "Linux failures with lock %zu\n",
            differ, stale, locks);

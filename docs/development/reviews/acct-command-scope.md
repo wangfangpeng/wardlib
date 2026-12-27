@@ -24,13 +24,13 @@
 ## 已接入的受限路径
 
 - [通用解析器](../../../src/libacct/command.c)按命令精确匹配选项，带值的长选项可用等号或后续参数，短选项可紧跟值。执行入口允许不同键的 `-K` 和重复的 `groupmod -a/--append`，其他重复选项和未知选项拒绝。短标志组合仅支持 `chage -il`、`chage -li` 和 `groupmod -aU`，最后一种须另带非空成员列表。[调度器](../../../src/libacct/dispatch.c)另查入口和动作范围，未建模的必要副作用阻断整批。表内计数不承诺任意参数组合可执行。
-- [英文帮助](../../../src/libacct/usage.c)按 12 个工具名提供独立的 `-h` 或 `--help`。调度器和批量入口都先识别帮助，不读账号、不取权、不执行变更。帮助选项混用其他参数、重复帮助或带位置参数一律拒绝。需要值的选项会消费其后的参数，`--` 之后停止扫描，值中的帮助拼写不触发帮助。冻结清单仅 10 个命令列有帮助。额外的 `usermod` 与 `faillock` 帮助不占清单行，`usermod.11` 仍是未映射的 `--move-home`。
+- [英文帮助](../../../src/libacct/usage.c)按 12 个工具名提供独立的 `-h` 或 `--help`。调度器和批量入口都先识别帮助，不读账号、不取权、不执行变更。仅 `groupmod` 在没有目标时允许一个追加标志加一个帮助标志，顺序不限。其他混用、重复帮助或带目标均拒绝。需要值的选项会消费其后的参数，`--` 之后停止扫描，值中的帮助拼写不触发帮助。冻结清单仅 10 个命令列有帮助。额外的 `usermod` 与 `faillock` 帮助不占清单行，`usermod.11` 仍是未映射的 `--move-home`。
 - 无受信配置时，`useradd` 要求显式数字 UID 和主 GID，`groupadd` 要求显式数字 GID。绑定模式可保留待分配的 UID 或 GID、默认主组及 `useradd/usermod -g` 指定的组名。执行端须按受信创建配置与写快照解析，普通新账号的最短期限、最长期限和预警天数也由配置提供。`useradd`、`usermod` 的 `-c`、`-d`、`-s` 分别设置合成 passwd 备注、家目录与 shell 字段。两个路径只做词法检查。`userdel`、`groupdel` 仅接收目标名。命令层未执行目录创建或迁移、模板复制、挂载、文件属主变更或 SELinux 操作。
 - 受信配置下 `useradd -b` 仅构造家目录字段。与 `-d` 同用时两条路径都要有效，只采用 `-d` 的完整路径，顺序不限。见[父目录与选项复核](acct-home.md)。`-M` 明确不创建目录，若配置要求创建且未指定 `-M`，普通账号创建拒绝执行。`-N` 与 `-U` 互斥，后者也不能和 `-g` 同用。`-U` 或开启 `USERGROUPS_ENAB` 且未指定 `-g/-N` 时，必须另获建组权限，先创建同名组。`groupadd` 和 `useradd` 的 `-r` 使用系统编号范围。系统账号不写默认期限，并拒绝 `-e/-f`。
-- `groupadd.01` 的 `-f/--force` 要求普通组创建权限及独立许可。普通组可组合 `-g`、`-U` 和受限 `-K`。同名且在受管范围内的唯一组按无变更成功结束。新组仅在指定编号已被占用时按普通分配规则重选，见[回执与边界](acct-command.md)。仅新组写入成员，收窄后的号段仍约束同名组。与系统组的组合拒绝。
+- `groupadd.01` 的 `-f/--force` 要求创建权限，以及与号段对应的独立许可。普通组可组合 `-g`、`-U` 和受限 `-K`。系统组 `-r -f` 仅可组合 `-g`、`-U`，许可默认关闭。显式号、同名组和重选结果均须在本次受管区间内。同名唯一组成功时不变更，仅新组写入成员。见[回执与边界](acct-command.md)。
 - `useradd.13` 与 `groupadd.04` 的 `-K` 只允许收窄普通 UID 或 GID 号段，`useradd.14` 的 `-l` 只取消本次可选的登录记录初始化。两项分别需要受信创建档明示许可，详见[创建约束](acct-command.md)。仍不支持任意覆盖配置项。
 - [默认值适配器](../../../src/libacct/user_defaults.c)独立接受 `useradd -D` 或 `--defaults`，单独使用时查询默认值，配合 `-b/-e/-f/-g/-s` 时生成候选内容。此处可按名称或编号在同代组索引选主组。适配器不落盘。`useradd.28` 与创建模式的 `useradd.02` 分开统计。候选内容不能替代调用方的授权及事务检查。
-- `usermod`、`groupmod` 须提供已映射的变更。`groupmod -a/--append` 以非空 `-U` 追加成员，替换与追加分别授权。附加组按名称列表指定，`-G` 整体替换，`usermod -a` 和 `-r` 须配合非空 `-G` 且互斥。涉及拆分组或受保护记录时仍受限制。`gpasswd.01/.02` 对应 `-a/--add`、`-d/--delete`，两项互斥且不能与 `-A/-M` 混用。管理员列表依赖 gshadow。变更实现见[内存表](../../../src/libacct/image.c)。组口令、交互编辑和限制组访问均未映射。
+- `usermod`、`groupmod` 须提供已映射的变更。`groupmod -a/--append` 以非空 `-U` 追加成员，替换与追加分别授权。仅 `groupmod` 和 `groupadd -f` 的单份 `-U` 在调度层允许去重及忽略空项。原始字段不超过 64，非空字符串须保留至少一人。组合行为不增加选项 ID。附加组按名称列表指定，`-G` 整体替换，`usermod -a` 和 `-r` 须配合非空 `-G` 且互斥。涉及拆分组或受保护记录时仍受限制。`gpasswd.01/.02` 对应 `-a/--add`、`-d/--delete`，两项互斥且不能与 `-A/-M` 混用。管理员列表依赖 gshadow。变更实现见[内存表](../../../src/libacct/image.c)。组口令、交互编辑和限制组访问均未映射。
 - `chage` 支持六项日期或天数变更及 `-l` 读取。`-i` 限列出时使用，单独指定会拒绝。授权查询返回结构化天数与[日期显示](acct-age-display.md)，可选 ISO 格式或固定英文月份。66 项原版回放覆盖 max 的显示门限、组合标志及 ISO 选项顺序，不增加选项行。
 - `pwck` 和 `grpck` 的 `-r` 只读检查分别可加 `-q/--quiet` 和 `-S/--silence-warnings`。独立格式化器仅过滤成功状态下的独立警告，记录错误、截断及调用失败仍可见。拒绝访问或未找到目标时不披露位置。
 - `pwck.06` 和 `grpck.04` 的 [`-s/--sort`](acct-sort.md) 是独立写请求。仅接受该选项，不带值、其他选项或位置参数。分别按 UID 或 GID 升序重排选中主表和已启用的保护表。实际存在拆分组时拒绝。调用方须取得对应工具的排序授权并通过事务提交，未开放自选路径或交互修复。
@@ -47,7 +47,7 @@ python3 -B tests/acct/command_scope.py --list
 python3 -B tests/acct/command_scope.py --table
 ```
 
-逐行输出中，HOST_OPTION 表示常规选项，HOST_CREATION 仅适用于受信创建配置，HOST_HELP 表示独立帮助，HOST_DEFAULTS 表示默认值适配器，NOT_MAPPED 表示没有对应映射。HOST_BASE 表示受限基础形式可用，HOST_BOUND 表示只有带受信配置的绑定模式允许省略编号，NEEDS_OPTIONS 表示另需选项。HOST_RESTRICTED 和 CORE_REJECT 分别表示 faillock 定向路径与核心拒绝项。未映射和拒绝均不计作兼容通过。[帮助与诊断用例](../../../tests/acct/usage.c)覆盖 12 个工具、非终止字节段、混合参数、越界长度、全类记录错误和静默下的失败状态。授权、事务和结果由[命令解析](../../../tests/acct/command.c)、[调度](../../../tests/acct/dispatch.c)、[批量处理](../../../tests/acct/chpasswd.c)及[失败状态](../../../tests/acct/failcmd.c)的合成 C 用例分别验证。
+逐行输出中，HOST_OPTION 表示常规选项，HOST_CREATION 仅适用于受信创建配置，HOST_HELP 表示帮助入口，HOST_DEFAULTS 表示默认值适配器，NOT_MAPPED 表示没有对应映射。HOST_BASE 表示受限基础形式可用，HOST_BOUND 表示只有带受信配置的绑定模式允许省略编号，NEEDS_OPTIONS 表示另需选项。HOST_RESTRICTED 和 CORE_REJECT 分别表示 faillock 定向路径与核心拒绝项。未映射和拒绝均不计作兼容通过。[帮助与诊断用例](../../../tests/acct/usage.c)覆盖 12 个工具、非终止字节段、混合参数、越界长度、全类记录错误和静默下的失败状态。授权、事务和结果由[命令解析](../../../tests/acct/command.c)、[调度](../../../tests/acct/dispatch.c)、[批量处理](../../../tests/acct/chpasswd.c)及[失败状态](../../../tests/acct/failcmd.c)的合成 C 用例分别验证。
 
 另将全部 52 个未映射 ID 与 C 负例逐项比对，校验所属入口、长短拼写与是否带值。`groupmod.01` 的选项表写有 GID，正文却描述配合 `-U` 追加成员。[Linux 实测](acct-shadow-groups.md)证实该标志不带值。清单保留原文，校验器只为这一行按原文和实测分别核对。负例通过只说明当前实现拒绝了这些调用。
 

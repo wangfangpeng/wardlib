@@ -241,6 +241,12 @@ static ac_def_rc check_pairs(const ac_defaults *d, ac_def_issue *issue)
     return AC_DEF_OK;
 }
 
+int ac_defaults_consistent(const ac_defaults *defs)
+{
+    ac_def_issue issue;
+    return defs && defs->source && check_pairs(defs, &issue) == AC_DEF_OK;
+}
+
 ac_def_rc ac_defaults_parse(ac_span file, uint64_t source, ac_defaults *out, ac_def_issue *issue)
 {
     if (issue)

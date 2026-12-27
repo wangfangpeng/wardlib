@@ -46,10 +46,11 @@ static int help_pages(void)
         if (!strcmp(argv[0].data, "groupadd"))
             WARD_CHECK(strstr(a.data, "trusted creation profile") &&
                        strstr(a.data, "With -f, -U sets members only for a new group") &&
+                       strstr(a.data, "separate system permission") &&
                        strstr(a.data, "-r, --system"));
         if (!strcmp(argv[0].data, "groupmod"))
             WARD_CHECK(strstr(a.data, "-a, --append ") && strstr(a.data, "nonempty -U") &&
-                       strstr(a.data, "nonnumeric group name"));
+                       strstr(a.data, "exact group name") && strstr(a.data, "leading zeroes"));
         int pwck = !strcmp(argv[0].data, "pwck");
         if (pwck || !strcmp(argv[0].data, "grpck")) {
             WARD_CHECK(strstr(a.data, pwck ? "  pwck -s\n" : "  grpck -s\n"));
@@ -69,6 +70,23 @@ static int help_pages(void)
     return 0;
 }
 
+static int append_help(void)
+{
+    const ac_span base[] = {S("groupmod"), S("-h")};
+    const ac_span append[] = {S("-a"), S("--append")}, help[] = {S("-h"), S("--help")};
+    ac_span expected, out;
+    WARD_CHECK(!ac_usage(base, 2, &expected));
+    for (size_t i = 0; i < COUNT(append); ++i)
+        for (size_t k = 0; k < COUNT(help); ++k)
+            for (int first = 0; first <= 1; ++first) {
+                ac_span argv[] = {base[0], first ? append[i] : help[k],
+                                  first ? help[k] : append[i]};
+                WARD_CHECK(!ac_usage(argv, 3, &out) && expected.size == out.size &&
+                           !memcmp(expected.data, out.data, out.size));
+            }
+    return 0;
+}
+
 static int invalid(void)
 {
     static const char large[AC_LINE_BYTES] = {'x'};
@@ -82,6 +100,17 @@ static int invalid(void)
         {{S("useradd"), S("--comment=a"), S("--help")}, 3, ACCT_FORMAT},
         {{S("chpasswd"), S("-s"), S("--help")}, 3, ACCT_NOT_FOUND},
         {{S("groupmod"), S("-aU"), S("--help")}, 3, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-aU"), S("-h")}, 3, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("--users"), S("-h"), S("aux")}, 4, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-ah")}, 2, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-ha")}, 2, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-aU"), S("-h"), S("aux")}, 4, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-U"), S("-h"), S("aux")}, 4, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-U"), S("--help"), S("aux")}, 4, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-a"), S("-h"), S("aux")}, 4, ACCT_FORMAT},
+        {{S("groupmod"), S("--help"), S("aux")}, 3, ACCT_FORMAT},
+        {{S("groupmod"), S("--help"), S("-h")}, 3, ACCT_FORMAT},
+        {{S("usermod"), S("-a"), S("-h")}, 3, ACCT_FORMAT},
         {{S("groupmod"), S("-aU"), S("bob"), S("-h")}, 4, ACCT_FORMAT},
         {{S("groupadd"), S("-aU"), S("--help")}, 3, ACCT_FORMAT},
         {{S("chpasswd"), S("--crypt-method"), S("-h")}, 3, ACCT_NOT_FOUND},
@@ -191,6 +220,7 @@ static int diagnostics(ac_cmd_tool tool)
 int main(void)
 {
     WARD_CHECK(!help_pages());
+    WARD_CHECK(!append_help());
     WARD_CHECK(!invalid());
     WARD_CHECK(!diagnostics(AC_TOOL_PWCK));
     WARD_CHECK(!diagnostics(AC_TOOL_GRPCK));

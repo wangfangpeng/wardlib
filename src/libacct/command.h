@@ -63,6 +63,17 @@ typedef struct {
 } ac_cmd_binding;
 acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,
                            ac_cmd_binding *binding);
+/* Dispatcher-only projection of one explicit group member list. Keep
+ * the original value as an upper bound for pinning. Before use, join the
+ * borrowed names below into the dispatcher's private input copy. The
+ * standalone parse APIs continue to require already canonical lists. */
+typedef struct {
+    size_t count;
+    ac_span items[AC_MEMBERS];
+} ac_cmd_list;
+acct_rc ac_cmd_parse_dispatch(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                              ac_cmd_binding *binding, ac_cmd_list *list);
+
 /* Separate, non-executable projection for useradd. These spans borrow argv.
  * No edit request, permissions, filesystem handles or issued ID are returned. */
 typedef struct {

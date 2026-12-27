@@ -1,0 +1,16 @@
+sample	command	exit	stdout_bytes	stdout_sha256	stderr_bytes	stderr_sha256	changed_files
+t01	./tools/groupmod -h	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t02	./tools/groupmod --help	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t03	./tools/groupmod -a -h	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t04	./tools/groupmod -a --help	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t05	./tools/groupmod --append -h	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t06	./tools/groupmod --append --help	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t07	./tools/groupmod -h -a	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t08	./tools/groupmod -h --append	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t09	./tools/groupmod --help -a	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t10	./tools/groupmod --help --append	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t11	./tools/groupmod -aU -h aux	10	0	-	27	5a3ba684c90c82f115f95660003b1dd17e07fe94abe2022bc8749dc091986e78	.pwd.lock
+t12	./tools/groupmod -U -h aux	10	0	-	27	5a3ba684c90c82f115f95660003b1dd17e07fe94abe2022bc8749dc091986e78	.pwd.lock
+t13	./tools/groupmod -U --help aux	10	0	-	31	65b721b1f21b542fd0460fc05356b83c3fe43ef797e721c284f445e57444df48	.pwd.lock
+t14	./tools/groupmod -a -h aux	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-
+t15	./tools/groupmod --help aux	0	782	0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6	0	-	-

@@ -84,7 +84,8 @@ def parse_options(cmd, header, batch, defaults, usage):
              """equals(spelling, "create-home") : token.data[1] == 'm') k = MAKE_HOME;""",
              """equals(spelling, "skel") : token.data[1] == 'k') k = SKEL;""",
              "if (k == SKEL && !ac_account_path(value)) return ACCT_FORMAT;",
-             "return parse_request(argv, argc, out, binding, NULL);",
+             "return parse_request(argv, argc, out, binding, NULL, NULL);",
+             "return parse_request(argv, argc, out, binding, NULL, list);",
              "return ac_cmd_parse_bound(argv, argc, out, NULL);",
              "if (!opt[UID].present || !opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
              "if (!opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
@@ -153,7 +154,11 @@ def parse_options(cmd, header, batch, defaults, usage):
 
 def check_help(usage, options, defaults):
     """Check every displayed option pair and argument marker against its parser."""
-    required(usage, 'equal(arg, "-h") || equal(arg, "--help")', 'if (argc != 2)',
+    required(usage, 'if (equal(arg, "-h") || equal(arg, "--help")) { help_at = i; break; }',
+             'if (!help_at) return ACCT_NOT_FOUND;',
+             'if (argc != 2) { if (argc != 3 || !equal(argv[0], "groupmod")) return ACCT_FORMAT;'
+             ' ac_span other = argv[help_at == 1 ? 2 : 1];'
+             ' if (!equal(other, "-a") && !equal(other, "--append")) return ACCT_FORMAT; }',
              '#define HELP "  -h, --help ', 'ac_usage_format(')
     body = only(r"pages\[\]\s*=\s*\{(.*?)\}\s*;", usage)
     page = re.compile(r'\{\s*"([a-z]+)"\s*,\s*((?:"[^"]*"\s*)+)HELP\s*\}')
@@ -725,6 +730,200 @@ def check_group_rename():
     check(vectors == group_rename_vectors(data), "review group rename invocation vectors")
 
 
+def sysgid_vectors(data):
+    """Preserve Linux observations independently of the HOST policy."""
+    columns = ("sample occupied_mask command gid_min gid_max sys_gid_min sys_gid_max requested_gid "
+               "requested_gid_owner name_gid_before exit name_gid_after changed_files "
+               "group_added gshadow_added group_backup_sha256 gshadow_backup_sha256 "
+               "stdout_bytes stderr_bytes stderr_sha256 stderr_note").split()
+    rows = list(csv.reader(data.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    check(len(rows) == 57 and rows[0] == columns, "system GID captures")
+    # Raw auto-allocation results, indexed by occupied_mask. Bit zero denotes 995.
+    observed = (999, 999, 995, 999, 996, 999, 995, 999, 997, 999, 995, 999, 996, 999, 995, 999,
+                998, 998, 995, 998, 996, 998, 995, 998, 997, 997, 995, 997, 996, 996, 995, 0)
+    masks = [*range(32), 0, 1, 4, 16, 17, 21, 15, 31, 8, 8, 8, 17, 15, 31] + [8] * 10
+    explicit = {41: 999, 42: 998, 43: 998, 44: 995, 45: 996, 46: 997, 49: 999, 51: 998,
+                52: 1002, 53: 1003, 54: 994, 55: 999, 56: 1003}
+    lines = []
+    for i, (row, mask) in enumerate(zip(rows[1:], masks), 1):
+        case = f"s{i:02}"
+        used = [gid for gid in range(995, 1000) if mask & (1 << (gid - 995))]
+        groups = {0: "root", 1000: "base", 1002: "aux", **{gid: f"sys{gid}" for gid in used}}
+        target = "sys998" if i in (47, 48, 49, 56) else "aux" if i == 55 else "extra"
+        old = next((str(k) for k, v in groups.items() if v == target), "-")
+        args = ["groupadd", "-r"]
+        if not (33 <= i <= 40 or i in (43, 48)):
+            args.append("-f")
+        if i in explicit:
+            args.extend(("-g", str(explicit[i])))
+        if i in (49, 50, 51):
+            args.extend(("-U", "bob"))
+        args.append(target)
+        requested = explicit.get(i)
+        owner = groups.get(requested, "-")
+        final, changed, code, note = old, "-", "0", "-"
+        group = shadow = backup = companion = "-"
+        if i in (32, 40, 46):
+            code, changed = "4", ".pwd.lock"
+            note = "groupadd: Can't get unique GID (no more available GIDs)"
+        elif i == 43:
+            code, note = "4", "groupadd: GID '998' already exists"
+        elif i == 48:
+            code, note = "9", "groupadd: group 'sys998' already exists"
+        elif old == "-":
+            gid = requested if requested and owner == "-" else observed[mask]
+            check(gid not in groups, f"system GID collision {case}")
+            final = str(gid)
+            changed = ".pwd.lock,group,group-,gshadow,gshadow-"
+            group = f"extra:x:{final}:" + ("bob" if "-U" in args else "")
+            shadow = "extra:!::"
+            original = "root:x:0:\nbase:x:1000:\naux:x:1002:alice\n"
+            paired = "root:!::\nbase:!::\naux:!:dan:alice\n"
+            original += "".join(f"sys{g}:x:{g}:\n" for g in used)
+            paired += "".join(f"sys{g}:!::\n" for g in used)
+            backup = hashlib.sha256(original.encode("ascii")).hexdigest()
+            companion = hashlib.sha256(paired.encode("ascii")).hexdigest()
+        error = (note + "\n").encode("ascii") if note != "-" else b""
+        expected = [case, str(mask), "./tools/" + " ".join(args), "1000", "1010", "995", "999",
+                    str(requested or "-"), owner, old, code, final, changed, group, shadow, backup,
+                    companion, "0", str(len(error)), hashlib.sha256(error).hexdigest() if error else "-", note]
+        check(row == expected, f"review system GID capture {case}")
+        fields = [json.dumps(case), str(mask), code, "0" if final == "-" else final, *map(json.dumps, args)]
+        lines.append("SYS_GID(" + ", ".join(fields) + ")\n")
+    check(len(lines) == 56, "system GID coverage")
+    return "".join(lines).encode("ascii")
+
+
+def check_sysgid():
+    data = Path(__file__).with_name("group_sysgid.tsv").read_bytes()
+    digest = "d79054d84a92e4b433e7c0e4d140b1cf1a39a7b77b5c2c169df88506d6a094c2"
+    check(hashlib.sha256(data).hexdigest() == digest, "review system GID captures")
+    vectors = Path(__file__).with_name("group_sysgid_vectors.inc").read_bytes()
+    check(vectors == sysgid_vectors(data), "review system GID vectors")
+
+
+def group_list_vectors(data):
+    """Bind the three Linux list operations to exact inputs and observed member order."""
+    columns = ("sample mode command target exit name_gid_after changed_files group_after_row "
+               "gshadow_after_row group_backup_sha256 gshadow_backup_sha256 stdout_bytes "
+               "stderr_bytes stderr_sha256 stderr_note").split()
+    rows = list(csv.reader(data.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    check(len(rows) == 37 and rows[0] == columns, "group list captures")
+    samples = ("bob,bob", "alice,alice,bob", "cara,bob,cara,dan", "bob,cara,bob,alice,cara",
+               ",bob,cara", "bob,,cara", "bob,cara,", ",,,", "missing,bob,bob", "bob,bob,missing",
+               "bob,cara -U dan", "bob,missing -U cara")
+    # Empty string is an existing empty member list. A failed create has no target.
+    observed = (("ab", "ab", "acbd", "abc", "abc", "abc", "abc", "a", "a", "a", "ad", "ac"),
+                ("b", "ab", "cbd", "bca", "bc", "bc", "bc", "", "a", "a", "d", "c"),
+                ("b", "ab", "cbd", "bca", "bc", "bc", "bc", "", "", "", "d", "c"))
+    names = {"a": "alice", "b": "bob", "c": "cara", "d": "dan"}
+    original = b"root:x:0:\nbase:x:1000:\naux:x:1002:alice\n"
+    paired = b"root:!::\nbase:!::\naux:!:dan:alice\n"
+    lines = []
+    for i, row in enumerate(rows[1:]):
+        mode, sample = divmod(i, 12)
+        case = f"l{i + 1:02}"
+        operation = ("append", "replace", "create")[mode]
+        tool = ("groupmod -a", "groupmod", "groupadd -f")[mode]
+        create, failed = mode == 2, sample in (8, 9)
+        target = "extra" if create else "aux"
+        command = f"{tool} -U {samples[sample]} {target}"
+        members, companion = observed[mode][sample], "" if create else "a"
+        users = ",".join(names[c] for c in members)
+        gid = ("-" if failed else "1003") if create else "1002"
+        group = "-" if gid == "-" else f"{target}:x:{gid}:{users}"
+        shadow = ("-" if failed else "extra:!::") if create else "aux:!:dan:alice"
+        code, note = ("10", "Invalid member username missing") if failed else ("0", "-")
+        error = (note + "\n").encode("ascii") if failed else b""
+        changes = ".pwd.lock"
+        if not failed:
+            changes += ",group-" if i == 7 else ",group,group-"
+            if create:
+                changes += ",gshadow,gshadow-"
+        expected = [case, operation, "./tools/" + command, target, code, gid, changes, group, shadow,
+                    "-" if failed else hashlib.sha256(original).hexdigest(),
+                    hashlib.sha256(paired).hexdigest() if create and not failed else "-",
+                    "0", str(len(error)), hashlib.sha256(error).hexdigest() if failed else "-", note]
+        check(row == expected, f"review member list capture {case}")
+        fields = [json.dumps(case), code, "0" if gid == "-" else gid, json.dumps(members),
+                  json.dumps(companion), *map(json.dumps, command.split())]
+        lines.append("LIST_CASE(" + ", ".join(fields) + ")\n")
+    return "".join(lines).encode("ascii")
+
+
+def check_group_lists():
+    data = Path(__file__).with_name("group_lists.tsv").read_bytes()
+    digest = "5331ed75024c0160614c7643eb27017023e6a386b041d6dd19249804bc58c65d"
+    check(hashlib.sha256(data).hexdigest() == digest, "review group list captures")
+    vectors = Path(__file__).with_name("group_list_vectors.inc").read_bytes()
+    check(vectors == group_list_vectors(data), "review group list vectors")
+
+
+def check_combined():
+    """The empty marker represents one zero-byte argument, never a missing option."""
+    data = Path(__file__).with_name("group_combined.tsv").read_bytes()
+    digest = "8b960a6566d53c61e1449b1073c49ebdd05ea6792c1b7e5cc12297ef0862a278"
+    check(hashlib.sha256(data).hexdigest() == digest, "review combined group edits")
+    rows = list(csv.reader(data.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    columns = ("sample command exit changed_files primary_gids base_group base_gshadow "
+               "aux_group aux_gshadow group_order passwd_backup_sha256 group_backup_sha256 "
+               "gshadow_backup_sha256 stdout_bytes stderr_bytes").split()
+    check(len(rows) == 13 and rows[0] == columns, "combined group columns")
+    initial = (b"root:x:0:0::/root:/bin/sh\n" +
+               b"".join(f"{u}:x:{i}:1000::/home/{u}:/bin/sh\n".encode("ascii")
+                        for i, u in enumerate(("alice", "bob", "cara", "dan"), 1001)))
+    passwd = hashlib.sha256(initial).hexdigest()
+    group = hashlib.sha256(b"root:x:0:\nbase:x:1000:\naux:x:1002:alice\n").hexdigest()
+    shadow = hashlib.sha256(b"root:!::\nbase:!::\naux:!:dan:alice\n").hexdigest()
+    actions = ("-g 1004 base", "-n team aux", "-g 1004 -n mainteam base")
+    forms = ("-a", "-a -U <empty>", "-a -U ,,,", "-U <empty>")
+    lines = []
+    for i, row in enumerate(rows[1:]):
+        action, form = divmod(i, 4)
+        case = f"q{i + 1:02}"
+        cmd = f"groupmod {forms[form]} {actions[action]}"
+        gid = "1000" if action == 1 else "1004"
+        base = "mainteam" if action == 2 else "base"
+        aux = "team" if action == 1 else "aux"
+        members = "" if action == 1 and form == 3 else "alice"
+        order = ("root,base,aux", "root,base,team", "root,aux,mainteam")[action]
+        changes = ".pwd.lock,group,group-" + (",gshadow,gshadow-" if action else "")
+        changes += ",passwd,passwd-" if action != 1 else ""
+        expected = [case, "./tools/" + cmd, "0", changes, ",".join([gid] * 4),
+                    f"{base}:x:{gid}:", f"{base}:!::", f"{aux}:x:1002:{members}",
+                    f"{aux}:!:dan:alice", order, passwd if action != 1 else "-", group,
+                    shadow if action else "-", "0", "0"]
+        check(row == expected, f"review combined group edits {case}")
+        args = ["" if a == "<empty>" else a for a in cmd.split()]
+        fields = [json.dumps(case), "0", *map(json.dumps, args)]
+        lines.append("COMBINED(" + ", ".join(fields) + ")\n")
+    vectors = Path(__file__).with_name("group_combined_vectors.inc").read_bytes()
+    check(vectors == "".join(lines).encode("ascii"), "review combined group vectors")
+
+
+def check_group_help():
+    """Check command spelling, streams and changes without copying upstream help."""
+    data = Path(__file__).with_name("group_help.tsv").read_bytes()
+    digest = "7a88b41cbdfce6a7a61dd5edeef1697bbd39b05ee597740d8ddf32b6012e1f98"
+    check(hashlib.sha256(data).hexdigest() == digest, "review groupmod help captures")
+    rows = list(csv.reader(data.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    columns = "sample command exit stdout_bytes stdout_sha256 stderr_bytes stderr_sha256 changed_files"
+    check(len(rows) == 16 and rows[0] == columns.split(), "groupmod help columns")
+    help_hash = "0fcaa2a51735b8116faa308a461c82ec9103ac80bc1b8804f600a80f30a95cf6"
+    help_flags, append_flags = ("-h", "--help"), ("-a", "--append")
+    forms = [*help_flags, *(f"{a} {h}" for a in append_flags for h in help_flags),
+             *(f"{h} {a}" for h in help_flags for a in append_flags),
+             "-aU -h aux", "-U -h aux", "-U --help aux", "-a -h aux", "--help aux"]
+    for i, args in enumerate(forms, 1):
+        case = f"t{i:02}"
+        if i in (11, 12, 13):
+            error = f"Invalid member username {args.split()[1]}\n".encode("ascii")
+            result = ["10", "0", "-", str(len(error)), hashlib.sha256(error).hexdigest(), ".pwd.lock"]
+        else:
+            result = ["0", "782", help_hash, "0", "-", "-"]
+        check(rows[i] == [case, "./tools/groupmod " + args, *result], f"groupmod help {case}")
+
+
 def audit(check_review=True):
     cmd = source("command.c")
     rows = catalog()
@@ -735,6 +934,10 @@ def audit(check_review=True):
     check_group_numeric()
     check_group_rename()
     check_group_ranges()
+    check_sysgid()
+    check_group_lists()
+    check_combined()
+    check_group_help()
     check_home_observations(rows)
     check_home_overrides()
     check_home_parents()
@@ -744,7 +947,7 @@ def audit(check_review=True):
              "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",
              "AC_CMD_HELP", "ac_usage(", "local.quiet = r->quiet;",
              "ac_age_display(", "acct_prepare_sort(", "p->sort_tools",
-             "ac_cmd_parse_bound(", "ac_defaults_allocate(", "resolve_group(",
+             "ac_cmd_parse_dispatch(", "ac_defaults_allocate(", "resolve_group(",
              "AC_DEF_PASS_MIN + i")
     required(source("chpasswd.c"), "ac_usage(")
     for name in ("command.c", "image.c"):

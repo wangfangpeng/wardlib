@@ -70,6 +70,10 @@ typedef struct {
  * Age defaults are for new accounts only. No password algorithm is invoked. */
 ac_def_rc ac_defaults_parse(ac_span file, uint64_t source, ac_defaults *out, ac_def_issue *issue);
 
+/* Validate paired bounds and non-overlap even when no allocation is
+ * needed (e.g. an existing group under a forced creation request). */
+int ac_defaults_consistent(const ac_defaults *defs);
+
 typedef enum { AC_ALLOC_NEXT, AC_ALLOC_HINT, AC_ALLOC_EXACT } ac_alloc_mode;
 typedef struct {
     ac_kind table; /* AC_PASSWD and AC_GROUP are independent ID namespaces. */

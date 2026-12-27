@@ -52,15 +52,15 @@ GROUP("f17", STD, 10, FORMAT, 1000, 1002, 0, "a", "a", "", "", "L",
       "groupadd", "-f", "-U", "unknown", "extra")
 GROUP("f18", STD, 0, OK, 1000, 1002, 1003, "a", "a", "b", "", "LGS",
       "groupadd", "-f", "-g", "1002", "-U", "bob", "extra")
-GROUP("f19", STD, 0, FORMAT, 1000, 1002, 1003, "a", "a", "ab", "", "LGS",
+GROUP("f19", STD, 0, OK, 1000, 1002, 1003, "a", "a", "ab", "", "LGS",
       "groupadd", "-f", "-U", "alice,bob,bob", "extra")
 GROUP("f20", FULL, 4, LIMIT, 1000, 1002, 0, "a", "a", "", "", "L",
       "groupadd", "-f", "-g", "1002", "extra")
 GROUP("f21", STD, 0, OK, 1000, 1002, 1007, "a", "a", "", "", "LGS",
       "groupadd", "-f", "-K", "GID_MIN=1007", "extra")
-GROUP("f22", STD, 0, UNSUPPORTED, 1000, 1002, 999, "a", "a", "", "", "LGS",
+GROUP("f22", STD, 0, DENIED, 1000, 1002, 999, "a", "a", "", "", "LGS",
       "groupadd", "-f", "-r", "extra")
-GROUP("f23", STD, 0, UNSUPPORTED, 1000, 1002, 0, "a", "a", "", "", "",
+GROUP("f23", STD, 0, DENIED, 1000, 1002, 0, "a", "a", "", "", "",
       "groupadd", "-f", "-r", "aux")
 GROUP("f24", STD, 0, UNSUPPORTED, 1000, 1002, 1002, "a", "a", "", "", "LGS",
       "groupadd", "-f", "-g", "1002", "-o", "extra")
@@ -126,7 +126,7 @@ GROUP("m08", STD, 10, NOT_FOUND, 1000, 1002, 0, "a", "a", "", "", "L",
       "groupmod", "-a", "-U", "bob,unknown", "aux")
 GROUP("m09", STD, 0, OK, 1000, 1002, 0, "ab", "a", "", "", "LG",
       "groupmod", "-a", "-U", "alice,bob", "aux")
-GROUP("m10", STD, 0, FORMAT, 1000, 1002, 0, "ab", "a", "", "", "LG",
+GROUP("m10", STD, 0, OK, 1000, 1002, 0, "ab", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob,bob", "aux")
 GROUP("m11", REVERSE, 0, OK, 1000, 1002, 0, "cadb", "ac", "", "", "LG",
       "groupmod", "-a", "-U", "dan,bob", "aux")
@@ -146,7 +146,7 @@ GROUP("m18", STD, 0, OK, 1000, 1002, 0, "ab", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob", "-a", "aux")
 GROUP("m19", STD, 6, NOT_FOUND, 1000, 1002, 0, "a", "a", "", "", "",
       "groupmod", "-a", "-U", "bob", "42")
-GROUP("m20", STD, 0, FORMAT, 1000, 1002, 0, "abc", "a", "", "", "LG",
+GROUP("m20", STD, 0, OK, 1000, 1002, 0, "abc", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob,,cara", "aux")
 GROUP("m21", STD, 2, UNSUPPORTED, 1000, 1002, 0, "a", "a", "", "", "",
       "groupmod", "-a42", "-U", "bob", "aux")
@@ -158,7 +158,7 @@ GROUP("m24", STD, 0, FORMAT, 1000, 1002, 0, "ac", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob", "-U", "cara", "aux")
 GROUP("m25", STD, 0, OK, 1000, 1002, 0, "ab", "a", "", "", "LG",
       "groupmod", "-aU", "bob", "aux")
-GROUP("m26", STD, 0, FORMAT, 1000, 1002, 0, "a", "a", "", "", "",
+GROUP("m26", STD, 0, OK, 1000, 1002, 0, "a", "a", "", "", "",
       "groupmod", "-a", "-h")
 GROUP("m27", STD, 0, FORMAT, 1000, 1004, 0, "a", "a", "", "", "LG",
       "groupmod", "-a", "-g", "1004", "aux")
@@ -170,9 +170,9 @@ GROUP("m30", STD, 0, OK, 1000, 1002, 0, "", "a", "", "", "LG",
       "groupmod", "-U", "", "aux")
 GROUP("m31", STD, 0, OK, 1000, 1002, 0, "bc", "a", "", "", "LG",
       "groupmod", "--users=bob,cara", "aux")
-GROUP("m32", STD, 0, FORMAT, 1000, 1002, 0, "abc", "a", "", "", "LG",
+GROUP("m32", STD, 0, OK, 1000, 1002, 0, "abc", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob,cara,bob,alice", "aux")
-GROUP("m33", STD, 0, FORMAT, 1000, 1002, 0, "ab", "a", "", "", "LG",
+GROUP("m33", STD, 0, OK, 1000, 1002, 0, "ab", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob,", "aux")
 GROUP("m34", STD, 9, CONFLICT, 1000, 1002, 0, "a", "a", "", "", "",
       "groupmod", "-a", "-U", "bob", "-n", "base", "aux")

@@ -62,9 +62,11 @@ static const struct {
      "HOST usage\n"
      "  groupadd [-r] [-K PAIR] [-g GID] [-U USERS] GROUP\n"
      "  groupadd -f [-K PAIR] [-g GID] [-U USERS] GROUP\n"
-     "  -f, --force               Accept an existing ordinary group unchanged or\n"
+     "  groupadd -r -f [-g GID] [-U USERS] GROUP\n"
+     "  -f, --force               Accept an existing in-range group unchanged or\n"
      "                            reselect an occupied GID. Separate permission required.\n"
-     "  With -f, -U sets members only for a new group. No -r with -f.\n"
+     "  With -f, -U sets members only for a new group.\n"
+     "  Combining -r and -f requires separate system permission and a trusted range.\n"
      "  Omitting -g or using -f, -K or -r requires a trusted creation profile.\n"
      "  -K, --key PAIR            Narrow GID_MIN or GID_MAX with KEY=VALUE. No -r.\n"
      "  Requires separate profile permission. Use -K once per key.\n"
@@ -73,7 +75,8 @@ static const struct {
      "  -U, --users USERS         List members separated by commas.\n" HELP},
     {"groupmod", "HOST usage\n"
                  "  groupmod OPTIONS GROUP\n"
-                 "  Append requires an ordinary, nonnumeric group name.\n"
+                 "  Use the exact group name, including leading zeroes. No GID lookup.\n"
+                 "  A targetless help request also accepts one append flag.\n"
                  "  -a, --append              Append instead of replacing with nonempty -U.\n"
                  "  -g, --gid GID             Change the numeric group ID.\n"
                  "  -n, --new-name GROUP      Rename the group.\n"
@@ -144,7 +147,7 @@ acct_rc ac_usage(const ac_span *argv, size_t argc, ac_span *out)
     if (argc > AC_CMD_ARGS)
         return ACCT_LIMIT;
     size_t left = AC_LINE_BYTES;
-    int help = 0;
+    size_t help_at = 0;
     for (size_t i = 0; i < argc; ++i) {
         ac_span arg = argv[i];
         if (!arg.data)
@@ -160,16 +163,23 @@ acct_rc ac_usage(const ac_span *argv, size_t argc, ac_span *out)
         if (equal(arg, "--"))
             break;
         if (equal(arg, "-h") || equal(arg, "--help")) {
-            help = 1;
+            help_at = i;
             break;
         }
         if (ac_cmd_takes_next(argv[0], arg))
             ++i;
     }
-    if (!help)
+    if (!help_at)
         return ACCT_NOT_FOUND;
-    if (argc != 2)
-        return ACCT_FORMAT;
+    /* Targetless groupmod accepts an append flag with help in either
+     * order. A value consumed by -U never reaches this branch. */
+    if (argc != 2) {
+        if (argc != 3 || !equal(argv[0], "groupmod"))
+            return ACCT_FORMAT;
+        ac_span other = argv[help_at == 1 ? 2 : 1];
+        if (!equal(other, "-a") && !equal(other, "--append"))
+            return ACCT_FORMAT;
+    }
     for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); ++i) {
         if (equal(argv[0], pages[i].name)) {
             *out = (ac_span){pages[i].text, strlen(pages[i].text)};

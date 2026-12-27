@@ -239,8 +239,15 @@ static int force_group(void)
     BAD_FORCE(ACCT_FORMAT, S("-f"), S("--users=a,,b"), S("staff"));
     BAD_FORCE(ACCT_FORMAT, S("--users="), S("--force"), S("-Ub"), S("staff"));
     BAD_FORCE(ACCT_FORMAT, S("--force"), S("-U"), S("a"), S("-g42"), S("0042"));
-    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-r"), S("staff"));
-    BAD_FORCE(ACCT_UNSUPPORTED, S("--system"), S("--users=a"), S("--force"), S("staff"));
+    const ac_span sys[] = {S("groupadd"), S("-f"), S("-r"), S("staff")};
+    WARD_CHECK(!ac_cmd_parse_bound(sys, 4, &r, &b) && b.group_force && b.system && b.next);
+    const ac_span specified[] = {S("groupadd"), S("--system"), S("--users=a"),
+                                 S("--force"),  S("--gid=42"), S("staff")};
+    WARD_CHECK(!ac_cmd_parse_bound(specified, 6, &r, &b) && b.system && b.group_force && !b.next &&
+               r.count == 2 && r.changes[0].id == 42 && r.changes[1].kind == AC_GROUP_MEMBERS);
+    REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("-r"), S("-f"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("-f"), S("-r"), S("-KGID_MIN=10"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("--system"), S("--force"), S("-r"), S("staff"));
     BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-KUID_MIN=10"), S("staff"));
     BAD_FORCE(ACCT_FORMAT, S("-f"), S("-KGID_MIN=10"), S("--key=GID_MIN=12"), S("staff"));
     BAD_FORCE(ACCT_FORMAT, S("-KGID_MIN=12"), S("--force"), S("-KGID_MAX=11"), S("staff"));
@@ -561,8 +568,37 @@ static int extra_options(void)
     return 0;
 }
 
+static int projected_members(void)
+{
+    ac_cmd_request r;
+    ac_cmd_binding b;
+    ac_cmd_list list;
+    const ac_span add[] = {S("groupadd"), S("-f"), S("-U"), S(",z,zz,z,Z,,zz,a,"), S("team")};
+    WARD_CHECK(!ac_cmd_parse_dispatch(add, 5, &r, &b, &list));
+    WARD_CHECK(list.count == 4 && same(list.items[0], S("z")) && same(list.items[1], S("zz")) &&
+               same(list.items[2], S("Z")) && same(list.items[3], S("a")));
+    WARD_CHECK(same(r.changes[1].value, add[3]) && b.group_force);
+    const ac_span empty[] = {S("groupadd"), S("-f"), S("-U"), S(""), S("team")};
+    WARD_CHECK(!ac_cmd_parse_dispatch(empty, 5, &r, &b, &list) && !list.count && r.count == 2 &&
+               r.changes[1].kind == AC_GROUP_MEMBERS && !r.changes[1].value.size && b.group_force);
+    const ac_span duplicate[] = {S("groupmod"), S("-U"), S("a,a"), S("team")};
+    WARD_CHECK(ac_cmd_parse(duplicate, 4, &r) == ACCT_FORMAT && !r.count);
+    WARD_CHECK(ac_cmd_parse_bound(duplicate, 4, &r, &b) == ACCT_FORMAT && !r.count);
+    const ac_span replace[] = {S("groupmod"), S("--users=c,b,c,a"), S("team")};
+    WARD_CHECK(!ac_cmd_parse_dispatch(replace, 3, &r, NULL, &list) && list.count == 3 &&
+               same(list.items[0], S("c")) && same(list.items[1], S("b")) &&
+               same(list.items[2], S("a")));
+    const ac_span bad[] = {S("groupmod"), S("-aU"), S("b,a,b"), S("-n42"), S("team")};
+    WARD_CHECK(ac_cmd_parse_dispatch(bad, 5, &r, &b, &list) == ACCT_FORMAT && !r.count &&
+               !list.count && !list.items[0].data);
+    const ac_span strict[] = {S("groupadd"), S("-g20"), S("-Ua,a"), S("team")};
+    WARD_CHECK(ac_cmd_parse_dispatch(strict, 4, &r, &b, &list) == ACCT_FORMAT && !list.count);
+    return 0;
+}
+
 int main(void)
 {
+    WARD_CHECK(!projected_members());
     WARD_CHECK(!append_members());
     WARD_CHECK(!force_group());
     WARD_CHECK(!unmapped());

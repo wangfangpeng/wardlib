@@ -24,6 +24,7 @@ typedef struct {
     uint64_t user_source;
     /* Separate, grant-bound permissions for -K, useradd -l and groupadd -f. */
     unsigned allow_narrow, allow_no_log_init, allow_group_force;
+    unsigned allow_system_group_force; /* Independent opt-in for groupadd -r -f only. */
     unsigned mail_default; /* Validate the external value before converting to ac_user_mail. */
 } ac_creation_policy;
 

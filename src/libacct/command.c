@@ -52,6 +52,7 @@ typedef struct {
     ac_cmd_tool cmd;
     ac_span target;
     ac_cmd_binding *binding;
+    ac_cmd_list *list;
     int planning;
     option opts[OPTIONS];
 } parsed;
@@ -172,28 +173,39 @@ static acct_rc name_ok(ac_span s)
     return ACCT_OK;
 }
 
-static acct_rc members(ac_span value)
+static acct_rc members(ac_span value, ac_cmd_list *list)
 {
     if (!value.size)
         return ACCT_OK; /* Explicit empty replacement clears the list. */
-    ac_span seen[AC_MEMBERS];
-    size_t start = 0, count = 0;
+    ac_span strict[AC_MEMBERS];
+    ac_span *seen = list ? list->items : strict;
+    size_t start = 0, count = 0, fields = 0;
     for (size_t i = 0; i <= value.size; ++i) {
         if (i < value.size && value.data[i] != ',')
             continue;
-        if (count == AC_MEMBERS)
+        /* Bound the input, including duplicates and empty fields. */
+        if (fields++ == AC_MEMBERS)
             return ACCT_LIMIT;
         ac_span part = {value.data + start, i - start};
+        start = i + 1;
+        if (list && !part.size)
+            continue;
         acct_rc rc = name_ok(part);
         if (rc != ACCT_OK)
             return rc;
-        for (size_t j = 0; j < count; ++j)
-            if (seen[j].size == part.size && !memcmp(seen[j].data, part.data, part.size))
-                return ACCT_FORMAT;
-        seen[count++] = part;
-        start = i + 1;
+        size_t j = 0;
+        while (j < count &&
+               (seen[j].size != part.size || memcmp(seen[j].data, part.data, part.size)))
+            ++j;
+        if (j == count)
+            seen[count++] = part;
+        else if (!list)
+            return ACCT_FORMAT;
     }
-    return ACCT_OK;
+    if (list)
+        list->count = count;
+    /* Separators alone cannot silently clear membership. */
+    return count ? ACCT_OK : ACCT_FORMAT;
 }
 
 static acct_rc decimal(ac_span s, uint64_t max, uint64_t *out)
@@ -511,7 +523,7 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
         (!opt[MEMBERS].present || !opt[MEMBERS].value.size || spelling == GROUP_OTHER))
         return ACCT_FORMAT;
     if (opt[GROUP_FORCE].present) {
-        if (!p->binding || opt[SYSTEM].present)
+        if (!p->binding)
             return ACCT_UNSUPPORTED;
         if (spelling != GROUP_ORDINARY)
             return ACCT_FORMAT;
@@ -561,7 +573,7 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
          (opt[APPEND].present && opt[REMOVE].present)))
         return ACCT_FORMAT;
     if (opt[GROUPS].present) {
-        rc = members(opt[GROUPS].value);
+        rc = members(opt[GROUPS].value, NULL);
         if (rc)
             return rc;
         ac_change_kind kind = opt[APPEND].present   ? AC_USER_APPEND_GROUPS
@@ -606,7 +618,9 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
                         : opt[GROUP_APPEND].present ? AC_GROUP_APPEND_MEMBERS
                                                     : AC_GROUP_MEMBERS;
             edit.value = opt[k].value;
-            rc = members(edit.value);
+            int compat = k == MEMBERS && (p->cmd == AC_TOOL_GROUPMOD ||
+                                          (p->cmd == AC_TOOL_GROUPADD && opt[GROUP_FORCE].present));
+            rc = members(edit.value, compat ? p->list : NULL);
         } else {
             edit.kind = AC_USER_AGE;
             edit.field = (unsigned)(3 + k - LAST);
@@ -682,8 +696,10 @@ acct_rc ac_cmd_parse(const ac_span *argv, size_t argc, ac_cmd_request *out)
 }
 
 static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *out,
-                             ac_cmd_binding *binding, ac_home_intent *home)
+                             ac_cmd_binding *binding, ac_home_intent *home, ac_cmd_list *list)
 {
+    if (list)
+        *list = (ac_cmd_list){0};
     if (binding)
         *binding = (ac_cmd_binding){0};
     if (!out)
@@ -705,7 +721,7 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
     }
     if (home && !equals(argv[0], "useradd"))
         return ACCT_UNSUPPORTED;
-    parsed p = {.binding = binding, .planning = home != NULL};
+    parsed p = {.binding = binding, .list = list, .planning = home != NULL};
     acct_rc rc = parse_tokens(argv, argc, &p);
     if (!rc && home &&
         ((p.opts[MAKE_HOME].present && p.opts[NO_HOME].present) ||
@@ -717,6 +733,8 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
         *out = (ac_cmd_request){0};
         if (binding)
             *binding = (ac_cmd_binding){0};
+        if (list)
+            *list = (ac_cmd_list){0};
     } else if (home) {
         *home = (ac_home_intent){.name = p.target,
                                  .directory = p.opts[HOME_PATH].value,
@@ -732,7 +750,13 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
 acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,
                            ac_cmd_binding *binding)
 {
-    return parse_request(argv, argc, out, binding, NULL);
+    return parse_request(argv, argc, out, binding, NULL, NULL);
+}
+
+acct_rc ac_cmd_parse_dispatch(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                              ac_cmd_binding *binding, ac_cmd_list *list)
+{
+    return parse_request(argv, argc, out, binding, NULL, list);
 }
 
 acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *out)
@@ -742,5 +766,5 @@ acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *ou
     *out = (ac_home_intent){0};
     ac_cmd_request request;
     ac_cmd_binding binding;
-    return parse_request(argv, argc, &request, &binding, out);
+    return parse_request(argv, argc, &request, &binding, out, NULL);
 }

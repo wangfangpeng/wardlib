@@ -13,7 +13,8 @@ _Static_assert(AC_TOOL_PWCK > AC_TOOL_GPASSWD && AC_TOOL_PWCK < 32,
 
 /* Freeze only accepted fields before invoking the monitor or a callback.
  * Unsupported options cannot introduce credentials into the working copy. */
-static acct_rc pin(ac_cmd_request *r, const ac_cmd_binding *binding, ward_block_t *storage)
+static acct_rc pin(ac_cmd_request *r, const ac_cmd_binding *binding, const ac_cmd_list *list,
+                   ward_block_t *storage)
 {
     if (!r->target.size)
         return ACCT_OK;
@@ -35,7 +36,18 @@ static acct_rc pin(ac_cmd_request *r, const ac_cmd_binding *binding, ward_block_
     for (size_t i = 0; i < r->count; ++i) {
         ac_change *c = &r->changes[i];
         c->name = r->target;
-        if (c->value.size) {
+        if (list->count && (c->kind == AC_GROUP_MEMBERS || c->kind == AC_GROUP_APPEND_MEMBERS)) {
+            /* One accepted list. Dropping fields cannot enlarge the
+             * original byte span. Copy before any caller callbacks. */
+            char *first = data;
+            for (size_t j = 0; j < list->count; ++j) {
+                if (j)
+                    *data++ = ',';
+                memcpy(data, list->items[j].data, list->items[j].size);
+                data += list->items[j].size;
+            }
+            c->value = (ac_span){first, (size_t)(data - first)};
+        } else if (c->value.size) {
             memcpy(data, c->value.data, c->value.size);
             c->value.data = data;
             data += c->value.size;
@@ -179,8 +191,31 @@ static acct_rc resolve_group(const ac_scratch *index, const ac_cmd_binding *bind
     return ACCT_NOT_FOUND;
 }
 
+/* In the observed groupadd -r profile the first choice precedes the
+ * lowest in-range group. With no such predecessor start at the upper
+ * bound. The allocator still enforces exclusions and the probe budget. */
+static ac_def_rc propose(const ac_defaults *defs, const ac_scratch *index, ac_alloc_request spec,
+                         int groupadd, uint32_t *id)
+{
+    if (groupadd && spec.system && spec.mode == AC_ALLOC_NEXT) {
+        uint64_t lo = defs->values[AC_DEF_SYS_GID_MIN].value;
+        uint64_t hi = defs->values[AC_DEF_SYS_GID_MAX].value;
+        uint64_t first = UINT64_MAX;
+        for (size_t i = 0; i < index->used[AC_GROUP]; ++i) {
+            uint64_t gid = index->rows[AC_GROUP][i].id;
+            if (gid >= lo && gid <= hi && gid < first)
+                first = gid;
+        }
+        if (first != UINT64_MAX && first > lo) {
+            spec.mode = AC_ALLOC_HINT;
+            spec.candidate = (uint32_t)(first - 1);
+        }
+    }
+    return ac_defaults_allocate(defs, index, &spec, id);
+}
+
 static acct_rc allocate_id(const ac_creation_policy *cfg, const ac_scratch *index,
-                           const ac_cmd_binding *binding, ac_change *change)
+                           const ac_cmd_binding *binding, ac_change *change, int groupadd)
 {
     int user = change->kind == AC_USER_CREATE;
     ac_alloc_request spec = {.table = user ? AC_PASSWD : AC_GROUP,
@@ -193,7 +228,7 @@ static acct_rc allocate_id(const ac_creation_policy *cfg, const ac_scratch *inde
                              .row_limit = cfg->row_limit,
                              .probe_limit = cfg->probe_limit};
     uint32_t id;
-    ac_def_rc status = ac_defaults_allocate(&cfg->login, index, &spec, &id);
+    ac_def_rc status = propose(&cfg->login, index, spec, groupadd, &id);
     /* Only a collision with a live group cancels the explicit choice.
      * An excluded ID or exhausted budget must not open another range. */
     if (status == AC_DEF_IN_USE && binding->group_force && spec.mode == AC_ALLOC_EXACT) {
@@ -202,7 +237,7 @@ static acct_rc allocate_id(const ac_creation_policy *cfg, const ac_scratch *inde
         --spec.probe_limit;
         spec.mode = AC_ALLOC_NEXT;
         spec.candidate = 0;
-        status = ac_defaults_allocate(&cfg->login, index, &spec, &id);
+        status = propose(&cfg->login, index, spec, groupadd, &id);
     }
     switch (status) {
     case AC_DEF_OK:
@@ -275,10 +310,15 @@ static int specified(const ac_cmd_request *r, ac_change_kind kind, unsigned fiel
     return 0;
 }
 
-static acct_rc managed_gid(const ac_creation_policy *cfg, uint64_t gid)
+static const ac_def_value *group_limits(const ac_creation_policy *cfg, const ac_cmd_binding *b)
 {
-    if (!gid || gid < cfg->login.values[AC_DEF_GID_MIN].value ||
-        gid > cfg->login.values[AC_DEF_GID_MAX].value)
+    return &cfg->login.values[b->system ? AC_DEF_SYS_GID_MIN : AC_DEF_GID_MIN];
+}
+
+static acct_rc managed_gid(const ac_creation_policy *cfg, const ac_cmd_binding *b, uint64_t gid)
+{
+    const ac_def_value *limits = group_limits(cfg, b);
+    if (!gid || gid < limits[0].value || gid > limits[1].value)
         return ACCT_DENIED;
     for (size_t i = 0; i < cfg->gid_count; ++i)
         if (cfg->gids[i] == gid)
@@ -319,15 +359,16 @@ static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b
                                 const ac_cmd_request *r)
 {
     if (b->group_force) {
-        if (cfg->allow_group_force != 1)
+        unsigned allowed = b->system ? cfg->allow_system_group_force : cfg->allow_group_force;
+        if (allowed != 1)
             return ACCT_DENIED;
-        const ac_def_value *limits = &cfg->login.values[AC_DEF_GID_MIN];
+        const ac_def_value *limits = group_limits(cfg, b);
         if (limits[0].origin != AC_DEF_LOGIN || limits[1].origin != AC_DEF_LOGIN ||
             !cfg->row_limit || !cfg->probe_limit)
             return ACCT_UNSUPPORTED;
         if (!limits[0].value || limits[0].value > limits[1].value ||
             limits[1].value >= UINT32_MAX || limits[1].value > cfg->ceiling ||
-            cfg->gid_count > AC_ROWS)
+            cfg->gid_count > AC_ROWS || !ac_defaults_consistent(&cfg->login))
             return ACCT_DENIED;
     }
     if (b->no_log_init) {
@@ -341,7 +382,7 @@ static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b
     acct_rc rc = narrow_range(cfg, b, r);
     if (rc || !b->group_force || b->next)
         return rc;
-    return managed_gid(cfg, r->changes[0].id);
+    return managed_gid(cfg, b, r->changes[0].id);
 }
 
 /* Check facts available without a view before allocating an operation
@@ -489,7 +530,7 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
             const ac_ref *row = &index.rows[AC_GROUP][i];
             if (!named(row, r->target))
                 continue;
-            rc = managed_gid(cfg, row->id);
+            rc = managed_gid(cfg, binding, row->id);
             if (!rc)
                 rc = acct_group_unchanged(v, cfg->grant, r->target, (uint32_t)row->id,
                                           &out->receipt);
@@ -504,7 +545,7 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
     for (size_t i = 0; !rc && i < r->count; ++i) {
         ac_change *c = &r->changes[i];
         if (c->kind == AC_USER_CREATE || c->kind == AC_GROUP_CREATE)
-            rc = allocate_id(cfg, &index, binding, c);
+            rc = allocate_id(cfg, &index, binding, c, r->tool == AC_TOOL_GROUPADD);
         if (!rc && !binding->own_group && (c->kind == AC_USER_CREATE || c->kind == AC_USER_PRIMARY))
             rc = resolve_group(&index, binding, cfg, default_group,
                                c->kind == AC_USER_CREATE ? &c->primary : &c->id);
@@ -514,7 +555,7 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
     if (!rc && binding->own_group) {
         ac_cmd_binding automatic = {.next = 1, .system = binding->system};
         ac_change group = {.kind = AC_GROUP_CREATE, .name = r->target};
-        rc = allocate_id(cfg, &index, &automatic, &group);
+        rc = allocate_id(cfg, &index, &automatic, &group, 0);
         if (!rc) {
             if (r->count == ACCT_BATCH_MAX || r->changes[0].kind != AC_USER_CREATE)
                 rc = ACCT_LIMIT;
@@ -669,7 +710,8 @@ acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv,
         return ACCT_INVALID;
     ac_cmd_request r;
     ac_cmd_binding binding = {0};
-    acct_rc rc = ac_cmd_parse_bound(argv, argc, &r, p.creation ? &binding : NULL);
+    ac_cmd_list list;
+    acct_rc rc = ac_cmd_parse_dispatch(argv, argc, &r, p.creation ? &binding : NULL, &list);
     if (!rc && p.creation && r.tool == AC_TOOL_USERADD && binding.default_group &&
         (binding.own_group ||
          (!binding.no_group && p.creation->login.values[AC_DEF_USER_GROUPS].value))) {
@@ -690,7 +732,7 @@ acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv,
     if (rc)
         return rc;
     ward_block_t storage = {0};
-    rc = pin(&r, &binding, &storage);
+    rc = pin(&r, &binding, &list, &storage);
     if (rc)
         return rc;
     ac_create_buffer *buf = NULL;
