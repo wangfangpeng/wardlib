@@ -286,30 +286,9 @@ static acct_rc managed_gid(const ac_creation_policy *cfg, uint64_t gid)
     return ACCT_OK;
 }
 
-/* Work exclusively on the per-call copy. Retain the original profile and
- * the independent range used for an implicit group. */
-static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b,
-                                const ac_cmd_request *r)
+static acct_rc narrow_range(ac_creation_policy *cfg, const ac_cmd_binding *b,
+                            const ac_cmd_request *r)
 {
-    if (b->group_force) {
-        if (cfg->allow_group_force != 1)
-            return ACCT_DENIED;
-        const ac_def_value *limits = &cfg->login.values[AC_DEF_GID_MIN];
-        if (limits[0].origin != AC_DEF_LOGIN || limits[1].origin != AC_DEF_LOGIN ||
-            !cfg->row_limit || !cfg->probe_limit)
-            return ACCT_UNSUPPORTED;
-        if (!limits[0].value || limits[0].value > limits[1].value ||
-            limits[1].value >= UINT32_MAX || limits[1].value > cfg->ceiling ||
-            cfg->gid_count > AC_ROWS)
-            return ACCT_DENIED;
-        return b->next ? ACCT_OK : managed_gid(cfg, r->changes[0].id);
-    }
-    if (b->no_log_init) {
-        if (cfg->allow_no_log_init != 1)
-            return ACCT_DENIED;
-        if (!cfg->user_source)
-            return ACCT_UNSUPPORTED;
-    }
     if (!b->range_min && !b->range_max)
         return ACCT_OK;
     if (cfg->allow_narrow != 1)
@@ -332,6 +311,37 @@ static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b
     if (b->range_max)
         range[1] = (ac_def_value){max, 0, AC_DEF_COMMAND};
     return ACCT_OK;
+}
+
+/* Work exclusively on the per-call copy. Retain the original profile and
+ * the independent range used for an implicit group. */
+static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b,
+                                const ac_cmd_request *r)
+{
+    if (b->group_force) {
+        if (cfg->allow_group_force != 1)
+            return ACCT_DENIED;
+        const ac_def_value *limits = &cfg->login.values[AC_DEF_GID_MIN];
+        if (limits[0].origin != AC_DEF_LOGIN || limits[1].origin != AC_DEF_LOGIN ||
+            !cfg->row_limit || !cfg->probe_limit)
+            return ACCT_UNSUPPORTED;
+        if (!limits[0].value || limits[0].value > limits[1].value ||
+            limits[1].value >= UINT32_MAX || limits[1].value > cfg->ceiling ||
+            cfg->gid_count > AC_ROWS)
+            return ACCT_DENIED;
+    }
+    if (b->no_log_init) {
+        if (cfg->allow_no_log_init != 1)
+            return ACCT_DENIED;
+        if (!cfg->user_source)
+            return ACCT_UNSUPPORTED;
+    }
+    /* Never expose a reserved-ID conflict until both permissions and
+     * the effective range have been checked on the private copy. */
+    acct_rc rc = narrow_range(cfg, b, r);
+    if (rc || !b->group_force || b->next)
+        return rc;
+    return managed_gid(cfg, r->changes[0].id);
 }
 
 /* Check facts available without a view before allocating an operation

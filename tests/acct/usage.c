@@ -44,7 +44,11 @@ static int help_pages(void)
         }
         if (!strcmp(argv[0].data, "groupadd"))
             WARD_CHECK(strstr(a.data, "trusted creation profile") &&
+                       strstr(a.data, "With -f, -U sets members only for a new group") &&
                        strstr(a.data, "-r, --system"));
+        if (!strcmp(argv[0].data, "groupmod"))
+            WARD_CHECK(strstr(a.data, "-a, --append ") && strstr(a.data, "nonempty -U") &&
+                       strstr(a.data, "nonnumeric group name"));
         int pwck = !strcmp(argv[0].data, "pwck");
         if (pwck || !strcmp(argv[0].data, "grpck")) {
             WARD_CHECK(strstr(a.data, pwck ? "  pwck -s\n" : "  grpck -s\n"));

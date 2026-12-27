@@ -1,0 +1,21 @@
+sample	case_id	command	exit	outer	target_changes	target_last_group	stderr_bytes
+p01	groupadd.09	groupadd -P /work/view extra	0	unchanged	group,group-,gshadow,gshadow-	extra:x:2003:	0
+p02	groupadd.09	groupadd --prefix /work/view -f -g 2002 extra	0	unchanged	group,group-,gshadow,gshadow-	extra:x:2003:	0
+p03	groupmod.08	groupmod -P /work/view -n extra aux	0	unchanged	group,group-,gshadow,gshadow-	extra:x:2002:	0
+p04	groupmod.08	groupmod --prefix /work/view -a -U inner aux	0	unchanged	group,group-	aux:x:2002:inner	0
+p05	groupmod.08	groupmod -P /work/view -a -U outer aux	10	unchanged	-	aux:x:2002:	30
+p06	groupdel.04	groupdel --prefix /work/view aux	0	unchanged	group,group-,gshadow,gshadow-	base:x:2000:	0
+p07	groupdel.04	groupdel -P /work/view base	8	unchanged	-	aux:x:2002:	58
+p08	groupadd.09	groupadd -P view extra	3	unchanged	-	aux:x:2002:	42
+p09	groupmod.08	groupmod --prefix=/work/view -n extra aux	0	unchanged	group,group-,gshadow,gshadow-	extra:x:2002:	0
+p10	groupdel.04	groupdel -P /work/absent aux	6	unchanged	-	aux:x:2002:	37
+r01	groupadd.08	groupadd -R /work/view extra	0	unchanged	.pwd.lock,group,group-,gshadow,gshadow-	extra:x:2003:	0
+r02	groupadd.08	groupadd --root /work/view -f -g 2002 extra	0	unchanged	.pwd.lock,group,group-,gshadow,gshadow-	extra:x:2003:	0
+r03	groupmod.07	groupmod -R /work/view -n extra aux	0	unchanged	.pwd.lock,group,group-,gshadow,gshadow-	extra:x:2002:	0
+r04	groupmod.07	groupmod --root /work/view -a -U inner aux	0	unchanged	.pwd.lock,group,group-	aux:x:2002:inner	0
+r05	groupmod.07	groupmod -R /work/view -a -U outer aux	10	unchanged	.pwd.lock	aux:x:2002:	30
+r06	groupdel.03	groupdel --root /work/view aux	0	unchanged	.pwd.lock,group,group-,gshadow,gshadow-	base:x:2000:	0
+r07	groupdel.03	groupdel -R /work/view base	8	unchanged	-	aux:x:2002:	58
+r08	groupadd.08	groupadd -R view extra	3	unchanged	-	aux:x:2002:	73
+r09	groupmod.07	groupmod --root=/work/view -n extra aux	0	unchanged	.pwd.lock,group,group-,gshadow,gshadow-	extra:x:2002:	0
+r10	groupdel.03	groupdel -R /work/absent aux	3	unchanged	-	aux:x:2002:	81

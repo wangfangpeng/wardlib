@@ -20,7 +20,7 @@ CASES = {
                 7: "GID", 8: "GROUPS", 9: "RENAME", 14: "REMOVE", 17: "SHELL", 18: "UID"},
     "userdel": {},
     "groupadd": {2: "GID", 10: "MEMBERS"},
-    "groupmod": {2: "GID", 4: "RENAME", 9: "MEMBERS"},
+    "groupmod": {1: "GROUP_APPEND", 2: "GID", 4: "RENAME", 9: "MEMBERS"},
     "groupdel": {},
     "chage": {1: "LAST", 2: "EXPIRE", 4: "ISO", 5: "INACTIVE", 6: "LIST",
               7: "MINIMUM", 8: "MAXIMUM", 11: "WARNING"},
@@ -202,6 +202,11 @@ def classify(rows, options):
             check(case == missing.pop(pair) and row["condition"] == CONDITION.get(case, "–"), case)
             short, long_name, value = options[pair]
             form = row["form"].split(", ")
+            if case == "groupmod.01":
+                # Freeze the published synopsis. The Linux 4.14.3 binary takes no
+                # value for append (see the m01–m05 and m21–m22 observations).
+                check(form == ["-a", "--append GID"] and not value, "groupmod.01 synopsis")
+                form = ["-a", "--append"]
             check(len(form) == 2 and form[0] == short and form[1].split()[0] == long_name
                   and len(form[1].split()) == 1 + int(value), f"alias or arity drift at {case}")
         else:
@@ -244,6 +249,53 @@ def check_rejections(rows):
     check(not drift, f"review rejected options {drift}")
 
 
+def check_group_paths(rows):
+    """Bind each isolated directory observation to its exact frozen option ID."""
+    inventory = {r["case_id"]: r for r in rows if r["command"] in
+                 ("groupadd", "groupdel", "groupmod") and
+                 ("--prefix " in r["form"] or "--root " in r["form"])}
+    with Path(__file__).with_name("group_paths.tsv").open(encoding="utf-8", newline="") as f:
+        samples = list(csv.DictReader(f, delimiter="\t", strict=True))
+    check([s["sample"] for s in samples] == [f"{v}{n:02}" for v in "pr" for n in range(1, 11)],
+          "review isolated group directory cases")
+    aliases = set()
+    for s in samples:
+        key = s["sample"]
+        row = inventory.get(s["case_id"])
+        check(row and None not in s and all(s.values()), f"invalid path observation {key}")
+        tool, flag, rest = s["command"].split(" ", 2)
+        option, separator, attached = flag.partition("=")
+        short, long_form = row["form"].split(", ")
+        check(tool == row["command"] and option in (short, long_form.split()[0]) and
+              short == "-" + key[0].upper(), f"path option mismatch {key}")
+        aliases.add((s["case_id"], option))
+        index = int(key[1:])
+        if index == 9:
+            check(separator and attached and option.startswith("--"), f"attached path {key}")
+            path = attached
+        else:
+            check(not separator and rest.split(), f"separate path {key}")
+            path = rest.split()[0]
+        check(path == {8: "view", 10: "/work/absent"}.get(index, "/work/view"),
+              f"path fixture mismatch {key}")
+        code = {5: "10", 7: "8", 8: "3", 10: "6" if key[0] == "p" else "3"}.get(index, "0")
+        size = int(s["stderr_bytes"])
+        check(s["outer"] == "unchanged" and s["exit"] == code and
+              (size == 0 if code == "0" else size > 0), f"directory result drift {key}")
+        changes = s["target_changes"].split(",")
+        lock = key[0] == "r" and (code == "0" or index == 5)
+        expected = [".pwd.lock"] if lock else []
+        if code == "0":
+            expected += ["group", "group-"]
+            if index != 4:
+                expected += ["gshadow", "gshadow-"]
+        check(changes == (expected or ["-"]), f"directory write set drift {key}")
+        last = {1: "extra:x:2003:", 2: "extra:x:2003:", 3: "extra:x:2002:",
+                4: "aux:x:2002:inner", 6: "base:x:2000:", 9: "extra:x:2002:"}
+        check(s["target_last_group"] == last.get(index, "aux:x:2002:"), f"target group {key}")
+    check(len(inventory) == 6 and len(aliases) == 12, "missing group directory aliases")
+
+
 def table(rows):
     groups = ("HOST_OPTION", "HOST_CREATION", "HOST_HELP", "HOST_DEFAULTS")
     lines = ["| 命令 | 基础行 .00 | 常规选项编号 | 受信创建 | 帮助 | 默认值适配器 | 已映射 | 未映射 | 选项总数 |",
@@ -270,6 +322,7 @@ def audit(check_review=True):
     classify(rows, parse_options(cmd, source("command.h"), source("chpasswd.c"),
                                  source("user_defaults.c"), source("usage.c")))
     check_rejections(rows)
+    check_group_paths(rows)
     # Confirm the named paths exist. C tests own runtime and authorization assertions.
     required(source("dispatch.c"), "AC_CMD_LIST_AGE", "AC_CMD_CHECK_USERS", "AC_CMD_CHECK_GROUPS",
              "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",
@@ -281,7 +334,7 @@ def audit(check_review=True):
     for name in ("command.c", "image.c"):
         required(source(name), "AC_USER_COMMENT", "AC_GROUP_ADD_MEMBER", "AC_GROUP_REMOVE_MEMBER",
                  "AC_USER_HOME", "AC_USER_SHELL", "AC_USER_GROUPS", "AC_USER_APPEND_GROUPS",
-                 "AC_USER_REMOVE_GROUPS")
+                 "AC_USER_REMOVE_GROUPS", "AC_GROUP_APPEND_MEMBERS")
     required(source("failcmd.c"), "ac_ledger_admin(")
     required(source("domain.c"), "acct_prepare_sort(", "ac_sort_image(")
     required(source("sort.c"), "ac_sort_image(", "ac_id_projection(", "ac_image_check(")

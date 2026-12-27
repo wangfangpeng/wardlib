@@ -45,6 +45,7 @@ typedef enum {
     AC_GROUP_ADMINS,
     AC_GROUP_ADD_MEMBER,
     AC_GROUP_REMOVE_MEMBER,
+    AC_GROUP_APPEND_MEMBERS,
     AC_EDIT_BOUND
 } ac_change_kind;
 

@@ -26,6 +26,7 @@ typedef enum {
     LIST,
     NO_LOG_INIT,
     GROUP_FORCE,
+    GROUP_APPEND,
     ISO,
     READ_ONLY,
     RESET,
@@ -91,6 +92,7 @@ static const struct {
                 {AC_TOOL_GROUPADD, 'f', "force", GROUP_FORCE},
                 {AC_TOOL_GROUPADD, 'g', "gid", GID},
                 {AC_TOOL_GROUPADD, 'U', "users", MEMBERS},
+                {AC_TOOL_GROUPMOD, 'a', "append", GROUP_APPEND},
                 {AC_TOOL_GROUPMOD, 'g', "gid", GID},
                 {AC_TOOL_GROUPMOD, 'U', "users", MEMBERS},
                 {AC_TOOL_GROUPMOD, 'n', "new-name", RENAME},
@@ -438,7 +440,7 @@ static acct_rc numeric_edits(const parsed *p, ac_cmd_request *r)
     return ACCT_OK;
 }
 
-/* Restrict the idempotent mode to unambiguous local group names. */
+/* Require an unambiguous local group name for force and append. */
 static int ordinary_group_name(ac_span name)
 {
     int numeric = 1;
@@ -461,9 +463,11 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
     if (p->cmd == AC_TOOL_USERDEL || p->cmd == AC_TOOL_GROUPDEL)
         return append(
             r, (ac_change){.kind = p->cmd == AC_TOOL_USERDEL ? AC_USER_DROP : AC_GROUP_DROP});
+    if (opt[GROUP_APPEND].present &&
+        (!opt[MEMBERS].present || !opt[MEMBERS].value.size || !ordinary_group_name(p->target)))
+        return ACCT_FORMAT;
     if (opt[GROUP_FORCE].present) {
-        if (!p->binding || opt[MEMBERS].present || opt[SYSTEM].present || p->binding->range_min ||
-            p->binding->range_max)
+        if (!p->binding || opt[SYSTEM].present)
             return ACCT_UNSUPPORTED;
         if (!ordinary_group_name(p->target))
             return ACCT_FORMAT;
@@ -553,7 +557,9 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
             continue;
         ac_change edit = {0};
         if (k == MEMBERS || k == ADMINS) {
-            edit.kind = k == MEMBERS ? AC_GROUP_MEMBERS : AC_GROUP_ADMINS;
+            edit.kind = k == ADMINS                 ? AC_GROUP_ADMINS
+                        : opt[GROUP_APPEND].present ? AC_GROUP_APPEND_MEMBERS
+                                                    : AC_GROUP_MEMBERS;
             edit.value = opt[k].value;
             rc = members(edit.value);
         } else {

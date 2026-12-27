@@ -112,7 +112,6 @@ static int unmapped(void)
         REJECT_CASE("groupdel.01", "-f", "--force", ""),
         REJECT_CASE("groupdel.03", "-R", "--root", "/fixture"),
         REJECT_CASE("groupdel.04", "-P", "--prefix", "/fixture"),
-        REJECT_CASE("groupmod.01", "-a", "--append", "42"),
         REJECT_CASE("groupmod.05", "-o", "--non-unique", ""),
         REJECT_CASE("groupmod.06", "-p", "--password", "ignored"),
         REJECT_CASE("groupmod.07", "-R", "--root", "/fixture"),
@@ -179,12 +178,6 @@ static int unmapped(void)
                 ac_span alone[] = {tool, flag, S("test")};
                 WARD_CHECK(!rejected(alone, 3));
             }
-            if (!strcmp(cases[i].id, "groupmod.01")) {
-                /* The frozen manual disagrees about an argument to -a. */
-                ac_span plain[] = {tool, flag, S("-U"), S("member"), S("test")};
-                ac_span valued[] = {tool, flag, S("42"), S("-U"), S("member"), S("test")};
-                WARD_CHECK(!rejected(plain, 5) && !rejected(valued, 6));
-            }
         }
     }
     return 0;
@@ -207,8 +200,29 @@ static int force_group(void)
     WARD_CHECK(r.count == 1 && same(r.target, S("staff")) && r.changes[0].id == 42 &&
                b.group_force && !b.next);
     WARD_CHECK(!ac_cmd_parse_bound(exact, 3, &r, &b) && !b.group_force);
+    const ac_span members[] = {S("groupadd"), S("-f"), S("-U"), S("b,a"), S("staff")};
+    WARD_CHECK(!ac_cmd_parse_bound(members, 5, &r, &b));
+    WARD_CHECK(b.group_force && b.next && r.count == 2 && r.changes[0].kind == AC_GROUP_CREATE &&
+               r.changes[0].id == UINT64_MAX && r.changes[1].kind == AC_GROUP_MEMBERS &&
+               same(r.changes[1].value, S("b,a")) && same(r.changes[0].name, members[4]) &&
+               same(r.changes[1].name, members[4]));
+    const ac_span narrow[] = {S("groupadd"), S("-KGID_MIN=10"), S("--force"), S("staff")};
+    WARD_CHECK(!ac_cmd_parse_bound(narrow, 4, &r, &b) && r.count == 1 && b.group_force && b.next &&
+               b.range_min == 10 && !b.range_max);
+    const ac_span combined[] = {S("groupadd"),   S("--users=b,a"), S("--key=GID_MAX=42"),
+                                S("staff"),      S("-g42"),        S("-K"),
+                                S("GID_MIN=10"), S("--force")};
+    WARD_CHECK(!ac_cmd_parse_bound(combined, 8, &r, &b));
+    WARD_CHECK(b.group_force && !b.next && b.range_min == 10 && b.range_max == 42 && r.count == 2 &&
+               r.changes[0].kind == AC_GROUP_CREATE && r.changes[0].id == 42 &&
+               r.changes[1].kind == AC_GROUP_MEMBERS && same(r.changes[1].value, S("b,a")));
+    const ac_span empty[] = {S("groupadd"), S("--users="), S("--force"), S("staff")};
+    WARD_CHECK(!ac_cmd_parse_bound(empty, 4, &r, &b) && r.count == 2 && b.group_force &&
+               !b.range_min && !b.range_max && r.changes[1].kind == AC_GROUP_MEMBERS &&
+               !r.changes[1].value.size);
     REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("-f"), S("-g42"), S("staff"));
     REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("--force"), S("staff"));
+    REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("-g42"), S("-f"), S("-Ua"), S("staff"));
 #define BAD_FORCE(code, ...)                                                                       \
     WARD_CHECK(!bound_error((ac_span[]){S("groupadd"), __VA_ARGS__},                               \
                             sizeof((ac_span[]){S("groupadd"), __VA_ARGS__}) / sizeof(ac_span),     \
@@ -220,11 +234,16 @@ static int force_group(void)
     BAD_FORCE(ACCT_LIMIT, S("--force"), S("-g4294967295"), S("staff"));
     BAD_FORCE(ACCT_UNSUPPORTED, S("--force=yes"), S("staff"));
     BAD_FORCE(ACCT_UNSUPPORTED, S("-fr"), S("staff"));
-    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-U"), S("a"), S("staff"));
-    BAD_FORCE(ACCT_UNSUPPORTED, S("--users="), S("--force"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("-f"), S("staff"), S("-U"));
+    BAD_FORCE(ACCT_FORMAT, S("-f"), S("-Ua,a"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("-f"), S("--users=a,,b"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("--users="), S("--force"), S("-Ub"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("--force"), S("-U"), S("a"), S("-g42"), S("0042"));
     BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-r"), S("staff"));
-    BAD_FORCE(ACCT_UNSUPPORTED, S("-KGID_MIN=10"), S("--force"), S("staff"));
-    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("--key=GID_MAX=42"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("--system"), S("--users=a"), S("--force"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-KUID_MIN=10"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("-f"), S("-KGID_MIN=10"), S("--key=GID_MIN=12"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("-KGID_MIN=12"), S("--force"), S("-KGID_MAX=11"), S("staff"));
     BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-o"), S("-g42"), S("staff"));
     BAD_FORCE(ACCT_DENIED, S("-f"), S("root"));
     const ac_span bad[] = {S("42"),  S("000"), S("a.b"),  S("a$b"),   S("$"),    S("a b"),
@@ -320,9 +339,58 @@ static int groups(void)
     REJECT(ACCT_UNSUPPORTED, S("gpasswd"), S("g"));
     REJECT(ACCT_UNSUPPORTED, S("groupdel"), S("-f"), S("g"));
     REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("g"));
-    REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("-a"), S("-U"), S("a"), S("g"));
     REJECT(ACCT_FORMAT, S("groupadd"), S("-gnot-an-id"), S("g"));
     REJECT(ACCT_FORMAT, S("groupadd"), S("-g15"), S("-U"), S("a,a"), S("g"));
+    return 0;
+}
+
+static int append_members(void)
+{
+    ac_cmd_request r;
+    ac_cmd_binding b;
+    /* groupmod.01 has no argument. The complete list belongs to -U. */
+    WARD_CHECK(!ac_cmd_takes_next(S("groupmod"), S("-a")) &&
+               !ac_cmd_takes_next(S("groupmod"), S("--append")) &&
+               ac_cmd_takes_next(S("groupmod"), S("-U")) &&
+               ac_cmd_takes_next(S("groupmod"), S("--users")));
+    WARD_CHECK(!PARSE(S("groupmod"), S("-a"), S("-U"), S("c,b"), S("g")));
+    WARD_CHECK(r.tool == AC_TOOL_GROUPMOD && r.kind == AC_CMD_EDIT && r.role == ACCT_ADMIN &&
+               r.scope == ACCT_GROUPS && r.count == 1 && same(r.target, S("g")) &&
+               r.changes[0].kind == AC_GROUP_APPEND_MEMBERS && same(r.changes[0].name, S("g")) &&
+               same(r.changes[0].value, S("c,b")));
+    const ac_span reverse[] = {S("groupmod"), S("--users=c,b"), S("--append"), S("g")};
+    WARD_CHECK(!ac_cmd_parse_bound(reverse, 4, &r, &b) && !b.group_force && !b.next);
+    WARD_CHECK(r.count == 1 && r.changes[0].kind == AC_GROUP_APPEND_MEMBERS &&
+               same(r.changes[0].value, S("c,b")));
+    WARD_CHECK(!PARSE(S("groupmod"), S("-Uc"), S("-a"), S("g")) && r.count == 1 &&
+               r.changes[0].kind == AC_GROUP_APPEND_MEMBERS);
+    WARD_CHECK(
+        !PARSE(S("groupmod"), S("-nnext"), S("--users=c,b"), S("--append"), S("-g12"), S("g")));
+    WARD_CHECK(r.count == 3 && r.changes[0].kind == AC_GROUP_ID && r.changes[0].id == 12 &&
+               r.changes[1].kind == AC_GROUP_APPEND_MEMBERS && same(r.changes[1].value, S("c,b")) &&
+               r.changes[2].kind == AC_GROUP_NAME && same(r.changes[2].value, S("next")));
+    for (size_t i = 0; i < r.count; ++i)
+        WARD_CHECK(same(r.changes[i].name, S("g")));
+    WARD_CHECK(!PARSE(S("groupmod"), S("-U"), S(""), S("g")) && r.count == 1 &&
+               r.changes[0].kind == AC_GROUP_MEMBERS && !r.changes[0].value.size);
+    /* A number after -a is neither a GID argument nor a supported target. */
+    REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("-a42"), S("-Uc"), S("g"));
+    REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("--append=42"), S("--users=c"), S("g"));
+    REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("--append="), S("-Uc"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("42"), S("-U"), S("c"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("--append"), S("42"), S("--users=c"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("42"), S("-Uc"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("--users=c"), S("--append"), S("0042"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("--append"), S("-U"), S(""), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("--users="), S("-a"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("g"), S("-U"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc"), S("--append"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-Uc"), S("-a"), S("--users=b"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc,b,c"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc,,b"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc,"), S("g"));
+    REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("-a"), S("-Uc"), S("-g7"), S("g"));
     return 0;
 }
 
@@ -415,6 +483,12 @@ static int bounds(void)
         list[3 * i + 2] = ',';
     }
     REJECT(ACCT_LIMIT, S("gpasswd"), S("-M"), ((ac_span){list, sizeof(list) - 1}), S("g"));
+    /* The list fits one change even when it exceeds the edit batch limit. */
+    ac_span full = {list, 3 * AC_MEMBERS - 1};
+    WARD_CHECK(!PARSE(S("groupmod"), S("-a"), S("-U"), full, S("g")) && r.count == 1 &&
+               r.changes[0].kind == AC_GROUP_APPEND_MEMBERS && same(r.changes[0].value, full));
+    REJECT(ACCT_LIMIT, S("groupmod"), S("-a"), S("-U"), ((ac_span){list, sizeof(list) - 1}),
+           S("g"));
     return 0;
 }
 
@@ -449,6 +523,7 @@ static int extra_options(void)
 
 int main(void)
 {
+    WARD_CHECK(!append_members());
     WARD_CHECK(!force_group());
     WARD_CHECK(!unmapped());
     WARD_CHECK(!extra_options());

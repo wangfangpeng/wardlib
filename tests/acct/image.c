@@ -139,6 +139,97 @@ static int individual_members(void)
     return 0;
 }
 
+static int append_members(void)
+{
+    ac_span src[AC_TABLES] = {
+        S("root:x:0:0:::\nalpha:x:7:8:::\nbeta:x:9:8:::\nal:x:10:8:::\nzeta:x:11:8:::\n"),
+        S("alpha:!:::::::\nbeta:!:::::::\nroot:!:::::::\nal:!:::::::\nzeta:!:::::::\n"),
+        S("root:x:0:\nusers:x:8:alpha,beta\nteam:x:20:root\n"),
+        S("users:!:al,beta:beta,alpha\nroot:!::\nteam:!:alpha:root\n")};
+    WARD_CHECK(!ac_image_import(&book, realm, src, 1, 0, &scratch));
+
+    /* A valid first item never survives rejection of a later one. */
+    const ac_span malformed[] = {S(""),         S(",al"),       S("zeta,"),
+                                 S("zeta,,al"), S("zeta,+al"),  S("zeta:al"),
+                                 S("zeta\nal"), S("zeta,\0al"), {NULL, 1}};
+    for (size_t i = 0; i < sizeof(malformed) / sizeof(*malformed); ++i)
+        DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = malformed[i]), AC_ID_ARGUMENT);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("al"), .id = 8), AC_ID_ARGUMENT);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("al"), .primary = 8), AC_ID_ARGUMENT);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("al"), .field = 4), AC_ID_ARGUMENT);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "missing", .value = S("al")), AC_ID_MISSING);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("zeta,missing")), AC_ID_MISSING);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("zeta,al,zeta")), AC_ID_DUPLICATE);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("beta,al,beta")), AC_ID_DUPLICATE);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("al,root")), AC_ID_PROTECTED);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "root", .value = S("al")), AC_ID_PROTECTED);
+
+    /* "al" is an administrator and a prefix of "alpha". Append it exactly
+     * once, skipping existing members without reordering either table. */
+    DO(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("beta,zeta,alpha,al")));
+    WARD_CHECK(has(AC_GROUP, S("root:x:0:\nusers:x:8:alpha,beta,zeta,al\nteam:x:20:root\n")));
+    WARD_CHECK(
+        has(AC_GSHADOW, S("users:!:al,beta:beta,alpha,zeta,al\nroot:!::\nteam:!:alpha:root\n")));
+    WARD_CHECK(has(AC_PASSWD, src[AC_PASSWD]) && has(AC_SHADOW, src[AC_SHADOW]));
+    WARD_CHECK(!memcmp(book.history, before.history, sizeof(book.history)));
+    DO(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("al,alpha,beta")));
+    WARD_CHECK(!memcmp(book.tables, before.tables, sizeof(book.tables)));
+    DO(EDIT(AC_GROUP_APPEND_MEMBERS, "team", .value = S("zeta,beta")));
+    WARD_CHECK(
+        has(AC_GROUP, S("root:x:0:\nusers:x:8:alpha,beta,zeta,al\nteam:x:20:root,zeta,beta\n")));
+    WARD_CHECK(
+        has(AC_GSHADOW,
+            S("users:!:al,beta:beta,alpha,zeta,al\nroot:!::\nteam:!:alpha:root,zeta,beta\n")));
+
+    /* An unrelated split group does not block appending to an empty group. */
+    src[AC_GROUP] = S("root:x:0:\nusers:x:8:alpha\nusers:x:8:beta\nteam:x:20:");
+    for (int enabled = 0; enabled <= 1; ++enabled) {
+        src[AC_GSHADOW] =
+            enabled ? S("users:!:al:beta,alpha\nroot:!::\nteam:!:beta:") : (ac_span){0};
+        WARD_CHECK(!ac_image_import(&book, realm, src, enabled, 1, &scratch));
+        DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("al,zeta")), AC_ID_CONFLICT);
+        DO(EDIT(AC_GROUP_APPEND_MEMBERS, "team", .value = S("zeta,al")));
+        WARD_CHECK(
+            has(AC_GROUP, S("root:x:0:\nusers:x:8:alpha\nusers:x:8:beta\nteam:x:20:zeta,al\n")));
+        if (enabled)
+            WARD_CHECK(
+                has(AC_GSHADOW, S("users:!:al:beta,alpha\nroot:!::\nteam:!:beta:zeta,al\n")));
+        else
+            WARD_CHECK(!book.tables[AC_GSHADOW].length);
+    }
+    return 0;
+}
+
+static int append_limits(void)
+{
+    WARD_CHECK(!start());
+    DO(EDIT(AC_GROUP_CREATE, "team", .id = 20));
+    /* The limit applies to each name, independently of the whole list. */
+    char list[5 + AC_ID_NAME_MAX + 1];
+    memcpy(list, "beta,", 5);
+    memset(list + 5, 'x', sizeof(list) - 5);
+    DO(((ac_change){
+        .kind = AC_USER_CREATE, .name = {list + 5, AC_ID_NAME_MAX}, .id = 12, .primary = 8}));
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "team", .value = {list, sizeof(list)}), AC_ID_LIMIT);
+    DO(EDIT(AC_GROUP_APPEND_MEMBERS, "team", .value = {list, sizeof(list) - 1}));
+    for (int k = AC_GROUP; k <= AC_GSHADOW; ++k) {
+        ac_record row;
+        WARD_CHECK(!ac_image_find(&book, (ac_kind)k, S("team"), &row, NULL));
+        WARD_CHECK(row.fields[3].size == sizeof(list) - 1 &&
+                   !memcmp(row.fields[3].data, list, sizeof(list) - 1));
+    }
+
+    /* Only the last table overflows. The entire candidate must be erased. */
+    static char full[sizeof("root:!::\n") - 1 + AC_LINE_BYTES];
+    memset(full, '!', sizeof(full));
+    memcpy(full, "root:!::\nusers:", sizeof("root:!::\nusers:") - 1);
+    memcpy(full + sizeof(full) - 2, "::", 2);
+    const ac_span src[] = {tables[0], tables[1], S("root:x:0:\nusers:x:8:"), {full, sizeof(full)}};
+    WARD_CHECK(!ac_image_import(&book, realm, src, 1, 0, &scratch));
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "users", .value = S("beta,alpha")), AC_ID_LIMIT);
+    return 0;
+}
+
 static int groups(void)
 {
     WARD_CHECK(!start());
@@ -223,6 +314,8 @@ int main(void)
     WARD_CHECK(!accounts());
     WARD_CHECK(!groups());
     WARD_CHECK(!individual_members());
+    WARD_CHECK(!append_members());
+    WARD_CHECK(!append_limits());
     WARD_CHECK(!supplementary());
     WARD_CHECK(!boundaries());
     return 0;

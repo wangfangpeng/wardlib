@@ -48,9 +48,10 @@ acct_model_test(sort "${model}/sort.c" ${image_core} "${common_memory}")
 acct_model_test(domain ${domain_core} "${common_memory}")
 acct_model_test(ledger ${ledger_core})
 acct_model_test(dispatch ${dispatch_core} "${common_memory}")
+acct_model_test(groups ${dispatch_core} "${common_memory}")
 acct_model_test(failcmd ${dispatch_core} ${ledger_core} "${model}/failcmd.c" "${common_memory}")
 acct_model_test(preflight ${domain_core} "${model}/diagnose.c" "${model}/preflight.c" "${common_memory}")
-foreach(name IN ITEMS domain ledger dispatch failcmd preflight)
+foreach(name IN ITEMS domain ledger dispatch groups failcmd preflight)
     target_link_libraries(acct_${name} PRIVATE Threads::Threads)
 endforeach()
 
@@ -113,6 +114,7 @@ if(WARD_DEV09_FUZZ)
 endif()
 
 set(acct_sources "${model}/verify.c" "${model}/domain_internal.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/groups.c" "${CMAKE_CURRENT_SOURCE_DIR}/group_vectors.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/platform.c" "${CMAKE_CURRENT_SOURCE_DIR}/contract.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/contract/ward/acct.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/files.c" "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/defaults.c"

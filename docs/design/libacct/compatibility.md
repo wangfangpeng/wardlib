@@ -1,6 +1,6 @@
 # libacct 功能与兼容规格 v0.1
 
-依据 [SRS v1.7 §3.2、§4、§8、§9](../../requirements_specification.md) 和[已选 01～07](../../architecture_decisions.md)。本轮仅定义验收对象，未运行 Linux 原版命令。对照 [shadow 4.14.3 发布页](https://github.com/shadow-maint/shadow/releases/tag/4.14.3)与[固定版本的公开手册目录](https://github.com/shadow-maint/shadow/tree/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man)。按 IP-01 只取英文 man 输入和配置说明，逐文件核对 Git 对象标识，不读取实现。覆盖范围为此目录公开说明的接口，编译结果、未列选项与发行版补丁须在隔离 Linux 和目标镜像补查。
+依据 [SRS v1.7 §3.2、§4、§8、§9](../../requirements_specification.md) 和[已选 01～07](../../architecture_decisions.md)。初版定义验收对象。后续已在[隔离 Linux](../../development/reviews/acct-shadow-groups.md)运行三条原版组命令，设备及完整差分待验。对照 [shadow 4.14.3 发布页](https://github.com/shadow-maint/shadow/releases/tag/4.14.3)与[固定版本的公开手册目录](https://github.com/shadow-maint/shadow/tree/eae0b027962c6a6013ff693eeb6db86d81c6f4f6/man)。按 IP-01 只取英文 man 输入和配置说明，逐文件核对 Git 对象标识，不读取实现。覆盖范围为此目录公开说明的接口，编译结果、未列选项与发行版补丁须在隔离 Linux 和目标镜像补查。
 
 ## 盘点与判定
 
@@ -9,7 +9,7 @@
 - P0-2 覆盖阶段二 8 个核心工具，P0-3 覆盖阶段三 3 个 PAM 工具。另有非 shadow 的 P0 运维入口。P1 标准组合含 4 个 shadow 工具及完整 faillock，其中 P1-2 的 gpasswd 在阶段二按非 PAM 路径交付，lastlog 受登录记录开关约束。P2 共 10 个入口，逐项选配。OUT 13 个仅盘点，上线前按 CMP-04 核实调用清单。配置档不能自动豁免差异。
 - 每个纳入入口的每一行至少有正、负两个向量。基线模式测默认、缺失或多余操作数。选项测有效值与缺值、越界、未知值、冲突或越权，布尔项测组合、重复和拒绝。另测帮助、未知选项、空输入、非交互、取消、语言、目标已存在或消失。选项被裁剪时应有明确诊断。帮助、用法错误与只读查询均不得变更业务状态。
 - 证据键为 `case_id × 来源版本和构建特性 × 调用身份 × 夹具 × 预期分支`。两端使用独立的一次性合成镜像，在 C locale 固定时区、日期、默认值、文件初态、TTY 与输入。比较退出或信号、标准输出和错误逐字节、提示与交互次序、文件增删和字段、属主权限、备份、目录及日志。仅归一化明确登记的变动字段，如时间、临时路径、PID 和 TTY 的受控映射，映射须保持对象间关系。随机盐和结果由平台在合成夹具内验格式、参数与验证结果，不要求两次生成逐字相同。非 C 语言按批准译表核验消息编号、插值、交互顺序及原始输出。受保护值仅在隔离进程核对结果，不导出原文、哈希或敏感参数。设备组合另测真实语言与脚本。未知值标待测，绝不由通用退出码代填。
-- 先建立原版结果，再由测试独立复核差异、列影响及替代路径，按 CMP-05 由产品负责人在正式验收前逐项批准。安全增强同样登记。本表未批准任何例外。阶段二工具的无 PAM 构建和阶段三标准构建各保留一份结果。
+- 先建立原版结果，再由测试独立复核差异、列影响及替代路径，按 CMP-05 由产品负责人在正式验收前逐项批准。安全增强同样登记。[AG-01 已选 A](../../architecture_decisions.md)，启用 gshadow 时要求两表成员一致，旧数据不一致须阻断迁入并报告。仍须按设备构建复核，未授予验收例外。阶段二工具的无 PAM 构建和阶段三标准构建各保留一份结果。
 
 ## 命令行为
 
@@ -21,7 +21,7 @@
 | userdel LOGIN | 清理账号、成员与可删除私组，-r 另查家目录与邮箱。检查活动会话、强制选项、异主残留、外部文件留存和钩子 | 账号缺失、在线、主组仍在用及不可删目录。0/1/2/6/8/10/12 |
 | usermod LOGIN | 改名、UID、主组、更换附加组或 -a/-r 联合 -G、家目录与 -m 搬移、锁标志、期限、子 ID 增删、标签。核对 UID 变更后的目录和邮箱归属 | -m 缺 -d、互斥锁操作、活动进程、旧名称引用、目录跨卷。手册选项表未列 -h，实测补齐 |
 | groupadd GROUP | 普通或系统 GID、初始成员、组口令、可选 gshadow。-f 测同名成功与指定 GID 冲突时重选 | -o 缺 -g、重名、重复号、成员不存在。0/2/3/4/9/10 |
-| groupmod GROUP | 改名、GID、主组引用、密码、-U 替换或 -a 追加成员，核查同组文件归属边界 | -a 条目形参标作 GID，描述指向 -U 追加，实测有值与无值。0/2/3/4/6/9/10/11/12/13 |
+| groupmod GROUP | 改名、GID、主组引用、密码、-U 替换或 -a 追加成员，核查同组文件归属边界 | 手册将 -a 的形参标作 GID。原版 m01～05、m21～22 证实 -a 无值，与 -U 联用追加。0/2/3/4/6/9/10/11/12/13 |
 | groupdel GROUP | 删组及对应保护记录。单测 -f 与主组冲突，产品不允许产生悬空必需引用 | 组不存在、仍被用作主组、写失败。0/2/6/8/10 |
 | chage LOGIN | 无字段时交互，-l 只读列出，-i 核对 ISO 日期。逐项核对 shadow 第 3～8 字段、绝对日、清空、0、-1 和闰日 | 本人查询与越权修改、缺 shadow、非法日期。0/1/2/15 |
 | chpasswd 标准输入 | 每行用户名和新值，区分下表模式，检查行号、空行、缺分隔符、最后一行无换行及三人批次第二项失败 | -e/-c 互斥，-s 与算法关系、-m 及不支持方法、重复用户、超限和中断均单测 |
@@ -57,7 +57,7 @@
 | subuid(5)、subgid(5) | 名称或数字标识、起始号、数量和多区间，分别核实文件或外部委派后端，避免与本地 UID 混用 |
 | faillog(5)、limits(5)、login.access(5)、porttime(5)、suauth(5) | 旧失败日志、资源限制、来源、时段、切换身份规则做迁移识别。逐个查是否被启用，禁止当作同名 PAM 策略自动转换 |
 
-**补查项。** 按 SRS §4.2 必须支持 UID/GID 的 MIN/MAX、SYS_UID_MIN/MAX、PASS_MAX_DAYS、PASS_MIN_DAYS、PASS_WARN_AGE、ENCRYPT_METHOD 含 SM3、SHA_CRYPT_MIN/MAX_ROUNDS、SM3_CRYPT_ROUNDS、UMASK、CREATE_HOME、USERGROUPS_ENAB。未知 login.defs 字段忽略并告警。/etc/default/useradd 单列 -D 可改的 HOME、EXPIRE、INACTIVE、GROUP、SHELL 和另读的 GROUPS、SKEL、LOG_INIT、CREATE_MAIL_SPOOL。login.defs(5) 为无 PAM login 另列 LASTLOG_UID_MAX，TCB_SYMLINK 和 TCB_SYMLINKS 拼写须核实。groupadd/groupmod 的 -U 说明提到未独立列出的 -N，均加原版探测，不能直接支持推定语法。
+**补查项。** 按 SRS §4.2 必须支持 UID/GID 的 MIN/MAX、SYS_UID_MIN/MAX、PASS_MAX_DAYS、PASS_MIN_DAYS、PASS_WARN_AGE、ENCRYPT_METHOD 含 SM3、SHA_CRYPT_MIN/MAX_ROUNDS、SM3_CRYPT_ROUNDS、UMASK、CREATE_HOME、USERGROUPS_ENAB。未知 login.defs 字段忽略并告警。/etc/default/useradd 单列 -D 可改的 HOME、EXPIRE、INACTIVE、GROUP、SHELL 和另读的 GROUPS、SKEL、LOG_INIT、CREATE_MAIL_SPOOL。login.defs(5) 为无 PAM login 另列 LASTLOG_UID_MAX，TCB_SYMLINK 和 TCB_SYMLINKS 拼写须核实。groupadd/groupmod 的 -U 说明提到未独立列出的 -N，无 PAM 原版 f13、m29、m39 均以 2 拒绝 -N。其他构建仍须复验。
 
 ## 项目专项验收矩阵
 

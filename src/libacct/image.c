@@ -113,8 +113,10 @@ static int supplementary(ac_change_kind kind)
     return kind == AC_USER_GROUPS || kind == AC_USER_APPEND_GROUPS || kind == AC_USER_REMOVE_GROUPS;
 }
 
-static ac_id_result group_selection(const ac_scratch *scratch, const ac_change *op)
+static ac_id_result check_selection(const ac_scratch *scratch, const ac_change *op)
 {
+    ac_kind table = op->kind == AC_GROUP_APPEND_MEMBERS ? AC_PASSWD : AC_GROUP;
+    size_t limit = table == AC_PASSWD ? AC_MEMBERS : AC_ROWS;
     ac_span list = op->value;
     if (!list.size && op->kind != AC_USER_GROUPS)
         return AC_ID_ARGUMENT;
@@ -126,19 +128,23 @@ static ac_id_result group_selection(const ac_scratch *scratch, const ac_change *
         while (end < list.size && list.data[end] != ',')
             ++end;
         ac_span key = {list.data + start, end - start};
-        if (++count > AC_ROWS || key.size > AC_ID_NAME_MAX)
+        if (++count > limit || key.size > AC_ID_NAME_MAX)
             return AC_ID_LIMIT;
         if (!ac_name_valid(key))
             return AC_ID_ARGUMENT;
         if (in_list((ac_span){list.data, start}, key))
             return AC_ID_DUPLICATE;
         size_t i = 0;
-        while (i < scratch->used[AC_GROUP] && !same(scratch->rows[AC_GROUP][i].name, key))
+        while (i < scratch->used[table] && !same(scratch->rows[table][i].name, key))
             ++i;
-        if (i == scratch->used[AC_GROUP])
+        if (i == scratch->used[table])
             return AC_ID_MISSING;
+        if (table == AC_PASSWD && (!scratch->rows[table][i].id || same(key, LITERAL("root"))))
+            return AC_ID_PROTECTED;
         start = end + 1;
     }
+    if (table == AC_PASSWD)
+        return AC_ID_OK;
     for (size_t i = 0; i < scratch->used[AC_GROUP]; ++i) {
         const ac_ref *row = &scratch->rows[AC_GROUP][i];
         if (op->kind != AC_USER_GROUPS && !in_list(list, row->name))
@@ -149,6 +155,30 @@ static ac_id_result group_selection(const ac_scratch *scratch, const ac_change *
     }
     /* A split group's physical line layout is deliberately not inferred.
      * The same policy applies with or without a companion gshadow. */
+    return AC_ID_OK;
+}
+
+/* Both tables have the same member set, but may have different orders.
+ * Keep the original bytes, then add each new name once in request order.
+ * All names have a unique passwd row. The complete merged row is checked
+ * again against AC_MEMBERS in index_source before the image can be used. */
+static ac_id_result append_members(ac_table *dest, ac_span field, ac_span list)
+{
+    if (write_bytes(dest, field))
+        return AC_ID_LIMIT;
+    int comma = field.size != 0;
+    for (size_t start = 0; start < list.size;) {
+        size_t end = start;
+        while (end < list.size && list.data[end] != ',')
+            ++end;
+        ac_span name = {list.data + start, end - start};
+        start = end + 1;
+        if (in_list(field, name))
+            continue;
+        if ((comma && write_bytes(dest, LITERAL(","))) || write_bytes(dest, name))
+            return AC_ID_LIMIT;
+        comma = 1;
+    }
     return AC_ID_OK;
 }
 
@@ -181,6 +211,11 @@ static ac_id_result emit(ac_table *dest, ac_kind kind, const ac_record *row, con
         int list = (kind == AC_GROUP && i == 3) || (kind == AC_GSHADOW && i >= 2);
         if (list && i == 3 && supplementary(op->kind)) {
             ac_id_result rc = adjust_groups(dest, kind, row, op);
+            if (rc)
+                return rc;
+        } else if (list && i == 3 && op->kind == AC_GROUP_APPEND_MEMBERS &&
+                   same(row->fields[0], op->name)) {
+            ac_id_result rc = append_members(dest, field, op->value);
             if (rc)
                 return rc;
         } else if (list && i == 3 &&
@@ -310,7 +345,7 @@ static ac_id_result validate(const ac_change *c)
             return AC_ID_ARGUMENT;
     } else if (c->kind != AC_USER_AGE && c->kind != AC_USER_COMMENT && !supplementary(c->kind) &&
                c->kind != AC_GROUP_MEMBERS && c->kind != AC_GROUP_ADMINS &&
-               (c->value.data || c->value.size))
+               c->kind != AC_GROUP_APPEND_MEMBERS && (c->value.data || c->value.size))
         return AC_ID_ARGUMENT;
     /* Validate each untrusted field before constructing a line. Never allow
      * a separator to turn a field update into a second record or column. */
@@ -447,7 +482,8 @@ static ac_id_result prepare_group(const ac_scratch *s, const ac_change *op, uint
             return AC_ID_DUPLICATE;
         if (same(r->name, op->name)) {
             if (*old_gid != UINT64_MAX &&
-                (op->kind == AC_GROUP_ADD_MEMBER || op->kind == AC_GROUP_REMOVE_MEMBER))
+                (op->kind == AC_GROUP_ADD_MEMBER || op->kind == AC_GROUP_REMOVE_MEMBER ||
+                 op->kind == AC_GROUP_APPEND_MEMBERS))
                 return AC_ID_CONFLICT;
             *old_gid = r->id;
         }
@@ -546,8 +582,8 @@ ac_id_result ac_image_rewrite(const ac_image *src, const ac_change *change, ac_i
         return AC_ID_INVALID;
     uint64_t old_gid = UINT64_MAX;
     rc = index_source(src, scratch);
-    if (!rc && supplementary(change->kind))
-        rc = group_selection(scratch, change);
+    if (!rc && (supplementary(change->kind) || change->kind == AC_GROUP_APPEND_MEMBERS))
+        rc = check_selection(scratch, change);
     if (!rc && group_op(change->kind))
         rc = prepare_group(scratch, change, &old_gid);
     memset(scratch, 0, sizeof(*scratch));

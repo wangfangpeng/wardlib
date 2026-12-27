@@ -61,9 +61,10 @@ static const struct {
     {"groupadd",
      "HOST usage\n"
      "  groupadd [-r] [-K PAIR] [-g GID] [-U USERS] GROUP\n"
-     "  groupadd -f [-g GID] GROUP\n"
+     "  groupadd -f [-K PAIR] [-g GID] [-U USERS] GROUP\n"
      "  -f, --force               Accept an existing ordinary group unchanged or\n"
      "                            reselect an occupied GID. Separate permission required.\n"
+     "  With -f, -U sets members only for a new group. No -r with -f.\n"
      "  Omitting -g or using -f, -K or -r requires a trusted creation profile.\n"
      "  -K, --key PAIR            Narrow GID_MIN or GID_MAX with KEY=VALUE. No -r.\n"
      "  Requires separate profile permission. Use -K once per key.\n"
@@ -72,6 +73,8 @@ static const struct {
      "  -U, --users USERS         List members separated by commas.\n" HELP},
     {"groupmod", "HOST usage\n"
                  "  groupmod OPTIONS GROUP\n"
+                 "  Append requires an ordinary, nonnumeric group name.\n"
+                 "  -a, --append              Append instead of replacing with nonempty -U.\n"
                  "  -g, --gid GID             Change the numeric group ID.\n"
                  "  -n, --new-name GROUP      Rename the group.\n"
                  "  -U, --users USERS         Replace the member list.\n" HELP},
