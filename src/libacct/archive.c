@@ -1,4 +1,5 @@
 #include "archive.h"
+#include "archive_peer_internal.h"
 #include "archive_codec.h"
 #include "archive_failcmd.h"
 #include "archive_seal.h"
@@ -16,6 +17,7 @@
  * or forgery. The authenticated device backend remains a separate gate. */
 typedef struct acct_archive {
     ac_storage_guard guard;
+    ac_peer_binding peer;
     ac_checkpoint_file file;
     uint64_t sequence, operation_id;
     unsigned char pair[2 * AC_ARCHIVE_FRAME];
@@ -25,6 +27,11 @@ typedef struct acct_archive {
 } archive;
 static const char *const names[][2] = {{".archive-0", ".archive-0.copy"},
                                        {".archive-1", ".archive-1.copy"}};
+
+ac_peer_binding *ac_archive_companion(acct_domain *d)
+{
+    return &d->archive->peer;
+}
 
 const ac_storage_guard *ac_archive_guard(const acct_domain *d)
 {
@@ -279,7 +286,9 @@ static acct_rc detach(acct_domain *d)
     archive *a = d->archive;
     if (!ac_storage_owned(&a->guard))
         return ACCT_DENIED;
-    int failed = a->file.fd >= 0 && close(a->file.fd);
+    int failed = a->peer.attached && ac_storage_detach(&a->guard, &a->peer.guard);
+    if (a->file.fd >= 0 && close(a->file.fd))
+        failed = 1;
     if (ac_storage_release(&a->guard))
         failed = 1;
     ward_block_t block = {a, sizeof(*a)};

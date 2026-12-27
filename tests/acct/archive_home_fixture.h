@@ -128,13 +128,8 @@ static ac_home_rc home_step(home_case *f, acct_id id, ac_home_report *report)
     return acct_archive_home_step(f->d, id, &access, report);
 }
 
-static int home_suite(int (*run)(int root))
+static int home_dispose_fixture(int root)
 {
-    char path[] = "acct-archive-home-XXXXXX";
-    WARD_CHECK(mkdtemp(path));
-    int root = open(path, DIR_FLAGS);
-    WARD_CHECK(root >= 0 && !mkdirat(root, "offline-fixture", 0700));
-    WARD_CHECK(!run(root));
     int dir = openat(root, "offline-fixture", DIR_FLAGS);
     WARD_CHECK(dir >= 0);
     const char *const trees[] = {"skel", ".home-stage", "home"};
@@ -166,6 +161,17 @@ static int home_suite(int (*run)(int root))
         for (unsigned file = 0; file < AC_SIDECARS; file++)
             WARD_CHECK(!unlinkat(dir, ac_sidecar(k, file), 0) || errno == ENOENT);
     WARD_CHECK(!close(dir) && !unlinkat(root, "offline-fixture", AT_REMOVEDIR));
+    return 0;
+}
+
+static int home_suite(int (*run)(int root))
+{
+    char path[] = "acct-archive-home-XXXXXX";
+    WARD_CHECK(mkdtemp(path));
+    int root = open(path, DIR_FLAGS);
+    WARD_CHECK(root >= 0 && !mkdirat(root, "offline-fixture", 0700));
+    WARD_CHECK(!run(root));
+    WARD_CHECK(!home_dispose_fixture(root));
     WARD_CHECK(!close(root) && !rmdir(path));
     return 0;
 }

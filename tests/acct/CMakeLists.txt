@@ -112,13 +112,16 @@ if(WARD_DEV02_PREVIEW)
     foreach(name IN ITEMS archive_home archive_home_vectors archive_release archive_release_restart archive_lifecycle archive_lifecycle_vectors archive_retire archive_compensate)
         acct_model_test(${name} ${archive_home_core} "${model}/archive_delivery.c")
     endforeach()
+    foreach(name IN ITEMS archive_peer archive_peer_restart)
+        acct_model_test(${name} ${archive_home_core} "${model}/archive_delivery.c" "${model}/archive_peer.c")
+    endforeach()
     acct_model_test(storage "${model}/storage.c")
     acct_model_test(journal "${model}/journal.c" "${model}/transaction.c" "${model}/storage.c")
     acct_model_test(home_stage "${model}/home_stage.c" "${model}/storage.c")
     acct_model_test(home_gate "${model}/home_gate.c" "${model}/home.c" "${model}/home_stage.c"
         "${model}/storage.c" "${model}/journal.c" "${model}/transaction.c" "${model}/home_plan.c"
         "${model}/command.c" "${model}/defaults.c" "${model}/user_defaults.c")
-    foreach(name IN ITEMS storage journal home_stage home_gate archive archive_dispatch archive_restart archive_ledger archive_failcmd archive_home archive_home_restart archive_home_vectors archive_release archive_release_restart archive_lifecycle archive_lifecycle_vectors archive_lifecycle_restart archive_retire archive_retire_restart archive_compensate archive_compensate_restart)
+    foreach(name IN ITEMS storage journal home_stage home_gate archive archive_dispatch archive_restart archive_ledger archive_failcmd archive_home archive_home_restart archive_home_vectors archive_release archive_release_restart archive_lifecycle archive_lifecycle_vectors archive_lifecycle_restart archive_retire archive_retire_restart archive_compensate archive_compensate_restart archive_peer archive_peer_restart)
         target_link_libraries(acct_${name} PRIVATE dev02_common dev01_common Threads::Threads)
         set_tests_properties(acct.${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
         if(APPLE)
@@ -187,6 +190,9 @@ set(acct_sources "${model}/verify.c" "${model}/domain_internal.h" "${model}/doma
     "${model}/batch_failure.h" "${model}/batch_failure.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_delivery_fault.h"
     "${model}/archive_seal.h" "${model}/archive_seal.c" "${model}/home_tree.h"
+    "${model}/archive_peer.h" "${model}/archive_peer_internal.h" "${model}/archive_peer.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/archive_peer_fixture.h" "${CMAKE_CURRENT_SOURCE_DIR}/archive_peer_restart.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/archive_peer.c"
     "${model}/archive_compensate.h" "${model}/archive_compensate.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_compensate.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_compensate_fault.h" "${CMAKE_CURRENT_SOURCE_DIR}/archive_compensate_restart.c"
     "${model}/archive_retire.h" "${model}/archive_retire.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_retire.c"

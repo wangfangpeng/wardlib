@@ -193,8 +193,8 @@ int ac_checkpoint_pinned(ac_checkpoint_file file)
     const char *name = file.archive ? AC_ARCHIVE_NAME : leaf;
     off_t size = file.archive ? 2 * AC_ARCHIVE_FRAME : BYTES;
     struct stat actual, named;
-    return !ac_storage_revalidate(guard, AC_STORAGE_A) && !fstat(file.fd, &actual) &&
-           !fstatat(guard->dir.fd, name, &named, AT_SYMLINK_NOFOLLOW) &&
+    return ac_storage_owned(guard) && !ac_storage_revalidate(guard, AC_STORAGE_A) &&
+           !fstat(file.fd, &actual) && !fstatat(guard->dir.fd, name, &named, AT_SYMLINK_NOFOLLOW) &&
            actual.st_dev == guard->device && S_ISREG(actual.st_mode) &&
            (actual.st_mode & 07777) == 0600 && actual.st_uid == guard->dir.owner &&
            actual.st_nlink == 1 && actual.st_size == size && actual.st_dev == named.st_dev &&

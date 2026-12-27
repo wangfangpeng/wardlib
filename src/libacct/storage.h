@@ -38,6 +38,14 @@ int ac_storage_owned(const ac_storage_guard *guard);
  * is sufficient for release but never for reading or publishing evidence. */
 ward_err_t ac_storage_revalidate(const ac_storage_guard *guard, ac_storage_key key);
 ward_err_t ac_storage_release(ac_storage_guard *guard);
+
+/* One subordinate, already identified pair of directory descriptors.
+ * Never a second writer or an independent account storage capability.
+ * Its acquisition and release do not alter the primary signal mask. */
+ward_err_t ac_storage_attach(const ac_storage_guard *primary, int parent, int child_fd,
+                             ac_storage_guard *peer);
+ward_err_t ac_storage_peer_revalidate(const ac_storage_guard *peer);
+ward_err_t ac_storage_detach(const ac_storage_guard *primary, ac_storage_guard *peer);
 ward_err_t ac_storage_read(const ac_storage_guard *guard, ac_storage_key key,
                            ac_storage_value *out);
 

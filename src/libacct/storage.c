@@ -13,7 +13,7 @@ static const char *const files[][4] = {
     {"beta.dat", "beta.copy", ".beta.stage", ".beta.copy.stage"}};
 enum { LOCKS = 2 + AC_STORAGE_COUNT, RECORD_SIZE = 32, STAGE = 2 };
 static pthread_mutex_t writer = PTHREAD_MUTEX_INITIALIZER;
-static _Thread_local ac_storage_guard *held;
+static _Thread_local ac_storage_guard *held, *attached;
 
 static ward_err_t io_error(void)
 {
@@ -87,7 +87,7 @@ static ward_err_t acquire_lock(ac_storage_guard *g, size_t i)
     return verify_lock(g, i);
 }
 
-static ward_err_t unwind(ac_storage_guard *g, ward_err_t rc)
+static ward_err_t close_files(ac_storage_guard *g, ward_err_t rc)
 {
     for (size_t i = LOCKS; i > 0; --i)
         if (g->locks[i - 1] >= 0 && close(g->locks[i - 1]) && !rc)
@@ -96,6 +96,12 @@ static ward_err_t unwind(ac_storage_guard *g, ward_err_t rc)
         rc = WARD_IO;
     if (g->parent >= 0 && close(g->parent) && !rc)
         rc = WARD_IO;
+    return rc;
+}
+
+static ward_err_t unwind(ac_storage_guard *g, ward_err_t rc)
+{
+    rc = close_files(g, rc);
     int cancel = g->saved_cancel;
     sigset_t mask = g->saved_mask;
     held = NULL;
@@ -164,7 +170,21 @@ ward_err_t ac_storage_release(ac_storage_guard *g)
 {
     if (!ac_storage_owned(g))
         return WARD_INVALID;
+    if (attached)
+        return WARD_BUSY;
     return unwind(g, WARD_OK);
+}
+
+static ward_err_t verify_selected(const ac_storage_guard *g)
+{
+    dev_t device = 0;
+    ward_err_t rc = verify_root(g, &device);
+    if (!rc && g->device != device)
+        return WARD_TRUST;
+    for (size_t i = 0; i < LOCKS && !rc; ++i)
+        if (i < 2 || (g->keys & (1u << (i - 2))))
+            rc = verify_lock(g, i);
+    return rc;
 }
 
 ward_err_t ac_storage_revalidate(const ac_storage_guard *g, ac_storage_key key)
@@ -172,13 +192,88 @@ ward_err_t ac_storage_revalidate(const ac_storage_guard *g, ac_storage_key key)
     if (!ac_storage_owned(g) || (unsigned)key >= AC_STORAGE_COUNT ||
         !(g->keys & (1u << (unsigned)key)))
         return WARD_INVALID;
-    dev_t device;
-    ward_err_t rc = verify_root(g, &device);
-    if (!rc && g->device != device)
+    return verify_selected(g);
+}
+
+ward_err_t ac_storage_peer_revalidate(const ac_storage_guard *peer)
+{
+    if (!peer || peer != attached || peer->pid != getpid() || !ac_storage_owned(held))
+        return WARD_INVALID;
+    ward_err_t rc = verify_selected(held);
+    return rc ? rc : verify_selected(peer);
+}
+
+/* POSIX record locks belong to the process. Even closing a second fd for
+ * the same inode could release a primary lock. Reject all cross-root and
+ * named lock aliases before opening the first auxiliary lock file. */
+static int disjoint(const ac_storage_guard *primary, const ac_storage_guard *peer)
+{
+    struct stat a[2], b[2];
+    if (fstat(primary->parent, &a[0]) || fstat(primary->dir.fd, &a[1]) ||
+        fstat(peer->parent, &b[0]) || fstat(peer->dir.fd, &b[1]) || same_object(&b[0], &b[1]))
+        return 0;
+    for (size_t i = 0; i < 2; i++)
+        for (size_t j = 0; j < 2; j++)
+            if (same_object(&a[i], &b[j]))
+                return 0;
+    for (size_t i = 0; i < LOCKS; i++) {
+        struct stat named;
+        if (fstatat(peer->dir.fd, locks[i], &named, AT_SYMLINK_NOFOLLOW)) {
+            if (errno != ENOENT)
+                return 0;
+            continue;
+        }
+        if (!private_file(&named) || named.st_dev != peer->device || named.st_size)
+            return 0;
+        for (size_t j = 0; j < LOCKS; j++) {
+            struct stat original;
+            if (fstat(primary->locks[j], &original) || same_object(&original, &named))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+ward_err_t ac_storage_attach(const ac_storage_guard *primary, int parent, int child_fd,
+                             ac_storage_guard *peer)
+{
+    if (!ac_storage_owned(primary) || !peer || peer == primary || parent < 0 || child_fd < 0)
+        return WARD_INVALID;
+    if (attached)
+        return WARD_BUSY;
+    if (ac_storage_revalidate(primary, AC_STORAGE_A) ||
+        ac_storage_revalidate(primary, AC_STORAGE_B))
         return WARD_TRUST;
-    for (size_t i = 0; i < LOCKS && !rc; ++i)
-        if (i < 2 || (g->keys & (1u << (i - 2))))
-            rc = verify_lock(g, i);
+    const int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+    ac_storage_guard g = {
+        .dir = {-1, geteuid()}, .parent = -1, .keys = primary->keys, .pid = getpid()};
+    for (size_t i = 0; i < LOCKS; i++)
+        g.locks[i] = -1;
+    g.parent = openat(parent, ".", flags);
+    if (g.parent < 0)
+        return io_error();
+    g.dir.fd = openat(child_fd, ".", flags);
+    if (g.dir.fd < 0)
+        return close_files(&g, io_error());
+    ward_err_t rc = verify_root(&g, &g.device);
+    if (!rc && !disjoint(primary, &g))
+        rc = WARD_TRUST;
+    for (size_t i = 0; i < LOCKS && !rc; i++)
+        rc = acquire_lock(&g, i);
+    if (rc)
+        return close_files(&g, rc);
+    *peer = g;
+    attached = peer;
+    return WARD_OK;
+}
+
+ward_err_t ac_storage_detach(const ac_storage_guard *primary, ac_storage_guard *peer)
+{
+    if (!ac_storage_owned(primary) || !peer || attached != peer)
+        return WARD_INVALID;
+    ward_err_t rc = close_files(peer, WARD_OK);
+    attached = NULL;
+    *peer = (ac_storage_guard){0};
     return rc;
 }
 
