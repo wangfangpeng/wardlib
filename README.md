@@ -14,6 +14,8 @@
 
 ## 开发与验证
 
+**2026-12-27　[libacct 宿主验证](docs/development/reviews/acct-host.md) · [分批交付](docs/development/reviews/acct-evidence.md) · [AC-00 产品输入](docs/development/templates/libacct-input.md)**　01～03 已选 A。宿主模型默认关闭，设备验证和团队会签继续按[准入登记表](docs/development/templates/libacct-entry.csv)跟踪。
+
 **2026-12-26　[libacct 规格和设计](./docs/design/libacct/) · [开发计划](./docs/development/libacct-plan.md) · [阶段一兼容复测](./docs/development/reviews/libacct-review.md)**　已开展设计和离线验证。产品验收与阶段二正式启动按 SRS 门禁办理。
 
 **2026-12-21　[阶段一功能验收报告与测试明细](./docs/development/reviews/phase1-acceptance/)**　基线 `50a7e1b` 的宿主功能回归通过，正式产品验收暂缓。
@@ -26,7 +28,7 @@
 
 | 宿主预览开关 | 实现与验证 |
 | --- | --- |
-| `-DWARD_ACCT_MODEL=ON` | [账号层四表与恢复](./docs/development/reviews/libacct-review.md) · [稳定身份和代次](./docs/development/reviews/acct-pre02.md)，仅 HOST 测试，独立开关 |
+| `-DWARD_ACCT_MODEL=ON` | [libacct 宿主开发与验证](./docs/development/reviews/acct-host.md) · [PRE-02](./docs/development/reviews/acct-pre02.md)。独立开关，叠加 DEV-02 验证本地存储，叠加 DEV-06 联测原生检查及批次，限定 HOST |
 | `-DWARD_DEV03_PREVIEW=ON` | [DEV-03 原生策略与快照](./docs/development/reviews/dev-03.md) |
 | `-DWARD_DEV04_PREVIEW=ON` | [DEV-04 字符与基础规则](./docs/development/reviews/dev-04.md) |
 | `-DWARD_DEV05_PREVIEW=ON` | [DEV-05 词库与编译工具](./docs/development/reviews/dev-05.md) |

@@ -1,0 +1,659 @@
+#include "dispatch.h"
+#include "usage.h"
+#include "domain_internal.h"
+#include "ward_common.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+_Static_assert(AC_EDIT_BOUND < 32, "one mask bit per edit");
+_Static_assert(AC_TOOL_BOUND < 32, "one mask bit per tool");
+_Static_assert(AC_TOOL_PWCK > AC_TOOL_GPASSWD && AC_TOOL_PWCK < 32,
+               "first non-editing tool must be inside the mask");
+
+/* Freeze only accepted fields before invoking the monitor or a callback.
+ * Unsupported options cannot introduce credentials into the working copy. */
+static acct_rc pin(ac_cmd_request *r, const ac_cmd_binding *binding, ward_block_t *storage)
+{
+    if (!r->target.size)
+        return ACCT_OK;
+    size_t n = r->target.size;
+    if (binding->base)
+        n += r->target.size + 1; /* name is bounded to AC_ID_NAME_MAX */
+    for (size_t i = 0; i < r->count; ++i) {
+        if (r->changes[i].value.size > AC_LINE_BYTES - n)
+            return ACCT_LIMIT;
+        n += r->changes[i].value.size;
+    }
+    char *data = malloc(n);
+    if (!data)
+        return ACCT_LIMIT;
+    *storage = (ward_block_t){.data = data, .capacity = n};
+    memcpy(data, r->target.data, r->target.size);
+    r->target.data = data;
+    data += r->target.size;
+    for (size_t i = 0; i < r->count; ++i) {
+        ac_change *c = &r->changes[i];
+        c->name = r->target;
+        if (c->value.size) {
+            memcpy(data, c->value.data, c->value.size);
+            c->value.data = data;
+            data += c->value.size;
+            if (binding->base && c->kind == AC_USER_HOME) {
+                *data++ = '/';
+                memcpy(data, r->target.data, r->target.size);
+                data += r->target.size;
+                c->value.size += 1 + r->target.size;
+            }
+        } else {
+            c->value.data = NULL;
+        }
+    }
+    return ACCT_OK;
+}
+
+static void unpin(ward_block_t *storage)
+{
+    if (storage->data && ward_free_zero(storage) != WARD_OK) {
+        volatile unsigned char *p = storage->data;
+        for (size_t i = 0; i < storage->capacity; ++i)
+            p[i] = 0;
+        free(storage->data);
+    }
+}
+
+static int valid_masks(const ac_dispatch_profile *p)
+{
+    uint32_t known = (UINT32_C(1) << AC_EDIT_BOUND) - 2u;
+    uint32_t tools = (UINT32_C(1) << AC_TOOL_PWCK) - 1u;
+    uint32_t sorts = (UINT32_C(1) << AC_TOOL_PWCK) | (UINT32_C(1) << AC_TOOL_GRPCK);
+    if ((p->sort_tools & sorts) != p->sort_tools)
+        return 0;
+    return !(p->edit_tools & ~tools) && !((p->edit_mask | p->side_effect_mask) & ~known);
+}
+
+static acct_rc allow_edits(const ac_dispatch_profile *p, const ac_cmd_request *r)
+{
+    if (r->sort) {
+        if ((r->tool != AC_TOOL_PWCK && r->tool != AC_TOOL_GRPCK) || r->count)
+            return ACCT_INVALID;
+        return p->deliver && (p->sort_tools & (UINT32_C(1) << r->tool)) ? ACCT_OK
+                                                                        : ACCT_UNSUPPORTED;
+    }
+    if (!r->count || r->count > ACCT_BATCH_MAX || (unsigned)r->tool >= AC_TOOL_PWCK)
+        return ACCT_INVALID;
+    if (!p->deliver || !(p->edit_tools & (UINT32_C(1) << (unsigned)r->tool)))
+        return ACCT_UNSUPPORTED;
+    for (size_t i = 0; i < r->count; ++i) {
+        if (r->changes[i].kind <= AC_CHANGE_NONE || r->changes[i].kind >= AC_EDIT_BOUND)
+            return ACCT_INVALID;
+        uint32_t bit = UINT32_C(1) << (unsigned)r->changes[i].kind;
+        if (!(p->edit_mask & bit) || (p->side_effect_mask & bit))
+            return ACCT_UNSUPPORTED;
+    }
+    return ACCT_OK;
+}
+
+static int terminal(const ac_tx_result *r)
+{
+    return r->outcome == AC_TX_NEW || r->outcome == AC_TX_OLD;
+}
+
+acct_rc ac_dispatch_lookup(const ac_dispatch_profile *p, acct_id id, ac_dispatch_result *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_dispatch_result){0};
+    if (!p || !p->domain || !id.number.number || !id.request)
+        return ACCT_INVALID;
+    ac_tx_result result = {0};
+    acct_rc rc = acct_lookup(p->domain, id, &result);
+    if (rc)
+        return rc;
+    out->kind = AC_CMD_EDIT;
+    out->id = id;
+    out->receipt = result;
+    return terminal(&result) ? ACCT_OK : ACCT_UNKNOWN;
+}
+
+/* A failed apply may already have committed. Never issue another operation.
+ * Cancel only a reservation known to be unused, under the original binding. */
+static acct_rc reconcile(acct_domain *d, int attempted, acct_rc cause, ac_dispatch_result *out)
+{
+    out->cause = cause;
+    ac_tx_result result = {0};
+    acct_rc rc = acct_lookup(d, out->id, &result);
+    if (!rc && result.outcome == AC_TX_RESERVED &&
+        (!attempted || cause == ACCT_CONFLICT || cause == ACCT_LIMIT || cause == ACCT_DENIED)) {
+        rc = acct_cancel_op(d, out->id, &result);
+        if (rc)
+            rc = acct_lookup(d, out->id, &result);
+    }
+    if (rc)
+        return ACCT_UNKNOWN;
+    out->receipt = result;
+    if (!terminal(&result))
+        return ACCT_UNKNOWN;
+    if (result.outcome == AC_TX_NEW)
+        return attempted ? ACCT_OK : ACCT_CONFLICT;
+    return cause ? cause : ACCT_CONFLICT;
+}
+
+static ac_span number_text(uint64_t n, char storage[20])
+{
+    size_t at = 20;
+    do {
+        storage[--at] = (char)('0' + n % 10);
+        n /= 10;
+    } while (n);
+    return (ac_span){storage + at, 20 - at};
+}
+
+static acct_rc resolve_group(const ac_scratch *index, const ac_cmd_binding *binding,
+                             const ac_creation_policy *cfg, uint32_t default_group, uint64_t *gid)
+{
+    if (binding->default_group && !default_group)
+        return ACCT_UNSUPPORTED;
+    uint64_t wanted = binding->default_group ? default_group : *gid;
+    if (!binding->length) {
+        char digits[20];
+        ac_span token = number_text(wanted, digits);
+        for (size_t i = 0; i < index->used[AC_GROUP]; ++i) {
+            const ac_ref *ref = &index->rows[AC_GROUP][i];
+            if (ref->name.size == token.size && !memcmp(ref->name.data, token.data, token.size) &&
+                ref->id != wanted)
+                return ACCT_CONFLICT;
+        }
+    }
+    for (size_t i = 0; i < index->used[AC_GROUP]; ++i) {
+        const ac_ref *ref = &index->rows[AC_GROUP][i];
+        if (binding->length ? (binding->length == ref->name.size &&
+                               !memcmp(binding->group, ref->name.data, binding->length))
+                            : ref->id == wanted) {
+            if (ref->id > cfg->ceiling)
+                return ACCT_LIMIT;
+            *gid = ref->id;
+            return ACCT_OK;
+        }
+    }
+    return ACCT_NOT_FOUND;
+}
+
+static acct_rc allocate_id(const ac_creation_policy *cfg, const ac_scratch *index,
+                           const ac_cmd_binding *binding, ac_change *change)
+{
+    int user = change->kind == AC_USER_CREATE;
+    ac_alloc_request spec = {.table = user ? AC_PASSWD : AC_GROUP,
+                             .system = (unsigned)binding->system,
+                             .mode = binding->next ? AC_ALLOC_NEXT : AC_ALLOC_EXACT,
+                             .candidate = binding->next ? 0 : (uint32_t)change->id,
+                             .reserved = user ? cfg->uids : cfg->gids,
+                             .reserved_count = user ? cfg->uid_count : cfg->gid_count,
+                             .id_ceiling = cfg->ceiling,
+                             .row_limit = cfg->row_limit,
+                             .probe_limit = cfg->probe_limit};
+    uint32_t id;
+    switch (ac_defaults_allocate(&cfg->login, index, &spec, &id)) {
+    case AC_DEF_OK:
+        change->id = id;
+        return ACCT_OK;
+    case AC_DEF_IN_USE:
+    case AC_DEF_RESERVED:
+        return ACCT_CONFLICT;
+    case AC_DEF_LIMIT:
+    case AC_DEF_EXHAUSTED:
+        return ACCT_LIMIT;
+    case AC_DEF_RANGE:
+        return ACCT_DENIED;
+    default:
+        return ACCT_UNSUPPORTED;
+    }
+}
+
+static int named(const ac_ref *ref, ac_span target)
+{
+    return ref->name.size == target.size && !memcmp(ref->name.data, target.data, target.size);
+}
+
+/* Only a unique, otherwise unused matching primary group is eligible.
+ * A split group, unrelated primary, other administrator or member survives. */
+static acct_rc private_group_drop(const ac_dispatch_profile *p, const ac_scratch *index,
+                                  ac_cmd_request *r)
+{
+    size_t pos = 0;
+    while (pos < index->used[AC_PASSWD] && !named(&index->rows[AC_PASSWD][pos], r->target))
+        ++pos;
+    if (pos == index->used[AC_PASSWD])
+        return ACCT_NOT_FOUND;
+    uint64_t gid = index->rows[AC_PASSWD][pos].primary;
+    uint64_t own = UINT64_C(1) << pos;
+    for (size_t i = 0; i < index->used[AC_PASSWD]; ++i)
+        if (i != pos && index->rows[AC_PASSWD][i].primary == gid)
+            return ACCT_OK;
+    size_t matches = 0;
+    for (size_t i = 0; i < index->used[AC_GROUP]; ++i) {
+        const ac_ref *group = &index->rows[AC_GROUP][i];
+        if (group->id == gid && named(group, r->target)) {
+            if ((group->member_bits | own) != own)
+                return ACCT_OK;
+            ++matches;
+        }
+    }
+    if (matches != 1 || !gid)
+        return ACCT_OK;
+    for (size_t i = 0; i < index->used[AC_GSHADOW]; ++i) {
+        const ac_ref *group = &index->rows[AC_GSHADOW][i];
+        if (named(group, r->target) && (group->admin_bits | own) != own)
+            return ACCT_OK;
+    }
+    if (!(p->edit_tools & (UINT32_C(1) << AC_TOOL_GROUPDEL)))
+        return ACCT_UNSUPPORTED;
+    r->changes[r->count++] = (ac_change){.kind = AC_GROUP_DROP, .name = r->target};
+    return allow_edits(p, r);
+}
+
+typedef struct {
+    char file[AC_LINE_BYTES], home[AC_LINE_BYTES], groups[AC_LINE_BYTES];
+} ac_create_buffer;
+
+static int specified(const ac_cmd_request *r, ac_change_kind kind, unsigned field)
+{
+    for (size_t i = 0; i < r->count; ++i)
+        if (r->changes[i].kind == kind && r->changes[i].field == field)
+            return 1;
+    return 0;
+}
+
+/* Work exclusively on the per-call copy. Retain the original profile and
+ * the independent range used for an implicit group. */
+static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b,
+                                const ac_cmd_request *r)
+{
+    if (b->no_log_init) {
+        if (cfg->allow_no_log_init != 1)
+            return ACCT_DENIED;
+        if (!cfg->user_source)
+            return ACCT_UNSUPPORTED;
+    }
+    if (!b->range_min && !b->range_max)
+        return ACCT_OK;
+    if (cfg->allow_narrow != 1)
+        return ACCT_DENIED;
+    ac_def_key first = r->tool == AC_TOOL_USERADD ? AC_DEF_UID_MIN : AC_DEF_GID_MIN;
+    ac_def_value *range = &cfg->login.values[first];
+    if (range[0].origin != AC_DEF_LOGIN || range[1].origin != AC_DEF_LOGIN)
+        return ACCT_UNSUPPORTED;
+    uint64_t lo = range[0].value, hi = range[1].value;
+    if (!lo || lo > hi || hi >= UINT32_MAX || hi > cfg->ceiling)
+        return ACCT_DENIED;
+    uint64_t min = b->range_min ? b->range_min : lo;
+    uint64_t max = b->range_max ? b->range_max : hi;
+    if (min < lo || max > hi || min > max)
+        return ACCT_DENIED;
+    if (!b->next && (r->changes[0].id < min || r->changes[0].id > max))
+        return ACCT_DENIED;
+    if (b->range_min)
+        range[0] = (ac_def_value){min, 0, AC_DEF_COMMAND};
+    if (b->range_max)
+        range[1] = (ac_def_value){max, 0, AC_DEF_COMMAND};
+    return ACCT_OK;
+}
+
+/* Check facts available without a view before allocating an operation
+ * number. File-derived and membership-dependent edits are checked again
+ * once the owner and all implicit effects can be resolved. */
+static acct_rc creation_inputs(const ac_dispatch_profile *p, const ac_cmd_binding *b,
+                               const ac_cmd_request *r)
+{
+    const ac_creation_policy *cfg = p->creation;
+    if (!cfg)
+        return ACCT_OK;
+    int creating = r->tool == AC_TOOL_USERADD;
+    if (!creating && r->tool != AC_TOOL_GROUPADD && r->tool != AC_TOOL_USERDEL &&
+        !specified(r, AC_USER_PRIMARY, 0))
+        return ACCT_OK;
+    if (!cfg->login.source)
+        return ACCT_UNSUPPORTED;
+    if (!cfg->grant)
+        return ACCT_DENIED;
+    if (!creating)
+        return ACCT_OK;
+    if (cfg->mail_default > AC_UD_MAIL_YES)
+        return ACCT_INVALID;
+    if (!b->no_home && !b->system && cfg->login.values[AC_DEF_CREATE_HOME].value)
+        return ACCT_UNSUPPORTED;
+    uint32_t required = 0;
+    if (b->own_group)
+        required |= UINT32_C(1) << AC_GROUP_CREATE;
+    if (!b->system) {
+        required |= UINT32_C(1) << AC_USER_AGE;
+        for (unsigned i = 0; i < 3; ++i) {
+            ac_def_value val = cfg->login.values[AC_DEF_PASS_MIN + i];
+            if (!val.origin || val.value > INT64_MAX)
+                return ACCT_INVALID;
+        }
+    }
+    if (cfg->user_source)
+        required |= UINT32_C(1) << AC_USER_HOME;
+    return (p->edit_mask & required) == required && !(p->side_effect_mask & required)
+               ? ACCT_OK
+               : ACCT_UNSUPPORTED;
+}
+
+/* Expand defaults only on the same pinned group index used for allocation.
+ * Configuration is below explicit options and never grants write access. */
+static acct_rc user_values(const ac_creation_policy *cfg, const ac_scratch *index,
+                           const ac_cmd_binding *binding, ac_cmd_request *r,
+                           ac_create_buffer *buffer, uint32_t *default_group)
+{
+    ac_user_source source = {.file = {buffer->file, cfg->file.size},
+                             .source = cfg->user_source,
+                             .login = &cfg->login,
+                             .index = index,
+                             .mail_default = (ac_user_mail)cfg->mail_default};
+    ac_user_defaults values;
+    ac_def_rc status = ac_user_defaults_read(&source, &values, NULL);
+    if (status == AC_DEF_ARGUMENT)
+        return ACCT_INVALID;
+    if (status == AC_DEF_CONFLICT || status == AC_DEF_DUPLICATE)
+        return ACCT_CONFLICT;
+    if (status == AC_DEF_MISSING || status == AC_DEF_UNSUPPORTED)
+        return ACCT_UNSUPPORTED;
+    if (status)
+        return status == AC_DEF_LIMIT ? ACCT_LIMIT : ACCT_FORMAT;
+    if ((values.log_init && !binding->no_log_init) || values.create_mail)
+        return ACCT_UNSUPPORTED;
+    /* A zero primary GID must always be an explicit selection. */
+    if (binding->default_group && !binding->own_group && !values.group)
+        return ACCT_DENIED;
+    *default_group = values.group;
+    if (r->count > ACCT_BATCH_MAX - 5)
+        return ACCT_LIMIT;
+    if (!specified(r, AC_USER_HOME, 0)) {
+        ac_span base = values.values[AC_UD_HOME];
+        if (base.size >= sizeof(buffer->home) - r->target.size)
+            return ACCT_LIMIT;
+        memcpy(buffer->home, base.data, base.size);
+        buffer->home[base.size] = '/';
+        memcpy(buffer->home + base.size + 1, r->target.data, r->target.size);
+        r->changes[r->count++] =
+            (ac_change){.kind = AC_USER_HOME,
+                        .name = r->target,
+                        .value = {buffer->home, base.size + 1 + r->target.size}};
+    }
+    ac_span shell = values.values[AC_UD_SHELL];
+    if (shell.size && !specified(r, AC_USER_SHELL, 0))
+        r->changes[r->count++] =
+            (ac_change){.kind = AC_USER_SHELL, .name = r->target, .value = shell};
+    if (values.group_count && !specified(r, AC_USER_GROUPS, 0)) {
+        size_t written = 0;
+        for (size_t i = 0; i < values.group_count; ++i) {
+            size_t k = 0;
+            while (k < index->used[AC_GROUP] && index->rows[AC_GROUP][k].id != values.groups[i])
+                ++k;
+            if (k == index->used[AC_GROUP])
+                return ACCT_CONFLICT;
+            ac_span name = index->rows[AC_GROUP][k].name;
+            for (size_t j = k + 1; j < index->used[AC_GROUP]; ++j) {
+                const ac_ref *row = &index->rows[AC_GROUP][j];
+                if (row->id == values.groups[i] && !named(row, name))
+                    return ACCT_CONFLICT;
+            }
+            if (name.size + (i != 0) > sizeof(buffer->groups) - written)
+                return ACCT_LIMIT;
+            if (i)
+                buffer->groups[written++] = ',';
+            memcpy(buffer->groups + written, name.data, name.size);
+            written += name.size;
+        }
+        r->changes[r->count++] = (ac_change){
+            .kind = AC_USER_GROUPS, .name = r->target, .value = {buffer->groups, written}};
+    }
+    if (binding->system)
+        return ACCT_OK;
+    if (values.inactive >= 0 && !specified(r, AC_USER_AGE, 7))
+        r->changes[r->count++] = (ac_change){.kind = AC_USER_AGE,
+                                             .name = r->target,
+                                             .field = 7,
+                                             .value = values.values[AC_UD_INACTIVE]};
+    if (values.values[AC_UD_EXPIRE].size && !specified(r, AC_USER_AGE, 8))
+        return ac_cmd_add_expiry(r, values.values[AC_UD_EXPIRE]);
+    return ACCT_OK;
+}
+
+/* All edits, including implicit ages, pass through the same operation and
+ * change masks. The domain rejects stale epochs and grants during prepare
+ * and apply, so no candidate can survive a competing creation. */
+static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
+                         const ac_cmd_binding *binding, ac_cmd_request *r, char ages[3][20],
+                         ac_create_buffer *buffer)
+{
+    const ac_creation_policy *cfg = p->creation;
+    int user = r->tool == AC_TOOL_USERADD;
+    int primary = 0;
+    for (size_t i = 0; i < r->count; ++i)
+        if (r->changes[i].kind == AC_USER_PRIMARY)
+            primary = 1;
+    int removing = r->tool == AC_TOOL_USERDEL;
+    if (!cfg || (!user && r->tool != AC_TOOL_GROUPADD && !primary && !removing))
+        return ACCT_OK;
+    ac_scratch index;
+    acct_rc rc = acct_write_index(v, cfg->grant, &index);
+    uint32_t default_group = cfg->default_group;
+    if (!rc && user && buffer)
+        rc = user_values(cfg, &index, binding, r, buffer, &default_group);
+    for (size_t i = 0; !rc && i < r->count; ++i) {
+        ac_change *c = &r->changes[i];
+        if (c->kind == AC_USER_CREATE || c->kind == AC_GROUP_CREATE)
+            rc = allocate_id(cfg, &index, binding, c);
+        if (!rc && !binding->own_group && (c->kind == AC_USER_CREATE || c->kind == AC_USER_PRIMARY))
+            rc = resolve_group(&index, binding, cfg, default_group,
+                               c->kind == AC_USER_CREATE ? &c->primary : &c->id);
+    }
+    if (!rc && removing && cfg->login.values[AC_DEF_USER_GROUPS].value)
+        rc = private_group_drop(p, &index, r);
+    if (!rc && binding->own_group) {
+        ac_cmd_binding automatic = {.next = 1, .system = binding->system};
+        ac_change group = {.kind = AC_GROUP_CREATE, .name = r->target};
+        rc = allocate_id(cfg, &index, &automatic, &group);
+        if (!rc) {
+            if (r->count == ACCT_BATCH_MAX || r->changes[0].kind != AC_USER_CREATE)
+                rc = ACCT_LIMIT;
+            else {
+                r->changes[0].primary = group.id;
+                memmove(r->changes + 1, r->changes, r->count * sizeof(ac_change));
+                r->changes[0] = group;
+                ++r->count;
+            }
+        }
+    }
+    (void)ward_memzero(&index, sizeof(index));
+    if (rc || !user)
+        return rc;
+    if (binding->system)
+        return allow_edits(p, r);
+    if (r->count > ACCT_BATCH_MAX - 3)
+        return ACCT_LIMIT;
+    for (unsigned i = 0; i < 3; ++i) {
+        ac_def_value value = cfg->login.values[AC_DEF_PASS_MIN + i];
+        r->changes[r->count++] = (ac_change){.kind = AC_USER_AGE,
+                                             .name = r->target,
+                                             .field = 4 + i,
+                                             .value = number_text(value.value, ages[i])};
+    }
+    return allow_edits(p, r);
+}
+
+static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cmd_binding *binding,
+                    ac_create_buffer *buffer, uint64_t request, uint64_t until,
+                    ac_dispatch_result *out)
+{
+    if (!request || !until)
+        return ACCT_INVALID;
+    acct_id id = {0};
+    acct_rc rc = acct_issue_op(p->domain, request, r->scope, until, &id);
+    if (rc)
+        return rc;
+    out->kind = AC_CMD_EDIT;
+    out->id = id;
+    rc = p->deliver(p->context, id);
+    acct_view *view = NULL;
+    acct_plan *plan = NULL;
+    if (!rc)
+        rc = acct_snapshot(p->domain, &id, &view);
+    char ages[3][20];
+    if (!rc)
+        rc = provision(p, view, binding, r, ages, buffer);
+    if (!rc)
+        rc = r->sort ? acct_prepare_sort(p->domain, view, &plan)
+                     : acct_prepare(p->domain, view, r->changes, r->count, &plan);
+    acct_view_drop(&view);
+    if (rc) {
+        acct_plan_drop(&plan);
+        return reconcile(p->domain, 0, rc, out);
+    }
+    ac_tx_result result = {0};
+    rc = acct_apply(p->domain, &plan, &result);
+    if (!rc && result.outcome == AC_TX_NEW) {
+        out->receipt = result;
+        return ACCT_OK;
+    }
+    return reconcile(p->domain, 1, rc, out);
+}
+
+static acct_rc failure(const ac_dispatch_profile *p, const ac_cmd_request *r, const acct_view *v,
+                       uint64_t request, uint64_t until, ac_fail_view *out)
+{
+    if (!p->failure)
+        return ACCT_UNSUPPORTED;
+    if (!request || !until)
+        return ACCT_INVALID;
+    acct_rc rc = acct_admin_check(v);
+    if (rc)
+        return rc;
+    acct_summary s;
+    rc = acct_status(v, &s);
+    if (rc)
+        return rc;
+    uint32_t uid, primary;
+    rc = acct_find(v, r->target, &uid, &primary);
+    if (rc)
+        return rc;
+    ac_dispatch_failure call = {r->kind, r->target, uid, s.epoch, request, until};
+    return p->failure(p->context, v, &call, out);
+}
+
+static acct_rc inspect(const ac_dispatch_profile *p, const ac_cmd_request *r, uint64_t request,
+                       uint64_t until, ac_dispatch_result *out)
+{
+    acct_view *view = NULL;
+    acct_rc rc = acct_snapshot(p->domain, NULL, &view);
+    if (rc)
+        return rc;
+    ac_dispatch_result local = {.kind = r->kind};
+    switch (r->kind) {
+    case AC_CMD_CHECK_USERS:
+    case AC_CMD_CHECK_GROUPS:
+        local.quiet = r->quiet;
+        /* Snapshot capture already verifies every table and the checkpoint. */
+        rc = acct_admin_check(view);
+        if (!rc)
+            rc = acct_status(view, &local.summary);
+        break;
+    case AC_CMD_LIST_AGE:
+        rc = acct_age_summary(view, r->target, local.days);
+        local.iso8601 = r->iso8601;
+        if (!rc)
+            rc = ac_age_display(local.days, local.iso8601, local.age_text, sizeof(local.age_text),
+                                &local.age_size);
+        break;
+    case AC_CMD_QUERY_FAILURE:
+    case AC_CMD_RESET_FAILURE:
+        rc = failure(p, r, view, request, until, &local.failure);
+        if (r->kind == AC_CMD_RESET_FAILURE)
+            local.failure = (ac_fail_view){0};
+        break;
+    default:
+        rc = ACCT_UNSUPPORTED;
+    }
+    acct_view_drop(&view);
+    if (!rc)
+        *out = local;
+    return rc;
+}
+
+acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv, size_t argc,
+                        uint64_t request, uint64_t until, ac_dispatch_result *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_dispatch_result){0};
+    acct_rc usage = ac_usage(argv, argc, &out->help);
+    if (usage != ACCT_NOT_FOUND) {
+        if (!usage)
+            out->kind = AC_CMD_HELP;
+        return usage;
+    }
+    if (!profile || !profile->domain)
+        return ACCT_INVALID;
+    ac_dispatch_profile p = *profile;
+    ac_creation_policy pinned;
+    if (p.creation) {
+        pinned = *p.creation;
+        p.creation = &pinned;
+    }
+    if (!valid_masks(&p))
+        return ACCT_INVALID;
+    ac_cmd_request r;
+    ac_cmd_binding binding = {0};
+    acct_rc rc = ac_cmd_parse_bound(argv, argc, &r, p.creation ? &binding : NULL);
+    if (!rc && p.creation && r.tool == AC_TOOL_USERADD && binding.default_group &&
+        (binding.own_group ||
+         (!binding.no_group && p.creation->login.values[AC_DEF_USER_GROUPS].value))) {
+        if (!(p.edit_tools & (UINT32_C(1) << AC_TOOL_GROUPADD)))
+            return ACCT_UNSUPPORTED;
+        binding.own_group = 1;
+        r.scope = ACCT_MIXED;
+    }
+    if (!rc && p.creation && r.tool == AC_TOOL_USERDEL &&
+        p.creation->login.values[AC_DEF_USER_GROUPS].value)
+        r.scope = ACCT_MIXED;
+    if (!rc && r.kind == AC_CMD_EDIT)
+        rc = allow_edits(&p, &r);
+    if (!rc && r.kind == AC_CMD_EDIT)
+        rc = creation_inputs(&p, &binding, &r);
+    if (!rc && p.creation && (r.tool == AC_TOOL_USERADD || r.tool == AC_TOOL_GROUPADD))
+        rc = creation_options(&pinned, &binding, &r);
+    if (rc)
+        return rc;
+    ward_block_t storage = {0};
+    rc = pin(&r, &binding, &storage);
+    if (rc)
+        return rc;
+    ac_create_buffer *buf = NULL;
+    if (p.creation && r.tool == AC_TOOL_USERADD) {
+        if (pinned.user_source) {
+            if (pinned.default_group || (pinned.file.size && !pinned.file.data))
+                rc = ACCT_INVALID;
+            else if (pinned.file.size > AC_LINE_BYTES)
+                rc = ACCT_LIMIT;
+            else {
+                buf = malloc(sizeof(*buf));
+                if (!buf)
+                    rc = ACCT_LIMIT;
+                else if (pinned.file.size)
+                    memcpy(buf->file, pinned.file.data, pinned.file.size);
+            }
+        } else if (pinned.file.size || pinned.file.data || pinned.mail_default != AC_UD_MAIL_UNSET)
+            rc = ACCT_INVALID;
+    }
+    if (!rc)
+        rc = r.kind == AC_CMD_EDIT ? edit(&p, &r, &binding, buf, request, until, out)
+                                   : inspect(&p, &r, request, until, out);
+    if (buf) {
+        (void)ward_memzero(buf, sizeof(*buf));
+        free(buf);
+    }
+    unpin(&storage);
+    return rc;
+}

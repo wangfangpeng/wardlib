@@ -1,0 +1,33 @@
+#ifndef WARD_ACCT_DOMAIN_INTERNAL_H
+#define WARD_ACCT_DOMAIN_INTERNAL_H
+
+#include "domain.h"
+
+/* Trusted administrative replacement only. Each change has no old plaintext.
+ * A different path must bind its own audit reason. Never expose to command handlers
+ * or external callers. Prepare can do expensive work on an immutable snapshot
+ * without holding the lock. Finish must be bounded, non-reentrant and use only
+ * trusted pinned sources. It can modify the disposable candidate only. */
+typedef acct_rc (*acct_transform)(void *ctx, const ac_image *image, const acct_execution *who,
+                                  const acct_id *id, ac_image *candidate);
+acct_rc acct_protected_update(acct_domain *d, const acct_view *v, const ac_span *names,
+                              size_t count, void *ctx, acct_transform prepare,
+                              acct_transform finish, ac_tx_result *out);
+
+/* Trusted visitor must not reenter the domain. Lock order is domain, then
+ * ledger. Pointers are borrowed through the duration of a single call. */
+typedef acct_rc (*acct_subject_visit)(void *ctx, const ac_id_snapshot *subject,
+                                      const acct_execution *who, uint64_t epoch);
+acct_rc acct_bound_subject(acct_domain *d, const acct_view *v, ac_span name, void *ctx,
+                           acct_subject_visit visit);
+
+/* Preflight can inspect a separately pinned synthetic source only under a
+ * migration-specific grant. A new epoch revokes the snapshot. */
+acct_rc acct_migration_check(const acct_view *v, ac_domain key);
+acct_rc acct_migration_ids(const acct_view *v, ac_domain key, ac_id_map *out);
+/* Borrowed names from this immutable ADMIN write view. The executor
+ * renews the grant on any change to allocation rules or reservations. */
+acct_rc acct_write_index(const acct_view *v, uint64_t grant, ac_scratch *out);
+/* A single explicitly scoped transaction for paired table ordering. */
+acct_rc acct_prepare_sort(acct_domain *d, const acct_view *v, acct_plan **out);
+#endif

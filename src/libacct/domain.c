@@ -1,0 +1,1055 @@
+#include "domain_internal.h"
+#include "age_display.h"
+#include "sort.h"
+#include "ward_common.h"
+
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+/* Trusted, process-local primaries. No persistence or platform capabilities
+ * are inferred from this adapter. All state is owned by a single domain. */
+typedef struct {
+    acct_execution issuer;
+    acct_event event;
+    acct_audit_record audit;
+    int prepared;
+} operation;
+
+struct acct_domain {
+    pthread_mutex_t mutex;
+    pid_t process;
+    acct_config cfg;
+    ac_tx_state tx;
+    ac_tx_store store;
+    operation ops[AC_TX_SLOTS];
+    ac_image *current, *previous, *staged;
+    ac_id_map checkpoint;
+};
+typedef struct {
+    uint32_t uid, primary;
+    size_t length;
+    char name[AC_ID_NAME_MAX];
+} summary_row;
+struct acct_view {
+    acct_domain *domain;
+    acct_execution who;
+    acct_id id;
+    uint64_t epoch;
+    size_t users, groups;
+    summary_row rows[AC_ROWS];
+    ac_image *image;
+    ac_id_map checkpoint;
+};
+struct acct_plan {
+    const acct_domain *domain;
+    acct_execution who;
+    acct_id id;
+    uint64_t epoch;
+    size_t count, old_skipped;
+    ac_image *candidate;
+};
+
+static void discard(void *data, size_t n)
+{
+    if (data) {
+        ward_block_t b = {data, n};
+        (void)ward_free_zero(&b);
+    }
+}
+
+static acct_rc from_image(ac_id_result r)
+{
+    switch (r) {
+    case AC_ID_OK:
+        return ACCT_OK;
+    case AC_ID_ARGUMENT:
+        return ACCT_INVALID;
+    case AC_ID_LIMIT:
+        return ACCT_LIMIT;
+    case AC_ID_PROTECTED:
+        return ACCT_DENIED;
+    case AC_ID_MISSING:
+        return ACCT_NOT_FOUND;
+    case AC_ID_CONFLICT:
+    case AC_ID_DUPLICATE:
+        return ACCT_CONFLICT;
+    default:
+        return ACCT_FORMAT;
+    }
+}
+
+static acct_rc from_tx(ac_tx_rc r)
+{
+    switch (r) {
+    case AC_TX_OK:
+        return ACCT_OK;
+    case AC_TX_INVALID:
+        return ACCT_INVALID;
+    case AC_TX_LIMIT:
+        return ACCT_LIMIT;
+    case AC_TX_BUSY:
+        return ACCT_BUSY;
+    case AC_TX_CONFLICT:
+        return ACCT_CONFLICT;
+    case AC_TX_UNKNOWN:
+        return ACCT_UNKNOWN;
+    default:
+        return ACCT_RECOVERY;
+    }
+}
+
+static ac_tx_rc read_state(void *p, ac_tx_state *out)
+{
+    const acct_domain *d = p;
+    *out = d->tx;
+    return AC_TX_OK;
+}
+
+/* All fallible allocation happens before a transaction starts. Only EPOCH
+ * publishes the fully prepared image. Never expose individually replaced rows. */
+static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx_state *next)
+{
+    acct_domain *d = p;
+    if (step == AC_TX_EPOCH) {
+        if (!d->staged || index >= AC_TX_SLOTS || next->epoch != d->tx.epoch + 1)
+            return AC_TX_MAINTENANCE;
+        discard(d->previous, sizeof(*d->previous));
+        d->previous = d->current;
+        d->current = d->staged;
+        d->staged = NULL;
+        d->checkpoint = d->current->ids;
+    }
+    d->tx = *next;
+    return AC_TX_OK;
+}
+
+static int same_actor(const acct_execution *a, const acct_execution *b)
+{
+    return a->grant == b->grant && a->session == b->session && a->service == b->service &&
+           a->expires == b->expires && a->role == b->role && a->real_uid == b->real_uid &&
+           a->effective_uid == b->effective_uid && a->real_gid == b->real_gid &&
+           a->effective_gid == b->effective_gid && b->now >= a->now;
+}
+
+static acct_rc leave(acct_domain *d, acct_rc rc)
+{
+    return pthread_mutex_unlock(&d->mutex) ? ACCT_IO : rc;
+}
+
+static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
+{
+    if (!d)
+        return ACCT_INVALID;
+    if (d->process != getpid())
+        return ACCT_DENIED;
+    if (pthread_mutex_lock(&d->mutex))
+        return ACCT_IO;
+    *now = (acct_execution){0};
+    acct_rc rc = d->cfg.current(d->cfg.context, now);
+    if (rc != ACCT_OK)
+        return leave(d, rc);
+    if (!now->grant || !now->session || !now->service || now->now >= now->expires ||
+        now->real_uid == UINT32_MAX || now->effective_uid == UINT32_MAX ||
+        now->real_gid == UINT32_MAX || now->effective_gid == UINT32_MAX ||
+        (now->role != role &&
+         !(role == ACCT_INSPECT && (now->role == ACCT_ADMIN || now->role == ACCT_MIGRATE))) ||
+        ((now->role == ACCT_ADMIN || now->role == ACCT_MIGRATE) &&
+         (now->real_uid || now->effective_uid)) ||
+        (role == ACCT_DELIVER && (!now->recipient || (now->recipient & (now->recipient - 1)) ||
+                                  !(now->recipient & d->cfg.recipients))))
+        return leave(d, ACCT_DENIED);
+    if (d->store.now > now->now)
+        return leave(d, ACCT_RECOVERY);
+    d->store.now = now->now;
+    return ACCT_OK;
+}
+
+acct_rc acct_open(const acct_config *cfg, const ac_span files[AC_TABLES], acct_domain **out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = NULL;
+    if (!cfg || !cfg->current || !cfg->retention || !files)
+        return ACCT_INVALID;
+    acct_domain *d = calloc(1, sizeof(*d));
+    if (!d)
+        return ACCT_LIMIT;
+    ac_scratch scratch;
+    d->current = calloc(1, sizeof(*d->current));
+    acct_rc rc = d->current ? from_image(ac_image_import(d->current, cfg->key, files, cfg->gshadow,
+                                                         cfg->split, &scratch))
+                            : ACCT_LIMIT;
+    (void)ward_memzero(&scratch, sizeof(scratch));
+    if (!rc && pthread_mutex_init(&d->mutex, NULL))
+        rc = ACCT_IO;
+    if (rc) {
+        discard(d->current, sizeof(*d->current));
+        discard(d, sizeof(*d));
+        return rc;
+    }
+    d->process = getpid();
+    d->cfg = *cfg;
+    d->checkpoint = d->current->ids;
+    d->tx.domain = cfg->key;
+    d->tx.page = d->tx.epoch = 1;
+    for (size_t i = 1; i < AC_TX_END; ++i)
+        d->tx.images[i] = (ac_tx_image){cfg->key.root, 1};
+    d->store = (ac_tx_store){.context = d,
+                             .domain = cfg->key,
+                             .retention = cfg->retention,
+                             .read = read_state,
+                             .persist = record_state};
+    *out = d;
+    return ACCT_OK;
+}
+
+void acct_close(acct_domain **domain)
+{
+    if (!domain || !*domain)
+        return;
+    acct_domain *d = *domain;
+    *domain = NULL;
+    if (d->process == getpid())
+        (void)pthread_mutex_destroy(&d->mutex);
+    discard(d->staged, sizeof(*d->staged));
+    discard(d->previous, sizeof(*d->previous));
+    discard(d->current, sizeof(*d->current));
+    discard(d, sizeof(*d));
+}
+
+static ac_tx_request binding(const acct_domain *d, const acct_execution *who, acct_id id)
+{
+    return (ac_tx_request){d->cfg.key, id.request, who->grant, id.scope};
+}
+
+static size_t slot_of(const acct_domain *d, ac_tx_id id)
+{
+    if (id.domain == d->cfg.key.id && id.number)
+        for (size_t i = 0; i < AC_TX_SLOTS; ++i)
+            if (d->tx.slots[i].result.id.number == id.number)
+                return i;
+    return AC_TX_SLOTS;
+}
+
+static int same_key(ac_domain a, ac_domain b)
+{
+    return a.id == b.id && a.root == b.root && a.ns == b.ns;
+}
+
+static acct_rc locate(acct_domain *d, const acct_execution *who, acct_id id, size_t *slot,
+                      ac_tx_result *out)
+{
+    *slot = same_key(id.key, d->cfg.key) ? slot_of(d, id.number) : AC_TX_SLOTS;
+    if (*slot == AC_TX_SLOTS || !same_actor(&d->ops[*slot].issuer, who))
+        return ACCT_UNKNOWN;
+    return from_tx(ac_tx_lookup(&d->store, binding(d, who, id), id.number, out));
+}
+
+acct_rc acct_issue_op(acct_domain *d, uint64_t request, acct_scope scope, uint64_t until,
+                      acct_id *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (acct_id){0};
+    if (!request || scope < ACCT_ACCOUNTS || scope > ACCT_MIXED)
+        return ACCT_INVALID;
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    if (until > who.expires || until <= who.now)
+        return leave(d, ACCT_DENIED);
+    if (request <= d->tx.last_request)
+        return leave(d, ACCT_CONFLICT);
+    acct_id id = {.key = d->cfg.key, .request = request, .scope = scope};
+    ac_tx_result result;
+    rc = from_tx(ac_tx_reserve(&d->store, binding(d, &who, id), until, &result));
+    if (!rc) {
+        size_t k = slot_of(d, result.id);
+        if (k == AC_TX_SLOTS)
+            return leave(d, ACCT_RECOVERY);
+        d->ops[k] = (operation){.issuer = who};
+        id.number = result.id;
+        *out = id;
+    }
+    return leave(d, rc);
+}
+
+static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_tx_result){0};
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    size_t k = slot_of(d, id.number);
+    if (!same_key(id.key, d->cfg.key) || k == AC_TX_SLOTS || !same_actor(&d->ops[k].issuer, &who))
+        rc = ACCT_UNKNOWN;
+    else if (cancel)
+        rc = from_tx(ac_tx_cancel(&d->store, binding(d, &who, id), id.number, out));
+    else
+        rc = from_tx(ac_tx_lookup(&d->store, binding(d, &who, id), id.number, out));
+    return leave(d, rc);
+}
+
+acct_rc acct_cancel_op(acct_domain *d, acct_id id, ac_tx_result *out)
+{
+    return receipt(d, id, 1, out);
+}
+
+acct_rc acct_lookup(acct_domain *d, acct_id id, ac_tx_result *out)
+{
+    return receipt(d, id, 0, out);
+}
+
+acct_rc acct_audit_lookup(acct_domain *d, acct_id id, acct_audit_record *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (acct_audit_record){0};
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    size_t k;
+    ac_tx_result receipt;
+    rc = locate(d, &who, id, &k, &receipt);
+    if (!rc && receipt.outcome != AC_TX_NEW)
+        rc = ACCT_NOT_FOUND;
+    if (!rc) {
+        const acct_audit_record *entry = &d->ops[k].audit;
+        if (entry->operation != receipt.id.number || entry->epoch != receipt.epoch || !entry->kind)
+            rc = ACCT_RECOVERY;
+        else
+            *out = *entry;
+    }
+    return leave(d, rc);
+}
+
+static acct_rc reserved(acct_domain *d, const acct_execution *who, acct_id id, size_t *k)
+{
+    ac_tx_result result;
+    acct_rc rc = locate(d, who, id, k, &result);
+    if (!rc && result.outcome != AC_TX_RESERVED)
+        rc = ACCT_CONFLICT;
+    return rc;
+}
+
+static acct_rc capture(acct_domain *d, acct_view *v)
+{
+    ac_scratch scratch;
+    ac_id_result check = ac_image_check(d->current, &d->checkpoint, &scratch);
+    if (check != AC_ID_OK) {
+        (void)ward_memzero(&scratch, sizeof(scratch));
+        return from_image(check);
+    }
+    ac_span files[AC_TABLES];
+    for (int i = 0; i < AC_TABLES; ++i)
+        files[i] = ac_image_table(d->current, (ac_kind)i);
+    if (ac_index_files(files, d->cfg.gshadow, d->cfg.split, &scratch).error) {
+        (void)ward_memzero(&scratch, sizeof(scratch));
+        return ACCT_FORMAT;
+    }
+    v->users = scratch.used[AC_PASSWD];
+    v->groups = scratch.used[AC_GROUP];
+    for (size_t i = 0; i < v->users; ++i) {
+        ac_ref ref = scratch.rows[AC_PASSWD][i];
+        summary_row *r = &v->rows[i];
+        r->uid = (uint32_t)ref.id;
+        r->primary = (uint32_t)ref.primary;
+        r->length = ref.name.size;
+        memcpy(r->name, ref.name.data, r->length);
+    }
+    (void)ward_memzero(&scratch, sizeof(scratch));
+    if (v->image) {
+        *v->image = *d->current;
+        v->checkpoint = d->checkpoint;
+    }
+    return ACCT_OK;
+}
+
+acct_rc acct_snapshot(acct_domain *d, const acct_id *id, acct_view **out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = NULL;
+    if (!d)
+        return ACCT_INVALID;
+    acct_view *v = calloc(1, sizeof(*v));
+    if (!v)
+        return ACCT_LIMIT;
+    if (id && !(v->image = calloc(1, sizeof(ac_image)))) {
+        acct_view_drop(&v);
+        return ACCT_LIMIT;
+    }
+    acct_rc rc = enter(d, id ? ACCT_ADMIN : ACCT_INSPECT, &v->who);
+    if (!rc) {
+        size_t k;
+        if (id) {
+            rc = reserved(d, &v->who, *id, &k);
+            if (!rc && d->ops[k].prepared)
+                rc = ACCT_CONFLICT;
+        }
+        if (!rc)
+            rc = from_tx(ac_tx_visible(&d->store, &v->epoch));
+        if (!rc) {
+            v->domain = d;
+            if (id)
+                v->id = *id;
+            rc = capture(d, v);
+        }
+        rc = leave(d, rc);
+    }
+    if (rc) {
+        acct_view_drop(&v);
+        return rc;
+    }
+    *out = v;
+    return ACCT_OK;
+}
+
+void acct_view_drop(acct_view **view)
+{
+    if (view && *view) {
+        discard((*view)->image, sizeof(ac_image));
+        discard(*view, sizeof(**view));
+        *view = NULL;
+    }
+}
+
+static acct_rc check_reader(const acct_view *v)
+{
+    if (!v)
+        return ACCT_INVALID;
+    acct_execution who;
+    acct_rc rc = enter(v->domain, ACCT_INSPECT, &who);
+    if (rc)
+        return rc;
+    return leave(v->domain, same_actor(&v->who, &who) ? ACCT_OK : ACCT_DENIED);
+}
+
+acct_rc acct_verify(const acct_view *v)
+{
+    acct_rc rc = check_reader(v);
+    if (rc)
+        return rc;
+    if (!v->image)
+        return ACCT_DENIED;
+    ac_scratch scratch;
+    rc = from_image(ac_image_check(v->image, &v->checkpoint, &scratch));
+    (void)ward_memzero(&scratch, sizeof(scratch));
+    return rc;
+}
+
+acct_rc acct_write_index(const acct_view *v, uint64_t grant, ac_scratch *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_scratch){0};
+    if (!v || !v->image || !grant || v->who.grant != grant)
+        return ACCT_DENIED;
+    acct_domain *d = v->domain;
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    size_t k;
+    rc = reserved(d, &who, v->id, &k);
+    if (!rc && (!same_actor(&v->who, &who) || d->ops[k].prepared || v->epoch != d->tx.epoch))
+        rc = ACCT_CONFLICT;
+    rc = leave(d, rc);
+    if (rc)
+        return rc;
+    ac_span files[AC_TABLES];
+    for (int i = 0; i < AC_TABLES; ++i)
+        files[i] = ac_image_table(v->image, (ac_kind)i);
+    return ac_index_files(files, v->image->gshadow, v->image->split, out).error ? ACCT_FORMAT
+                                                                                : ACCT_OK;
+}
+
+acct_rc acct_status(const acct_view *v, acct_summary *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (acct_summary){0};
+    acct_rc rc = check_reader(v);
+    if (!rc)
+        *out = (acct_summary){v->epoch, v->users, v->groups};
+    return rc;
+}
+
+acct_rc acct_find(const acct_view *v, ac_span name, uint32_t *uid, uint32_t *primary)
+{
+    if (uid)
+        *uid = 0;
+    if (primary)
+        *primary = 0;
+    if (!uid || !primary || uid == primary || name.size > AC_ID_NAME_MAX || !ac_name_valid(name))
+        return ACCT_INVALID;
+    acct_rc rc = check_reader(v);
+    if (rc)
+        return rc;
+    for (size_t i = 0; i < v->users; ++i) {
+        const summary_row *r = &v->rows[i];
+        if (r->length == name.size && !memcmp(r->name, name.data, r->length)) {
+            *uid = r->uid;
+            *primary = r->primary;
+            return ACCT_OK;
+        }
+    }
+    return ACCT_NOT_FOUND;
+}
+
+acct_rc acct_admin_check(const acct_view *v)
+{
+    acct_rc rc = check_reader(v);
+    if (rc)
+        return rc;
+    return v->who.role == ACCT_ADMIN ? ACCT_OK : ACCT_DENIED;
+}
+
+/* Only columns 3..8 are signed days. The ninth column is a separate
+ * unsigned flag and must never be cast into the day array. */
+static acct_rc age_days(const ac_record *row, int64_t days[6])
+{
+    for (size_t k = 0; k < 6; ++k) {
+        if (row->number[k + 2] > INT64_MAX) {
+            memset(days, 0, 6 * sizeof(*days));
+            return ACCT_LIMIT;
+        }
+        days[k] = row->fields[k + 2].size ? (int64_t)row->number[k + 2] : -1;
+    }
+    return ACCT_OK;
+}
+
+acct_rc acct_age_summary(const acct_view *v, ac_span name, int64_t days[6])
+{
+    if (!days)
+        return ACCT_INVALID;
+    memset(days, 0, 6 * sizeof(*days));
+    uint32_t uid, primary;
+    acct_rc rc = acct_find(v, name, &uid, &primary);
+    if (rc)
+        return rc;
+    if (v->who.role != ACCT_ADMIN && (uid != v->who.real_uid || uid != v->who.effective_uid))
+        return ACCT_DENIED;
+    acct_domain *d = v->domain;
+    acct_execution who;
+    rc = enter(d, ACCT_INSPECT, &who);
+    if (rc)
+        return rc;
+    uint64_t epoch = 0;
+    rc = from_tx(ac_tx_visible(&d->store, &epoch));
+    if (!rc && (!same_actor(&v->who, &who) || epoch != v->epoch))
+        rc = ACCT_CONFLICT;
+    if (!rc) {
+        ac_record row;
+        if (ac_image_find(d->current, AC_SHADOW, name, &row, NULL) != AC_ID_OK)
+            rc = ACCT_FORMAT;
+        else
+            rc = age_days(&row, days);
+        (void)ward_memzero(&row, sizeof(row));
+    }
+    return leave(d, rc);
+}
+
+static int scope_accepts(acct_scope scope, ac_change_kind k)
+{
+    return scope == ACCT_MIXED || ((scope == ACCT_GROUPS) == (k >= AC_GROUP_CREATE));
+}
+
+void acct_plan_drop(acct_plan **plan)
+{
+    if (!plan || !*plan)
+        return;
+    discard((*plan)->candidate, sizeof(ac_image));
+    discard(*plan, sizeof(**plan));
+    *plan = NULL;
+}
+
+/* Reserve exactly one preparation attempt, then build without the domain lock.
+ * Failure or abandonment can only be cancelled or age out, never rebound. */
+static acct_rc begin(acct_domain *d, const acct_view *v, size_t count, acct_plan **out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = NULL;
+    if (!d || !v || v->domain != d || !count)
+        return ACCT_INVALID;
+    if (count > ACCT_BATCH_MAX)
+        return ACCT_LIMIT;
+    if (!v->id.request)
+        return ACCT_DENIED;
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    size_t k;
+    rc = reserved(d, &who, v->id, &k);
+    if (!rc && (!same_actor(&v->who, &who) || d->ops[k].prepared || v->epoch != d->tx.epoch))
+        rc = ACCT_CONFLICT;
+    if (!rc)
+        d->ops[k].prepared = 1;
+    rc = leave(d, rc);
+    if (rc)
+        return rc;
+    acct_plan *p = calloc(1, sizeof(*p));
+    if (!p)
+        return ACCT_LIMIT;
+    p->domain = d;
+    p->who = who;
+    p->id = v->id;
+    p->epoch = v->epoch;
+    p->count = count;
+    p->candidate = calloc(1, sizeof(*p->candidate));
+    if (!p->candidate) {
+        acct_plan_drop(&p);
+        return ACCT_LIMIT;
+    }
+    *out = p;
+    return ACCT_OK;
+}
+
+acct_rc acct_prepare_sort(acct_domain *d, const acct_view *v, acct_plan **out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = NULL;
+    if (!v || (v->id.scope != ACCT_ACCOUNTS && v->id.scope != ACCT_GROUPS))
+        return ACCT_DENIED;
+    acct_plan *p;
+    acct_rc rc = begin(d, v, 1, &p);
+    if (rc)
+        return rc;
+    ac_scratch scratch;
+    ac_kind table = v->id.scope == ACCT_ACCOUNTS ? AC_PASSWD : AC_GROUP;
+    rc = from_image(ac_sort_image(v->image, table, p->candidate, &scratch));
+    if (!rc)
+        rc = from_image(ac_image_check(p->candidate, &v->checkpoint, &scratch));
+    (void)ward_memzero(&scratch, sizeof(scratch));
+    if (rc)
+        acct_plan_drop(&p);
+    *out = p;
+    return rc;
+}
+
+/* Check final values only. Changes in a batch may temporarily invert
+ * min/max. A renamed owner stays in scope, a removed owner no longer does. */
+static acct_rc check_age(const ac_image *image, ac_span name)
+{
+    ac_record row;
+    if (ac_image_find(image, AC_SHADOW, name, &row, NULL) != AC_ID_OK)
+        return ACCT_FORMAT;
+    int64_t days[6];
+    acct_rc rc = age_days(&row, days);
+    (void)ward_memzero(&row, sizeof(row));
+    return rc ? rc : ac_age_validate(days);
+}
+
+acct_rc acct_prepare(acct_domain *d, const acct_view *v, const ac_change *batch, size_t count,
+                     acct_plan **out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = NULL;
+    if (!batch)
+        return ACCT_INVALID;
+    acct_plan *p;
+    acct_rc rc = begin(d, v, count, &p);
+    if (rc)
+        return rc;
+    ac_image *tmp = calloc(1, sizeof(*tmp));
+    if (!tmp)
+        rc = ACCT_LIMIT;
+    ac_scratch scratch;
+    uint64_t changed_age[ACCT_BATCH_MAX] = {0};
+    size_t changed_count = 0;
+    for (size_t i = 0; !rc && i < count; ++i) {
+        if (batch[i].kind < AC_USER_CREATE || batch[i].kind >= AC_EDIT_BOUND) {
+            rc = ACCT_INVALID;
+            break;
+        }
+        if (!scope_accepts(v->id.scope, batch[i].kind)) {
+            rc = ACCT_DENIED;
+            break;
+        }
+        const ac_image *source = i ? p->candidate : v->image;
+        rc = from_image(ac_image_rewrite(source, &batch[i], tmp, &scratch));
+        if (!rc && batch[i].kind == AC_USER_AGE) {
+            ac_id_snapshot target;
+            rc = from_image(ac_id_read(&tmp->ids, batch[i].name, &target));
+            if (!rc)
+                changed_age[changed_count++] = target.target.owner.account;
+            (void)ward_memzero(&target, sizeof(target));
+        }
+        ac_image *swap = tmp;
+        tmp = p->candidate;
+        p->candidate = swap;
+    }
+    (void)ward_memzero(&scratch, sizeof(scratch));
+    discard(tmp, sizeof(*tmp));
+    for (size_t i = 0; !rc && changed_count && i < p->candidate->ids.count; ++i) {
+        const ac_subject *s = &p->candidate->ids.rows[i];
+        for (size_t j = 0; j < changed_count; ++j)
+            if (s->owner.account == changed_age[j]) {
+                rc = check_age(p->candidate, (ac_span){s->name, s->size});
+                break;
+            }
+    }
+    if (rc)
+        acct_plan_drop(&p);
+    *out = p;
+    return rc;
+}
+
+static unsigned changed(const ac_image *a, const ac_image *b)
+{
+    unsigned mask = 0;
+    for (int i = 0; i < AC_TABLES; ++i) {
+        const ac_table *x = &a->tables[i], *y = &b->tables[i];
+        if (x->length != y->length || memcmp(x->bytes, y->bytes, x->length))
+            mask |= 1u << (unsigned)i;
+    }
+    for (size_t i = 0; i < AC_ROWS; ++i) {
+        const ac_history_row *x = &a->history[i], *y = &b->history[i];
+        if (x->length != y->length || x->owner.account != y->owner.account ||
+            x->owner.serial != y->owner.serial || memcmp(x->data, y->data, x->length)) {
+            mask |= 1u << AC_TABLES;
+            break;
+        }
+    }
+    return mask;
+}
+
+static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, ac_tx_result *out)
+{
+    size_t k;
+    acct_rc rc = reserved(d, who, p->id, &k);
+    if (rc)
+        return rc;
+    if (!same_actor(&p->who, who) || !d->ops[k].prepared || p->epoch != d->tx.epoch)
+        return ACCT_CONFLICT;
+    if (d->staged || !d->tx.page)
+        return ACCT_RECOVERY;
+    if (d->tx.epoch == UINT64_MAX)
+        return ACCT_LIMIT;
+    ac_tx_plan tx = {.id = p->id.number,
+                     .owner = binding(d, who, p->id),
+                     .epoch = p->epoch,
+                     .manifest = p->id.number.number,
+                     .recipients = d->cfg.recipients};
+    unsigned mask = changed(d->current, p->candidate);
+    for (int i = AC_TX_PASSWD; i < AC_TX_END; ++i) {
+        int target = i;
+        if (i >= AC_TX_PASSWD_BACKUP && i <= AC_TX_GSHADOW_BACKUP)
+            target = i - AC_TX_PASSWD_BACKUP + AC_TX_PASSWD;
+        if (target >= AC_TX_PASSWD && target <= AC_TX_GSHADOW) {
+            if (!(mask & (1u << (unsigned)(target - AC_TX_PASSWD))))
+                continue;
+        } else if (target == AC_TX_HISTORY) {
+            if (!(mask & (1u << AC_TABLES)))
+                continue;
+        } else if (target != AC_TX_META && target != AC_TX_AUDIT &&
+                   !(target == AC_TX_OUTBOX && tx.recipients))
+            continue;
+        ac_tx_image prior = d->tx.images[i];
+        tx.items[tx.count++] =
+            (ac_tx_item){(ac_tx_target)i, prior.mount, prior.version, tx.epoch + 1};
+    }
+    d->ops[k].event = (acct_event){.key = d->cfg.key,
+                                   .epoch = tx.epoch + 1,
+                                   .operation = tx.id.number,
+                                   .changed_tables = mask,
+                                   .changes = p->count};
+    d->ops[k].audit =
+        (acct_audit_record){.operation = tx.id.number,
+                            .epoch = tx.epoch + 1,
+                            .changes = p->count,
+                            .old_skipped = p->old_skipped,
+                            .kind = p->old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD : ACCT_AUDIT_EDIT};
+    d->staged = p->candidate;
+    p->candidate = NULL;
+    rc = from_tx(ac_tx_apply(&d->store, tx.owner, tx.id, &tx, out));
+    if (d->staged && d->tx.log.area == AC_TX_IDLE) {
+        discard(d->staged, sizeof(*d->staged));
+        d->staged = NULL;
+    }
+    return rc;
+}
+
+acct_rc acct_apply(acct_domain *d, acct_plan **plan, ac_tx_result *out)
+{
+    if (out)
+        *out = (ac_tx_result){0};
+    if (!plan || !*plan)
+        return ACCT_INVALID;
+    acct_plan *p = *plan;
+    *plan = NULL;
+    acct_rc rc = ACCT_INVALID;
+    if (out && d && d == p->domain) {
+        acct_execution who;
+        rc = enter(d, ACCT_ADMIN, &who);
+        if (!rc)
+            rc = leave(d, commit(d, p, &who, out));
+    }
+    acct_plan_drop(&p);
+    return rc;
+}
+
+acct_rc acct_recover(acct_domain *d)
+{
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    rc = from_tx(ac_tx_recover(&d->store));
+    if (!rc && d->staged && d->tx.log.area == AC_TX_IDLE) {
+        discard(d->staged, sizeof(*d->staged));
+        d->staged = NULL;
+    }
+    return leave(d, rc);
+}
+
+acct_rc acct_notify_next(acct_domain *d, acct_event *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (acct_event){0};
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_DELIVER, &who);
+    if (rc)
+        return rc;
+    ac_tx_id id;
+    rc = from_tx(ac_tx_next(&d->store, who.recipient, &id));
+    if (!rc) {
+        size_t k = slot_of(d, id);
+        if (k == AC_TX_SLOTS)
+            rc = ACCT_RECOVERY;
+        else {
+            *out = d->ops[k].event;
+            out->recipient = who.recipient;
+        }
+    }
+    return leave(d, rc);
+}
+
+acct_rc acct_notify_ack(acct_domain *d, const acct_event *event)
+{
+    if (!event)
+        return ACCT_INVALID;
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_DELIVER, &who);
+    if (rc)
+        return rc;
+    ac_tx_id id = {d->cfg.key.id, event->operation};
+    size_t k = slot_of(d, id);
+    if (k == AC_TX_SLOTS || !same_key(d->cfg.key, event->key) ||
+        who.recipient != event->recipient || event->epoch != d->ops[k].event.epoch ||
+        event->changed_tables != d->ops[k].event.changed_tables ||
+        event->changes != d->ops[k].event.changes)
+        return leave(d, ACCT_UNKNOWN);
+    return leave(d, from_tx(ac_tx_ack(&d->store, who.recipient, id)));
+}
+
+/* The callback supplies only replacement data. Validate its write set
+ * independently of the issuer, in addition to the identity projection. */
+static int same_bytes(ac_span a, ac_span b)
+{
+    return a.size == b.size && (!a.size || !memcmp(a.data, b.data, a.size));
+}
+
+static acct_rc affected_rows(const ac_image *image, const ac_span *names, size_t count,
+                             uint64_t *bits)
+{
+    *bits = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (names[i].size > AC_ID_NAME_MAX || !ac_name_valid(names[i]))
+            return ACCT_INVALID;
+        size_t k = 0;
+        while (k < image->ids.count) {
+            const ac_subject *s = &image->ids.rows[k];
+            if (same_bytes(names[i], (ac_span){s->name, s->size}))
+                break;
+            ++k;
+        }
+        if (k == image->ids.count)
+            return ACCT_NOT_FOUND;
+        uint64_t bit = UINT64_C(1) << k;
+        if (*bits & bit)
+            return ACCT_CONFLICT;
+        *bits |= bit;
+    }
+    return ACCT_OK;
+}
+
+static acct_rc check_projection(const ac_image *src, const ac_image *dst, uint64_t bits)
+{
+    if (src->gshadow != dst->gshadow || src->split != dst->split)
+        return ACCT_CONFLICT;
+    for (int k = 0; k < AC_TABLES; ++k)
+        if (k != AC_SHADOW &&
+            !same_bytes(ac_image_table(src, (ac_kind)k), ac_image_table(dst, (ac_kind)k)))
+            return ACCT_CONFLICT;
+    for (size_t i = 0; i < src->ids.count; ++i) {
+        const ac_subject *s = &src->ids.rows[i];
+        ac_span name = {s->name, s->size};
+        int selected = (bits & (UINT64_C(1) << i)) != 0;
+        if (!selected) {
+            const ac_history_row *a = &src->history[i], *b = &dst->history[i];
+            if (!same_bytes((ac_span){a->data, a->length}, (ac_span){b->data, b->length}))
+                return ACCT_CONFLICT;
+        }
+        ac_record before, after;
+        acct_rc rc = ACCT_OK;
+        if (ac_image_find(src, AC_SHADOW, name, &before, NULL) ||
+            ac_image_find(dst, AC_SHADOW, name, &after, NULL))
+            rc = ACCT_FORMAT;
+        for (size_t field = 1; !rc && field < AC_FIELDS; ++field) {
+            if (selected && (field == 1 || field == 2))
+                continue;
+            if (!same_bytes(before.fields[field], after.fields[field]))
+                rc = ACCT_CONFLICT;
+        }
+        (void)ward_memzero(&before, sizeof(before));
+        (void)ward_memzero(&after, sizeof(after));
+        if (rc)
+            return rc;
+    }
+    return ACCT_OK;
+}
+
+acct_rc acct_protected_update(acct_domain *d, const acct_view *v, const ac_span *names,
+                              size_t count, void *ctx, acct_transform prepare,
+                              acct_transform finish, ac_tx_result *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_tx_result){0};
+    if (!v || !names || !ctx || !prepare || !finish || v->id.scope != ACCT_ACCOUNTS)
+        return ACCT_INVALID;
+    acct_plan *p;
+    acct_rc rc = begin(d, v, count, &p);
+    if (rc)
+        return rc;
+    *p->candidate = *v->image;
+    rc = prepare(ctx, v->image, &p->who, &p->id, p->candidate);
+    uint64_t bits = 0;
+    if (!rc)
+        rc = affected_rows(v->image, names, count, &bits);
+    acct_execution who;
+    if (!rc)
+        rc = enter(d, ACCT_ADMIN, &who);
+    if (!rc) {
+        size_t k;
+        rc = reserved(d, &who, p->id, &k);
+        if (!rc && (!same_actor(&p->who, &who) || p->epoch != d->tx.epoch || !d->ops[k].prepared))
+            rc = ACCT_CONFLICT;
+        if (!rc)
+            rc = finish(ctx, d->current, &who, &p->id, p->candidate);
+        if (!rc) {
+            ac_scratch scratch;
+            ac_id_map expected = d->checkpoint;
+            for (size_t i = 0; !rc && i < count; ++i) {
+                ac_id_snapshot target;
+                rc = from_image(ac_id_read(&expected, names[i], &target));
+                if (!rc)
+                    rc = check_age(p->candidate, names[i]);
+                if (!rc)
+                    rc = from_image(
+                        ac_id_apply(&expected, &target, (ac_id_edit){.op = AC_CREDENTIAL}));
+                (void)ward_memzero(&target, sizeof(target));
+            }
+            if (!rc)
+                rc = from_image(ac_image_check(p->candidate, &expected, &scratch));
+            if (!rc)
+                rc = check_projection(d->current, p->candidate, bits);
+            (void)ward_memzero(&expected, sizeof(expected));
+            (void)ward_memzero(&scratch, sizeof(scratch));
+        }
+        if (!rc) {
+            /* This bridge is reserved for administrative replacements with
+             * no prior plaintext. finish checked that fact for every item. */
+            p->old_skipped = p->count;
+            rc = commit(d, p, &who, out);
+        }
+        rc = leave(d, rc);
+    }
+    acct_plan_drop(&p);
+    return rc;
+}
+
+/* Lock order for this bridge is domain, then the one ledger selected by
+ * stable identity. The visitor receives no domain, table or write-plan handle. */
+acct_rc acct_bound_subject(acct_domain *d, const acct_view *v, ac_span name, void *ctx,
+                           acct_subject_visit visit)
+{
+    if (!d || !v || !ctx || !visit || v->domain != d || v->image || name.size > AC_ID_NAME_MAX ||
+        !ac_name_valid(name))
+        return ACCT_INVALID;
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    if (!same_actor(&v->who, &who))
+        return leave(d, ACCT_DENIED);
+    uint64_t epoch = 0;
+    rc = from_tx(ac_tx_visible(&d->store, &epoch));
+    if (rc || epoch != v->epoch)
+        return leave(d, rc ? rc : ACCT_CONFLICT);
+    ac_scratch scratch;
+    rc = from_image(ac_image_check(d->current, &d->checkpoint, &scratch));
+    (void)ward_memzero(&scratch, sizeof(scratch));
+    ac_id_snapshot subject;
+    if (!rc)
+        rc = from_image(ac_id_read(&d->current->ids, name, &subject));
+    if (!rc)
+        rc = visit(ctx, &subject, &who, epoch);
+    return leave(d, rc);
+}
+
+static acct_rc migration(const acct_view *v, ac_domain key, ac_id_map *out)
+{
+    if (!v || v->image)
+        return ACCT_INVALID;
+    acct_domain *d = v->domain;
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_MIGRATE, &who);
+    if (rc)
+        return rc;
+    uint64_t epoch = 0;
+    if (!same_actor(&v->who, &who) || !same_key(key, d->cfg.key))
+        rc = ACCT_DENIED;
+    else {
+        rc = from_tx(ac_tx_visible(&d->store, &epoch));
+        if (!rc && epoch != v->epoch)
+            rc = ACCT_CONFLICT;
+        if (!rc && out) {
+            ac_scratch scratch;
+            rc = from_image(ac_image_check(d->current, &d->checkpoint, &scratch));
+            (void)ward_memzero(&scratch, sizeof(scratch));
+            if (!rc)
+                *out = d->checkpoint;
+        }
+    }
+    return leave(d, rc);
+}
+
+acct_rc acct_migration_check(const acct_view *v, ac_domain key)
+{
+    return migration(v, key, NULL);
+}
+
+acct_rc acct_migration_ids(const acct_view *v, ac_domain key, ac_id_map *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    (void)ward_memzero(out, sizeof(*out));
+    acct_rc rc = migration(v, key, out);
+    if (rc)
+        (void)ward_memzero(out, sizeof(*out));
+    return rc;
+}

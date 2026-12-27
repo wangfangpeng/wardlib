@@ -206,16 +206,29 @@ ac_id_result ac_id_verify(const ac_id_map *map, const ac_id_map *expected,
     result = index_input(files, gshadow, split, scratch);
     if (result != AC_ID_OK)
         return result;
-    if (map->count != scratch->used[AC_PASSWD])
-        result = AC_ID_CONFLICT;
-    for (size_t i = 0; result == AC_ID_OK && i < map->count; ++i) {
-        const ac_ref *ref = &scratch->rows[AC_PASSWD][i];
-        size_t pos = lookup(map, ref->name);
-        if (pos == AC_ROWS || map->rows[pos].uid != ref->id)
-            result = AC_ID_CONFLICT;
-    }
+    result = ac_id_projection(map, scratch);
     memset(scratch, 0, sizeof(*scratch));
     return result;
+}
+
+ac_id_result ac_id_projection(const ac_id_map *map, const ac_scratch *scratch)
+{
+    if (!scratch)
+        return AC_ID_ARGUMENT;
+    ac_id_result result = check_map(map);
+    if (result != AC_ID_OK)
+        return result;
+    if (map->count != scratch->used[AC_PASSWD])
+        return AC_ID_CONFLICT;
+    for (size_t i = 0; i < map->count; ++i) {
+        const ac_ref *ref = &scratch->rows[AC_PASSWD][i];
+        if (!ref->name.data || ref->name.size > AC_ID_NAME_MAX)
+            return AC_ID_INVALID;
+        size_t pos = lookup(map, ref->name);
+        if (pos == AC_ROWS || map->rows[pos].uid != ref->id)
+            return AC_ID_CONFLICT;
+    }
+    return AC_ID_OK;
 }
 
 static ac_id_result check_name(ac_span name)

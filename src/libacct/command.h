@@ -1,0 +1,71 @@
+#ifndef WARD_ACCT_COMMAND_H
+#define WARD_ACCT_COMMAND_H
+
+#include "domain.h"
+
+/* Private offline command grammar. No process entry point or authorization.
+ * A successful parse represents an intent, never proof of access or execution. */
+enum { AC_CMD_ARGS = 40 };
+typedef enum {
+    AC_CMD_NONE,
+    AC_CMD_HELP,
+    AC_CMD_EDIT,
+    AC_CMD_CHECK_USERS,
+    AC_CMD_CHECK_GROUPS,
+    AC_CMD_LIST_AGE,
+    AC_CMD_QUERY_FAILURE,
+    AC_CMD_RESET_FAILURE
+} ac_cmd_kind;
+
+typedef enum {
+    AC_TOOL_USERADD,
+    AC_TOOL_USERMOD,
+    AC_TOOL_USERDEL,
+    AC_TOOL_GROUPADD,
+    AC_TOOL_GROUPMOD,
+    AC_TOOL_GROUPDEL,
+    AC_TOOL_CHAGE,
+    AC_TOOL_GPASSWD,
+    AC_TOOL_PWCK,
+    AC_TOOL_GRPCK,
+    AC_TOOL_FAILLOCK,
+    AC_TOOL_BOUND
+} ac_cmd_tool;
+
+typedef struct {
+    ac_cmd_kind kind;
+    ac_cmd_tool tool;
+    acct_scope scope;
+    /* Minimum executor role only. Also verify owner and operation-specific
+     * rights separately, especially for chage and the two faillock requests. */
+    acct_role role;
+    ac_span target;
+    int iso8601, quiet, sort; /* sort is a standalone edit, with count zero */
+    size_t count;
+    ac_change changes[ACCT_BATCH_MAX];
+    char days[2][20]; /* Converted UTC day strings for shadow columns 3 and 8. */
+} ac_cmd_request;
+
+/* argv[0] must be the bare command name. Each span is a complete token,
+ * without a trailing NUL. Output is empty on error. Keep argv and out alive,
+ * immutable and at stable addresses while using the resulting spans. The
+ * caller must not dispatch a partial batch or substitute an account name. */
+acct_rc ac_cmd_parse(const ac_span *argv, size_t argc, ac_cmd_request *out);
+
+/* Provisioning-aware parse only. The caller must resolve all pending
+ * fields against the authorized write snapshot before preparation. */
+typedef struct {
+    int next, default_group;
+    int system, no_home, no_group, own_group, base, no_log_init;
+    uint32_t range_min, range_max; /* Zero means no command override, never an ID. */
+    size_t length;
+    char group[AC_ID_NAME_MAX];
+} ac_cmd_binding;
+acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                           ac_cmd_binding *binding);
+/* Attach a validated, nonempty default expiry to a creation request
+ * after checking that an explicit expiry was not present. */
+acct_rc ac_cmd_add_expiry(ac_cmd_request *r, ac_span text);
+/* For the help scanner, after validating all argv slices. */
+int ac_cmd_takes_next(ac_span tool, ac_span flag);
+#endif

@@ -1,0 +1,313 @@
+"""Offline AC-09/10 spelling inventory. No C execution or compatibility verdict."""
+
+import argparse
+import csv
+import re
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "src/libacct"
+SPEC = ROOT / "docs/design/libacct"
+REVIEW = ROOT / "docs/development/reviews/acct-command-scope.md"
+
+# Pin the reviewed case -> parser key mapping independently of the forms in
+# the TSV. The same spelling can occur twice in different command modes.
+CASES = {
+    "useradd": {3: "COMMENT", 4: "HOME_PATH", 6: "EXPIRE", 7: "INACTIVE", 9: "GID",
+                10: "GROUPS", 23: "SHELL", 24: "UID"},
+    "usermod": {1: "APPEND", 3: "COMMENT", 4: "HOME_PATH", 5: "EXPIRE", 6: "INACTIVE",
+                7: "GID", 8: "GROUPS", 9: "RENAME", 14: "REMOVE", 17: "SHELL", 18: "UID"},
+    "userdel": {},
+    "groupadd": {2: "GID", 10: "MEMBERS"},
+    "groupmod": {2: "GID", 4: "RENAME", 9: "MEMBERS"},
+    "groupdel": {},
+    "chage": {1: "LAST", 2: "EXPIRE", 4: "ISO", 5: "INACTIVE", 6: "LIST",
+              7: "MINIMUM", 8: "MAXIMUM", 11: "WARNING"},
+    "chpasswd": {1: "method", 7: "rounds"},
+    "gpasswd": {1: "ADD_MEMBER", 2: "REMOVE_MEMBER", 7: "ADMINS", 8: "MEMBERS"},
+    "pwck": {3: "QUIET", 4: "READ_ONLY", 6: "SORT"},
+    "grpck": {2: "READ_ONLY", 4: "SORT", 5: "QUIET"},
+}
+HELP = {"chage": 3, "chpasswd": 3, "gpasswd": 3, "groupadd": 3, "groupdel": 2,
+        "groupmod": 3, "grpck": 1, "pwck": 2, "useradd": 11, "userdel": 2}
+CREATION = {"useradd": {2: "BASE_DIR", 13: "RANGE_KEY", 14: "NO_LOG_INIT", 16: "NO_HOME",
+                        17: "NO_GROUP", 20: "SYSTEM", 25: "OWN_GROUP"},
+            "groupadd": {4: "RANGE_KEY", 7: "SYSTEM"}}
+DEFAULTS = {5: "DEFAULTS", 28: "AC_UD_HOME", 29: "AC_UD_EXPIRE", 30: "AC_UD_INACTIVE",
+            31: "AC_UD_GROUP", 32: "AC_UD_SHELL"}
+CONDITION = {"chpasswd.07": "sha_crypt", "gpasswd.07": "gshadow"}
+CONDITION.update({f"useradd.{i}": "-D" for i in range(28, 33)})
+BARE = {"userdel", "groupdel", "chpasswd"}
+BOUND = {"useradd", "groupadd"}
+FAILL = {"FL01": "--user NAME", "FL02": "--user NAME --reset", "FL03": "<base>",
+         "FL04": "--reset", "FL05": "--dir DIR / --conf FILE"}
+START = "<!-- command-scope:start -->"
+END = "<!-- command-scope:end -->"
+
+
+def check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def only(pattern, text):
+    found = re.findall(pattern, text, re.S)
+    check(len(found) == 1, f"expected one source block for {pattern}")
+    return found[0]
+
+
+def source(name):
+    text = (SRC / name).read_text(encoding="utf-8")
+    return re.sub(r"/\*.*?\*/|//[^\n]*", " ", text, flags=re.S)
+
+
+def required(text, *snippets):
+    text = re.sub(r"\s+", "", text)
+    for phrase in snippets:
+        check(re.sub(r"\s+", "", phrase) in text, f"review source contract for {phrase}")
+
+
+def parse_options(cmd, header, batch, defaults, usage):
+    """Fail closed if the option table layout or arity convention changes."""
+    fields = only(r"typedef\s+enum\s*\{([^{}]+)\}\s*key\s*;", cmd)
+    keys = [field.strip() for field in fields.split(",")]
+    check(keys[-1] == "OPTIONS" and len(keys) == len(set(keys)), "key enum")
+    required(cmd, "if (k < LIST)", "if (k == OPTIONS) return ACCT_UNSUPPORTED;",
+             "if (p->opts[k].present) return ACCT_FORMAT;",
+             "return ac_cmd_parse_bound(argv, argc, out, NULL);",
+             "if (!opt[UID].present || !opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
+             "if (!opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
+             "return p->opts[READ_ONLY].present ? ACCT_OK : ACCT_UNSUPPORTED;",
+             "if (p->opts[SORT].present) return argc == 2 ? ACCT_OK : ACCT_FORMAT;",
+             "if (p->opts[SORT].present) { r->kind = AC_CMD_EDIT; r->sort = 1;",
+             "if (!p->opts[LOCK_USER].present) return ACCT_UNSUPPORTED;",
+             "return r->count ? ACCT_OK : ACCT_UNSUPPORTED;")
+    tools = only(r"typedef\s+enum\s*\{([^{}]+)\}\s*ac_cmd_tool\s*;", header)
+    names = only(r"names\[AC_TOOL_BOUND\]\s*=\s*\{([^{}]*)\}", cmd)
+    commands = re.findall(r'"([a-z]+)"', names)
+    check([x.strip() for x in tools.split(",")] ==
+          ["AC_TOOL_" + x.upper() for x in commands] + ["AC_TOOL_BOUND"], "tool order")
+    check(len(commands) == len(set(commands)) and
+          set(commands) == (set(CASES) - {"chpasswd"}) | {"faillock"}, "command names")
+    data = only(r"accepted\[\]\s*=\s*\{(.*?)\}\s*;", cmd)
+    row = re.compile(r"""\{\s*AC_TOOL_([A-Z]+)\s*,\s*(0|'[A-Za-z]')\s*,\s*
+                         "([a-z0-9-]+)"\s*,\s*([A-Z_]+)\s*\}""", re.X)
+    check(not row.sub("", data).strip(" \n\r\t,"), "unknown accepted[] initializer")
+    result = {}
+    aliases = set()
+
+    def add(tool, k, short, long_name, takes_value):
+        check((tool, k) not in result, f"duplicate parser key {tool}/{k}")
+        for alias in filter(None, (short, long_name)):
+            check((tool, alias) not in aliases, f"duplicate option {tool}/{alias}")
+            aliases.add((tool, alias))
+        result[tool, k] = (short, long_name, takes_value)
+
+    for name, flag, spelling, key in row.findall(data):
+        check(key in keys and key != "OPTIONS", key)
+        add(name.lower(), key, "" if flag == "0" else "-" + flag[1], "--" + spelling,
+            keys.index(key) < keys.index("LIST"))
+    # chpasswd has its own parser. Check both the spelling and the selected
+    # destination, so swapping method and rounds cannot preserve the tally.
+    required(batch, 'if (!equal(argv[0], "chpasswd")) return ACCT_UNSUPPORTED;',
+             "method(m, p->scheme)", "rounds(r, p)", "acct_batch_update(")
+    choices = re.findall(r"""option\(token,\s*'([A-Za-z])',\s*"(--[a-z-]+)",\s*&offset\)
+                              \)\s*dest\s*=\s*&([mr]);""", batch, re.X)
+    check(len(choices) == len(re.findall(r"\boption\(token,", batch)) == 2,
+          "review chpasswd options")
+    for flag, spelling, target in choices:
+        add("chpasswd", {"m": "method", "r": "rounds"}[target], "-" + flag, spelling, True)
+    # Check the separate defaults adapter without treating its five switches
+    # as ordinary user creation options. The aliases share a different mode.
+    required(defaults, 'equals(token, "-D") || equals(token, "--defaults")',
+             "ac_user_defaults_command(", "AC_UD_SHOW", "AC_UD_EDIT",
+             "return defaults ? AC_DEF_OK : AC_DEF_MISSING;")
+    data = only(r"options\[\]\s*=\s*\{(.*?)\}\s*;", defaults)
+    entry = re.compile(r"""\{\s*'([a-zA-Z])'\s*,\s*"([a-z-]+)"\s*,\s*(AC_UD_[A-Z_]+)\s*\}""")
+    check(not entry.sub("", data).strip(" \n\r\t,"), "unknown defaults option")
+    default_options = {("useradd", k): ("-" + flag, "--" + name, True)
+                       for flag, name, k in entry.findall(data)}
+    check(len(default_options) == len(entry.findall(data)) == 5, "defaults keys")
+    default_options["useradd", "DEFAULTS"] = ("-D", "--defaults", False)
+    check_help(usage, result, default_options)
+    result.update(default_options)
+    for tool in HELP:
+        add(tool, "HELP", "-h", "--help", False)
+    check(result.pop(("faillock", "LOCK_USER")) == ("", "--user", True) and
+          result.pop(("faillock", "RESET")) == ("", "--reset", False), "FL01/02")
+    return result
+
+
+def check_help(usage, options, defaults):
+    """Check every displayed option pair and argument marker against its parser."""
+    required(usage, 'equal(arg, "-h") || equal(arg, "--help")', 'if (argc != 2)',
+             '#define HELP "  -h, --help ', 'ac_usage_format(')
+    body = only(r"pages\[\]\s*=\s*\{(.*?)\}\s*;", usage)
+    page = re.compile(r'\{\s*"([a-z]+)"\s*,\s*((?:"[^"]*"\s*)+)HELP\s*\}')
+    check(not page.sub("", body).strip(" \n\r\t,"), "unknown help page")
+    pages = dict(page.findall(body))
+    check(set(pages) == set(CASES) | {"faillock"} and
+          len(pages) == len(page.findall(body)), "help page set")
+    # The frozen inventory omits usermod help and assigns no FL ID for help.
+    check(set(pages) - set(HELP) == {"usermod", "faillock"}, "extra help")
+
+    def compare(tool, text, wanted):
+        entries = re.findall(r'"  (?:(-[A-Za-z]), )?(--[a-z0-9-]+)(?: ([A-Z]+))?\s+', text)
+        given = [(short, long_name, bool(value)) for short, long_name, value in entries]
+        check(Counter(given) == Counter(wanted), f"help and parser disagree for {tool}")
+
+    for tool, text in pages.items():
+        wanted = [value for (name, _), value in options.items() if name == tool]
+        if tool == "useradd":
+            text, extra = text.split("Separate defaults adapter")
+            compare("useradd -D", extra, defaults.values())
+        compare(tool, text, wanted)
+
+
+def catalog():
+    with (SPEC / "commands.tsv").open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    check(len(rows) == 262 and len({r["case_id"] for r in rows}) == len(rows), "frozen inventory")
+    subset = [r for r in rows if r["command"] in CASES]
+    check({r["command"] for r in rows if r["scope"] in {"P0-2", "P1-2", "P1"}} ==
+          set(CASES) | {"lastlog"}, "review phase assignment")
+    check(len(subset) == 134, "AC-09/10 scope")
+    return subset
+
+
+def classify(rows, options):
+    mapping = {(cmd, number): (key, "HOST_OPTION") for cmd, group in CASES.items()
+               for number, key in group.items()}
+    mapping.update({(cmd, number): (key, "HOST_CREATION") for cmd, group in CREATION.items()
+                    for number, key in group.items()})
+    mapping.update({(cmd, number): ("HELP", "HOST_HELP") for cmd, number in HELP.items()})
+    mapping.update({("useradd", n): (key, "HOST_DEFAULTS") for n, key in DEFAULTS.items()})
+    missing = {(cmd, key): f"{cmd}.{number:02}" for (cmd, number), (key, _) in mapping.items()}
+    check(len(missing) == len(mapping), "duplicate parser key")
+    check(set(options) == set(missing), f"review parser keys {set(options) ^ set(missing)}")
+    counts = Counter()
+    for row in rows:
+        cmd, case = row["command"], row["case_id"]
+        index = counts[cmd]
+        check(case == f"{cmd}.{index:02}", case)
+        counts[cmd] += 1
+        check((index == 0) == (row["form"] == "<base>"), case)
+        if index == 0:
+            row["status"] = ("HOST_BASE" if cmd in BARE else
+                             "HOST_BOUND" if cmd in BOUND else "NEEDS_OPTIONS")
+        elif (cmd, index) in mapping:
+            key, row["status"] = mapping[cmd, index]
+            pair = cmd, key
+            check(case == missing.pop(pair) and row["condition"] == CONDITION.get(case, "–"), case)
+            short, long_name, value = options[pair]
+            form = row["form"].split(", ")
+            check(len(form) == 2 and form[0] == short and form[1].split()[0] == long_name
+                  and len(form[1].split()) == 1 + int(value), f"alias or arity drift at {case}")
+        else:
+            row["status"] = "NOT_MAPPED"
+    check(not missing and set(counts) == set(CASES), f"unmatched case IDs {missing}")
+
+
+def check_rejections(rows):
+    """Every unmapped spelling must have a corresponding C rejection case."""
+    expected = {}
+    for row in rows:
+        if row["status"] != "NOT_MAPPED":
+            continue
+        aliases = row["form"].split(", ")
+        long_name, *value = aliases[-1].split()
+        short = aliases[0] if len(aliases) == 2 else ""
+        unit = "chpasswd" if row["command"] == "chpasswd" else "command"
+        expected[row["case_id"]] = (unit, short, long_name, bool(value))
+
+    entries = re.compile(r'^\s*REJECT_CASE\("([a-z]+\.\d+)",\s*"([^"]*)",\s*"([^"]+)",'
+                         r'\s*"([^"]*)"\),?\s*$', re.M)
+    actual = {}
+    for unit in ("command", "chpasswd"):
+        data = Path(__file__).with_name(unit + ".c").read_text(encoding="utf-8")
+        cases = entries.findall(data)
+        check(len(cases) == len(re.findall(r'^\s*REJECT_CASE\(', data, re.M)),
+              f"unrecognized rejection test format in {unit}")
+        for case, short, long_name, value in cases:
+            check(case not in actual, f"duplicate rejection {case}")
+            actual[case] = (unit, short, long_name, bool(value))
+    drift = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
+    check(not drift, f"review rejected options {drift}")
+
+
+def table(rows):
+    groups = ("HOST_OPTION", "HOST_CREATION", "HOST_HELP", "HOST_DEFAULTS")
+    lines = ["| 命令 | 基础行 .00 | 常规选项编号 | 受信创建 | 帮助 | 默认值适配器 | 已映射 | 未映射 | 选项总数 |",
+             "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: |"]
+    for cmd in CASES:
+        subset = [r for r in rows if r["command"] == cmd]
+        ids = [[r["case_id"].split(".")[1] for r in subset if r["status"] == s] for s in groups]
+        mapped = sum(map(len, ids))
+        total = len(subset) - 1
+        base = {"HOST_BASE": "可用受限形式", "HOST_BOUND": "须受信配置",
+                "NEEDS_OPTIONS": "须加选项"}[subset[0]["status"]]
+        cells = " | ".join("、".join(group) or "无" for group in ids)
+        lines.append(f"| {cmd} | {base} | {cells} | {mapped} | {total-mapped} | {total} |")
+    totals = Counter(r["status"] for r in rows)
+    cells = " | ".join(str(totals[s]) for s in groups)
+    mapped, missing = sum(totals[s] for s in groups), totals["NOT_MAPPED"]
+    lines.append(f"| 合计 | {len(CASES)} 行 | {cells} | {mapped} | {missing} | {mapped+missing} |")
+    return "\n".join(lines)
+
+
+def audit(check_review=True):
+    cmd = source("command.c")
+    rows = catalog()
+    classify(rows, parse_options(cmd, source("command.h"), source("chpasswd.c"),
+                                 source("user_defaults.c"), source("usage.c")))
+    check_rejections(rows)
+    # Confirm the named paths exist. C tests own runtime and authorization assertions.
+    required(source("dispatch.c"), "AC_CMD_LIST_AGE", "AC_CMD_CHECK_USERS", "AC_CMD_CHECK_GROUPS",
+             "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",
+             "AC_CMD_HELP", "ac_usage(", "local.quiet = r->quiet;",
+             "ac_age_display(", "acct_prepare_sort(", "p->sort_tools",
+             "ac_cmd_parse_bound(", "ac_defaults_allocate(", "resolve_group(",
+             "AC_DEF_PASS_MIN + i")
+    required(source("chpasswd.c"), "ac_usage(")
+    for name in ("command.c", "image.c"):
+        required(source(name), "AC_USER_COMMENT", "AC_GROUP_ADD_MEMBER", "AC_GROUP_REMOVE_MEMBER",
+                 "AC_USER_HOME", "AC_USER_SHELL", "AC_USER_GROUPS", "AC_USER_APPEND_GROUPS",
+                 "AC_USER_REMOVE_GROUPS")
+    required(source("failcmd.c"), "ac_ledger_admin(")
+    required(source("domain.c"), "acct_prepare_sort(", "ac_sort_image(")
+    required(source("sort.c"), "ac_sort_image(", "ac_id_projection(", "ac_image_check(")
+    spec = (SPEC / "compatibility.md").read_text(encoding="utf-8")
+    check(re.findall(r"^\| (FL\d\d) \|", spec, re.M) == list(FAILL), "FL01..05 inventory")
+    if check_review:
+        review = REVIEW.read_text(encoding="utf-8")
+        check(only(re.escape(START) + "(.*?)" + re.escape(END), review).strip() == table(rows),
+              "stale review table, compare --table")
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--list", action="store_true", help="show each catalog ID and its status")
+    group.add_argument("--table", action="store_true", help="print the review table")
+    args = parser.parse_args()
+    rows = audit(check_review=not args.table)
+    if args.table:
+        print(table(rows))
+        return
+    if args.list:
+        print("case_id\tcommand\tstatus\tform\tcondition")
+        for row in rows:
+            print("\t".join(row[k] for k in ("case_id", "command", "status", "form", "condition")))
+        for key, form in FAILL.items():
+            state = "HOST_RESTRICTED" if key in ("FL01", "FL02") else "CORE_REJECT"
+            print(f"{key}\tfaillock\t{state}\t{form}\t–")
+    else:
+        print("Static spelling audit only, no target or upstream verdict")
+        print(dict(Counter(r["status"] for r in rows)))
+        print("faillock is separate: FL01/02 restricted, FL03..05 core rejection")
+
+
+if __name__ == "__main__":
+    main()

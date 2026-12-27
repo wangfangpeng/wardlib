@@ -75,8 +75,7 @@ static ac_issue add(ac_scratch *s, ac_kind table, const ac_record *r, size_t lin
                 first->member_bits |= ref.member_bits;
             }
         } else {
-            uint64_t admins;
-            error = resolve(s, r->fields[2], &admins);
+            error = resolve(s, r->fields[2], &ref.admin_bits);
             if (error)
                 return (ac_issue){error, table, line, 3};
             size_t group = find(s, AC_GROUP, ref.name);

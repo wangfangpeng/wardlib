@@ -97,3 +97,23 @@ ac_issue ac_parse(ac_kind kind, ac_span input, size_t line, ac_record *out)
     *out = row;
     return (ac_issue){AC_OK, kind, line, 0};
 }
+int ac_account_path(ac_span path)
+{
+    if (!path.data || path.size < 2 || path.size > AC_LINE_BYTES || path.data[0] != '/' ||
+        path.data[path.size - 1] == '/')
+        return 0;
+    for (size_t i = 1; i < path.size;) {
+        size_t start = i;
+        while (i < path.size && path.data[i] != '/') {
+            unsigned char c = (unsigned char)path.data[i++];
+            if (c < 32 || c == 127 || c == ':')
+                return 0;
+        }
+        ac_span component = {path.data + start, i - start};
+        if (!component.size || (component.size == 1 && component.data[0] == '.') ||
+            (component.size == 2 && !memcmp(component.data, "..", 2)))
+            return 0;
+        ++i;
+    }
+    return 1;
+}

@@ -1,0 +1,51 @@
+# AC-11 宿主交付清单
+
+本页把[开发计划](../libacct-plan.md)的批次对应到可复查的文件。按[宿主验证记录](acct-host.md)复现构建与运行结果。下表最后一列列举仍需独立取证的内容，完整判据见开发计划和[兼容规格](../../design/libacct/compatibility.md)。HOST 自检不能授予阶段二准入、正式验收或 CMP-05 批准。
+
+## 按批次核对
+
+| 批次 | 实现或候选输入 | 测试入口 | 技术说明 | 仍需外部取证 |
+| --- | --- | --- | --- | --- |
+| AC-00 | [候选头](../../../tests/acct/contract/ward/acct.h) · [元数据](../../../cmake/pkgconfig/libacct.pc.in) · [域](../../../src/libacct/domain.c) | [原型](../../../tests/acct/contract.c) · [能力](../../../tests/acct/platform.c) · [元数据](../../../tests/acct/metadata.cmake) | [平台](acct-platform.md) · [框架](../../design/libacct/framework.md) | 自研 C 库逐架构编译、链接、运行及 AT-14 子项 |
+| AC-01 | [记录](../../../src/libacct/records.c) · [引用](../../../src/libacct/verify.c) · [身份](../../../src/libacct/identity.c) · [诊断](../../../src/libacct/diagnose.c) · [预检](../../../src/libacct/preflight.c) | [记录](../../../tests/acct/records.c) · [身份](../../../tests/acct/identity.c) · [诊断](../../../tests/acct/diagnose.c) · [预检](../../../tests/acct/preflight.c) · [模糊](../../../tests/acct/fuzz/files.c) | [代次](acct-pre02.md) · [诊断](acct-diagnose.md) · [预检](acct-preflight.md) · [模糊](acct-fuzz.md) | 存量映射、受信初始版本、迁移权限与目标容量 |
+| AC-02 | [存储](../../../src/libacct/storage.c) | [目录](../../../tests/acct/storage.c) · [故障](../../../tests/acct/storage_faults.c) · [注入条件](../../../tests/acct/storage_faults.cmake) | [存储实测](acct-transaction.md) | 签署挂载组合、全局互斥、故障后的同步及补偿 |
+| AC-03 | [决定](../../../src/libacct/transaction.c) · [日志](../../../src/libacct/journal.c) | [事务](../../../tests/acct/transaction.c) · [日志](../../../tests/acct/journal.c) · [故障](../../../tests/acct/faults.cmake) · [恢复模型](../../../tests/acct/recovery.py) | [持久恢复](../../design/libacct/transaction.md) · [文件实测](acct-transaction.md) | TST-05 真实掉电与重启、跨挂载恢复及回执 |
+| AC-04 | [配置](../../../src/libacct/defaults.c) · [用户默认值](../../../src/libacct/user_defaults.c) · [策略](../../../src/libacct/policy.c) | [配置](../../../tests/acct/defaults.c) · [用户默认值](../../../tests/acct/user_defaults.c) · [策略](../../../tests/acct/policy.c) · [配置模糊](../../../tests/acct/fuzz/defaults.c) · [默认值往返](../../../tests/acct/fuzz/user_defaults.c) | [配置](acct-defaults.md) · [用户默认值](acct-user-defaults.md) · [策略](acct-policy.md) | 设备配置、通道编码与长度、期限默认值和信任来源 |
+| AC-05 | [凭据适配](../../../src/libacct/credential.c) · [分类](../../../src/libacct/inventory.c) | [合成适配](../../../tests/acct/credential.c) · [分类](../../../tests/acct/inventory.c) | [预检](acct-preflight.md) · [操作](../../design/libacct/operations.md) | TST-06 自研 C 库双向互通和历史格式迁移 |
+| AC-06 | [状态机](../../../src/libacct/failure.c) · [账本](../../../src/libacct/ledger.c) | [状态机](../../../tests/acct/failure.c) · [账本](../../../tests/acct/ledger.c) | [锁定](acct-failure.md) · [账本](acct-ledger.md) | B4 计数域、计时基准、重启上限和 AT-04 联测 |
+| AC-07 | [镜像](../../../src/libacct/image.c) · [域事务](../../../src/libacct/domain.c) · [批次](../../../src/libacct/batch.c) | [镜像](../../../tests/acct/image.c) · [域](../../../tests/acct/domain.c) · [批次](../../../tests/acct/batch.c) | [业务](../../design/libacct/operations.md) · [域写入](acct-writer.md) · [原子批次](acct-chpasswd.md) | 跨域冲突、变更与历史同提交、通知重试及断电重放 |
+| AC-08 | [执行端](../../../src/libacct/executor.c) | [元数据协议](../../../tests/acct/executor.c) | [边界](acct-executor.md) | B2 联签、设备进程与身份边界、辅助程序适用子项 |
+| AC-09 | [家目录](../../../src/libacct/home.c) · [语法](../../../src/libacct/command.c) · [调度](../../../src/libacct/dispatch.c) · [期限显示](../../../src/libacct/age_display.c) · [批量](../../../src/libacct/chpasswd.c) · [定向状态](../../../src/libacct/failcmd.c) | [家目录](../../../tests/acct/home.c) · [语法](../../../tests/acct/command.c) · [调度](../../../tests/acct/dispatch.c) · [期限显示](../../../tests/acct/age_display.c) · [批量](../../../tests/acct/chpasswd.c) · [定向状态](../../../tests/acct/failcmd.c) | [家目录](acct-home.md) · [命令](acct-command.md) · [期限显示](acct-age-display.md) · [非 PAM 批量](acct-chpasswd.md) | P0-2、FL01/02 差分，双目录、模板、补偿与 AT-21 |
+| AC-10 | [排序](../../../src/libacct/sort.c) · [受限调度](../../../src/libacct/dispatch.c) · [帮助与诊断](../../../src/libacct/usage.c) | [排序](../../../tests/acct/sort.c) · [帮助](../../../tests/acct/usage.c) · [命令映射](../../../tests/acct/command_scope.py) | [排序](acct-sort.md) · [命令范围](acct-command-scope.md) | P1 差分、排序与修复、完整 faillock、gshadow 构建组合 |
+| AC-11 | [命令](../../design/libacct/commands.tsv) · [配置](../../design/libacct/settings.tsv) · [准入](../templates/libacct-entry.csv) | [规格](../../../tests/acct/catalog.py) · [清单](../../../tests/acct/evidence.py) | [设计索引](../../design/libacct/README.md) · [宿主复现](acct-host.md) | Linux 原版、候选与设备三方差分，板上 TST-05/06、AT-16 原始记录、人工复审与签署 |
+
+## 登记时点
+
+[准入登记表](../templates/libacct-entry.csv)是状态来源。下表只列必须能定位的项目和时点。首版关闭 IPMI 不免除 B5.2 存量处置，保留两条认证路径仍需 B2 联签。
+
+| 类别 | 登记时点 | 条目 |
+| --- | --- | --- |
+| 准入 | 阶段二前 | A B1 B3.1 B3.2 B4.1 B4.2 B5.1 B5.2 B7.1 LIBC |
+| 准入 | 阶段一中期应签且欠签阻断阶段二 | B2 |
+| 后置 | 非PAM命令联调前 | CLI |
+| 后置 | AT-16正式采样前 | B1+B7 |
+| 后置 | 相应模块前 | B5.3 |
+| 条件 | 选用IPMI时 | B6 |
+| 后置 | 第三层开工前 | B7.2 |
+
+[产品输入表](../templates/libacct-input.md)记录本轮已选的三项 A 方案和待填内容。它与准入登记表分开维护，决策日期不填入团队签署日期。
+
+## 复核方法
+
+在仓库根目录以 Python 3.9 或更高版本运行。脚本只读本地文件，不加载设备数据、不运行外部程序、不写登记表。
+
+```sh
+python3 -B tests/acct/evidence.py
+python3 -B tests/acct/evidence.py --list
+```
+
+- 按计划核对批次，检查上表的实现、测试和技术说明链接，核对当前 C 源、Python 检查脚本和账号层复核文档是否有对应入口。链接存在只能证明文件可定位。
+- 将框架中的接口与候选头、编译探针逐个比对，包含返回类型、参数顺序、指针层数及 const。此处不验证二进制布局、链接、导出或设备 ABI。
+- 复用规格和命令范围检查，分别列出已映射、条件式、未映射与拒绝结果。映射不能代替原版命令执行结果。
+- 逐项检查登记时点、责任、材料及状态。待签、待验、待补、保留两支和首版关闭均不计作签署。已签或已验类状态必须列出适用版本、签署人、有效日期和证据。脚本不核实签署资格或证据真伪。`--list` 仅显示编号、时点、状态和资料完整性，不输出签署人或证据正文。
+- 返回零只说明清单结构与引用一致。即使所有登记都有完整资料，仍需按责任分工人工复核。缺少设备实证不得结项。

@@ -1,0 +1,11 @@
+prefix=@WARD_PC_PREFIX@
+libdir=${prefix}/@WARD_PC_LIBDIR@
+includedir=${prefix}/include
+
+Name: libacct
+Description: wardlib local account interface
+Version: @WARD_PC_VERSION@
+Requires.private: libward
+Libs: -L${libdir} -lacct
+Libs.private: -lcrypt -pthread
+Cflags: -I${includedir}

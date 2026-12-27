@@ -1,5 +1,7 @@
 # wardlib 开发计划
 
+[账号层宿主实现与取证](./reviews/acct-host.md)并行推进四表、日志、策略、计数与受限执行路径，正式启动按[登记表](templates/libacct-entry.csv)逐项核准。
+
 [PRE-02](./reviews/acct-pre02.md) 在宿主内存中核对跨域请求、删除重建与旧版本冲突。产品准入条件不变。
 
 [libacct 设计与后续批次](./libacct-plan.md)列明阶段二启动条件、并行验证、各批依赖和向 PAM 移交的范围。[兼容复测](./reviews/libacct-review.md)更新 K01、Q03、Q09 的宿主结论。

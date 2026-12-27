@@ -8,7 +8,7 @@ DEV-00 的可编译样例全部放在 [tests/dev00](../tests/dev00)。本目录�
 | `wardlib/` | [原生口令引擎](./wardlib/)，依赖公共层 | DEV-03 |
 | `tools/` | 宿主和设备各自编译的命令 | DEV-05 |
 | `wardlib/compat/` | 两套独立适配层，各自调用原生引擎 | DEV-08 |
-| [libacct/](./libacct/) | 仅含合成四表与[稳定身份模型](../docs/development/reviews/acct-pre02.md)，默认关闭，不访问系统账号。产品数据与事务写入留待正式准入 | [PRE](../docs/development/libacct-plan.md) |
+| [libacct/](./libacct/) | [账号层宿主实现](../docs/development/reviews/acct-host.md)，包括四表、身份、策略、失败计数、提交恢复、批次与命令适配。仅合成数据及测试目录，默认关闭。设备后端待取证 | [PRE](../docs/development/libacct-plan.md) |
 | `helper/` | 受限执行入口 | 阶段二起 |
 | `wardpam/`、`ipmicred/` | PAM 和可选组件 | 阶段三 |
 

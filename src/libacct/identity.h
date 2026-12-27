@@ -80,6 +80,10 @@ typedef struct {
 ac_id_result ac_id_seed(ac_id_map *map, ac_domain domain, const ac_span files[AC_TABLES],
                         int gshadow, int split, ac_scratch *scratch);
 
+/* Internal only. Index must come directly from ac_index_files on a known
+ * active image. No rollback guarantee without the independent checkpoint. */
+ac_id_result ac_id_projection(const ac_id_map *map, const ac_scratch *scratch);
+
 /* Before admitting a restored map, compare every active binding with a trusted
  * independent checkpoint and the name/UID projection with a synthetic fileset.
  * Never use the rejected candidate for reads or writes. No automatic repair. */

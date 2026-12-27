@@ -11,6 +11,7 @@
 | 5 | [开发和验收计划](../../development/libacct-plan.md) · [准入登记](../../development/templates/libacct-entry.csv) | 离线验证、AC-00～11 的直接依赖和移交条件 |
 | 6 | [复审与实测](../../development/reviews/libacct-review.md) | 规格和计划的复审记录、宿主验证、阶段一兼容修复与差异 |
 | 7 | [PRE-02 实测](../../development/reviews/acct-pre02.md) | 稳定身份、归属、旧请求与检查点复验，限合成记录 |
+| 8 | [宿主开发与验证](../../development/reviews/acct-host.md) | AC-00～11 对应的源码、验证结果、外部条件与复审状态 |
 
 ## 如何使用清单
 

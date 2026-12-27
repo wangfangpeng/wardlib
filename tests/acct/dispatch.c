@@ -1,0 +1,921 @@
+#include "dispatch.h"
+#include "ward_test.h"
+
+#include <pthread.h>
+#include <string.h>
+
+#define S(s) ((ac_span){(s), sizeof(s) - 1})
+#define BIT(k) (UINT32_C(1) << (k))
+#define RUN(req, ...)                                                                              \
+    ac_dispatch_run(&f.profile, (ac_span[]){__VA_ARGS__},                                          \
+                    sizeof((ac_span[]){__VA_ARGS__}) / sizeof(ac_span), (req), 500, &out)
+
+static const ac_span files[AC_TABLES] = {S("root:x:0:0:::\na:x:1:10:::"),
+                                         S("root:!:::::::\na:!:10:1:7:2:::"),
+                                         S("root:x:0:\nusers:x:10:a"), S("users:!:a:a\nroot:!::")};
+
+typedef struct {
+    ac_dispatch_profile profile;
+    acct_execution actor;
+    size_t probe, fault;
+    acct_rc inject, delivery;
+    int cancel, transfer, already_used;
+    char *mutate;
+    acct_id delivered;
+    unsigned deliveries, queries, clears;
+} fixture;
+
+static acct_rc current(void *context, acct_execution *out)
+{
+    fixture *f = context;
+    /* Serialized by the domain monitor lock. */
+    if (++f->probe == f->fault)
+        return f->inject;
+    *out = f->actor;
+    return ACCT_OK;
+}
+
+static acct_rc deliver(void *context, acct_id id)
+{
+    fixture *f = context;
+    ++f->deliveries;
+    f->delivered = id;
+    if (f->mutate)
+        *f->mutate = 'z';
+    if (f->transfer)
+        ++f->actor.session;
+    if (f->cancel) {
+        ac_tx_result result;
+        return acct_cancel_op(f->profile.domain, id, &result);
+    }
+    if (f->already_used) {
+        /* Fault injection: another path wrongly consumed this reservation.
+         * The dispatcher cannot claim it applied its own requested change. */
+        acct_view *view = NULL;
+        acct_plan *plan = NULL;
+        ac_change change = {.kind = AC_GROUP_CREATE, .name = S("other"), .id = 40};
+        acct_rc rc = acct_snapshot(f->profile.domain, &id, &view);
+        if (!rc)
+            rc = acct_prepare(f->profile.domain, view, &change, 1, &plan);
+        acct_view_drop(&view);
+        if (rc)
+            return rc;
+        ac_tx_result result;
+        return acct_apply(f->profile.domain, &plan, &result);
+    }
+    return f->delivery;
+}
+
+static acct_rc failure(void *context, const acct_view *view, const ac_dispatch_failure *call,
+                       ac_fail_view *out)
+{
+    fixture *f = context;
+    /* Distinct, synthetic authority permits one exact owner and epoch. */
+    acct_summary s;
+    *out = (ac_fail_view){.revision = 99};
+    if (acct_admin_check(view) || acct_status(view, &s) || s.epoch != call->epoch ||
+        call->epoch != 1 || call->uid != 1 || call->name.size != 1 || *call->name.data != 'a' ||
+        call->until <= f->actor.now || call->until > f->actor.expires || !call->request)
+        return ACCT_DENIED;
+    if (call->kind == AC_CMD_QUERY_FAILURE) {
+        ++f->queries;
+        *out = (ac_fail_view){.revision = 1, .count = 3, .locked = 1};
+    } else if (call->kind == AC_CMD_RESET_FAILURE) {
+        ++f->clears;
+        *out = (ac_fail_view){.revision = 2};
+    } else {
+        return ACCT_UNSUPPORTED;
+    }
+    return ACCT_OK;
+}
+
+static int start(fixture *f)
+{
+    *f = (fixture){0};
+    f->actor = (acct_execution){
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    f->profile = (ac_dispatch_profile){.edit_tools = BIT(AC_TOOL_PWCK) - 1u,
+                                       .edit_mask = BIT(AC_EDIT_BOUND) - 2u,
+                                       .context = f,
+                                       .deliver = deliver,
+                                       .failure = failure};
+    acct_config cfg = {
+        .key = {9, 8, 7}, .current = current, .context = f, .retention = 100, .gshadow = 1};
+    WARD_CHECK(!acct_open(&cfg, files, &f->profile.domain));
+    return 0;
+}
+
+static int inspection(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.kind == AC_CMD_CHECK_USERS);
+    WARD_CHECK(out.summary.epoch == 1 && out.summary.accounts == 2 && out.summary.group_rows == 2);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.kind == AC_CMD_CHECK_GROUPS);
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("-i"), S("a")) && out.kind == AC_CMD_LIST_AGE);
+    WARD_CHECK(out.age_size && out.age_size < sizeof(out.age_text) &&
+               strstr(out.age_text, "1970-01-11"));
+    WARD_CHECK(out.iso8601 && out.days[0] == 10 && out.days[1] == 1 && out.days[2] == 7 &&
+               out.days[3] == 2 && out.days[4] == -1 && out.days[5] == -1);
+    WARD_CHECK(RUN(0, S("chage"), S("-l"), S("none")) == ACCT_NOT_FOUND && !out.days[0]);
+    f.actor.role = ACCT_INSPECT;
+    f.actor.real_uid = f.actor.effective_uid = 1;
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("a")) && out.days[0] == 10 && !out.iso8601);
+    WARD_CHECK(out.age_size && out.age_size < sizeof(out.age_text) && strstr(out.age_text, "Jan"));
+    WARD_CHECK(RUN(0, S("chage"), S("-l"), S("root")) == ACCT_DENIED && !out.kind && !out.age_size);
+    WARD_CHECK(RUN(0, S("pwck"), S("-r")) == ACCT_DENIED && !out.summary.accounts);
+    WARD_CHECK(RUN(0, S("grpck"), S("-r")) == ACCT_DENIED && !out.summary.group_rows);
+    WARD_CHECK(RUN(1, S("faillock"), S("--user=a")) == ACCT_DENIED);
+    WARD_CHECK(RUN(2, S("faillock"), S("--user=a"), S("--reset")) == ACCT_DENIED);
+    WARD_CHECK(RUN(3, S("userdel"), S("a")) == ACCT_DENIED && !out.id.request);
+    f.actor.effective_uid = 0;
+    WARD_CHECK(RUN(0, S("chage"), S("-l"), S("a")) == ACCT_DENIED);
+    WARD_CHECK(RUN(0, S("chage"), S("-l"), S("root")) == ACCT_DENIED);
+    f.actor.now = f.actor.expires;
+    WARD_CHECK(RUN(0, S("grpck"), S("-r")) == ACCT_DENIED);
+    WARD_CHECK(!f.deliveries && !f.queries && !f.clears);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int targeted(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(!RUN(1, S("faillock"), S("--user"), S("a")));
+    WARD_CHECK(out.kind == AC_CMD_QUERY_FAILURE && out.failure.locked && out.failure.count == 3);
+    WARD_CHECK(!RUN(2, S("faillock"), S("--user=a"), S("--reset")));
+    WARD_CHECK(out.kind == AC_CMD_RESET_FAILURE && !out.failure.revision && !out.failure.locked);
+    WARD_CHECK(RUN(3, S("faillock"), S("--user=root"), S("--reset")) == ACCT_DENIED);
+    WARD_CHECK(!out.kind && !out.failure.revision);
+    WARD_CHECK(RUN(4, S("faillock"), S("--user=nobody")) == ACCT_NOT_FOUND);
+    WARD_CHECK(RUN(5, S("faillock"), S("--reset")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(0, S("faillock"), S("--user=a")) == ACCT_INVALID);
+    ac_span args[] = {S("faillock"), S("--user=a")};
+    WARD_CHECK(ac_dispatch_run(&f.profile, args, 2, 6, 0, &out) == ACCT_INVALID);
+    WARD_CHECK(ac_dispatch_run(&f.profile, args, 2, 7, 10, &out) == ACCT_DENIED);
+    f.fault = f.probe + 3;
+    f.inject = ACCT_IO;
+    WARD_CHECK(RUN(8, S("faillock"), S("--user=a")) == ACCT_IO && !out.kind);
+    f.profile.failure = NULL;
+    WARD_CHECK(RUN(9, S("faillock"), S("--user=a")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!f.deliveries && f.queries == 1 && f.clears == 1);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int admission(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(ac_dispatch_run(NULL, NULL, 0, 0, 0, NULL) == ACCT_INVALID);
+    WARD_CHECK(ac_dispatch_run(NULL, NULL, 0, 0, 0, &out) == ACCT_INVALID);
+    WARD_CHECK(ac_dispatch_run(&(ac_dispatch_profile){0}, NULL, 0, 0, 0, &out) == ACCT_INVALID);
+    WARD_CHECK(ac_dispatch_lookup(NULL, (acct_id){0}, NULL) == ACCT_INVALID);
+    WARD_CHECK(ac_dispatch_lookup(NULL, (acct_id){0}, &out) == ACCT_INVALID);
+    WARD_CHECK(ac_dispatch_lookup(&(ac_dispatch_profile){0}, (acct_id){0}, &out) == ACCT_INVALID);
+    WARD_CHECK(ac_dispatch_lookup(&f.profile, (acct_id){0}, &out) == ACCT_INVALID);
+    acct_id fake = {.number = {9, 1}};
+    WARD_CHECK(ac_dispatch_lookup(&f.profile, fake, &out) == ACCT_INVALID);
+    fake.request = 1;
+    WARD_CHECK(ac_dispatch_lookup(&f.profile, fake, &out) == ACCT_UNKNOWN && !out.id.request);
+    WARD_CHECK(RUN(0, S("userdel"), S("a")) == ACCT_INVALID);
+    ac_span args[] = {S("userdel"), S("a")};
+    WARD_CHECK(ac_dispatch_run(&f.profile, args, 2, 1, 0, &out) == ACCT_INVALID);
+    WARD_CHECK(RUN(1, S("userdel"), S("-r"), S("a")) == ACCT_UNSUPPORTED);
+    size_t probes = f.probe;
+    f.profile.edit_tools = BIT(AC_TOOL_BOUND);
+    WARD_CHECK(RUN(1, S("userdel"), S("a")) == ACCT_INVALID);
+    for (unsigned k = AC_TOOL_PWCK; k < AC_TOOL_BOUND; ++k) {
+        f.profile.edit_tools = BIT(k) | BIT(AC_TOOL_USERDEL);
+        WARD_CHECK(RUN(1, S("userdel"), S("a")) == ACCT_INVALID);
+        WARD_CHECK(RUN(0, S("pwck"), S("-r")) == ACCT_INVALID && !out.summary.epoch);
+    }
+    f.profile.edit_tools = BIT(AC_TOOL_USERDEL);
+    f.profile.edit_mask = BIT(AC_CHANGE_NONE) | BIT(AC_USER_DROP);
+    WARD_CHECK(RUN(1, S("userdel"), S("a")) == ACCT_INVALID);
+    f.profile.edit_mask = BIT(AC_EDIT_BOUND);
+    WARD_CHECK(RUN(1, S("faillock"), S("--user=a")) == ACCT_INVALID && !f.queries);
+    WARD_CHECK(f.probe == probes);
+    f.profile.edit_mask = BIT(AC_EDIT_BOUND) - 2u;
+    f.profile.edit_tools = BIT(AC_TOOL_GROUPMOD);
+    WARD_CHECK(RUN(1, S("groupmod"), S("users")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("gpasswd"), S("-M"), S("a"), S("users")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = BIT(AC_GROUP_MEMBERS);
+    WARD_CHECK(RUN(1, S("groupmod"), S("-g20"), S("-Ua"), S("users")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = UINT32_MAX;
+    WARD_CHECK(RUN(1, S("groupmod"), S("-Ua"), S("users")) == ACCT_INVALID);
+    f.profile.side_effect_mask = 0;
+    f.profile.edit_mask = BIT(AC_GROUP_ID);
+    WARD_CHECK(RUN(1, S("groupmod"), S("-g20"), S("-Ua"), S("users")) == ACCT_UNSUPPORTED);
+    f.profile.deliver = NULL;
+    WARD_CHECK(RUN(1, S("groupmod"), S("-g20"), S("users")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!f.deliveries && !out.id.request);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.epoch == 1);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int committed(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(!RUN(1, S("groupadd"), S("-g20"), S("team")));
+    WARD_CHECK(out.kind == AC_CMD_EDIT && out.id.scope == ACCT_GROUPS && out.receipt.epoch == 2);
+    char name[] = "b";
+    f.mutate = name;
+    WARD_CHECK(!RUN(2, S("useradd"), S("-u50"), S("-g20"), S(name)));
+    WARD_CHECK(name[0] == 'z' && out.id.request == 2 && out.id.scope == ACCT_ACCOUNTS);
+    WARD_CHECK(out.receipt.outcome == AC_TX_NEW && out.receipt.epoch == 3);
+    WARD_CHECK(out.id.number.number == f.delivered.number.number && f.deliveries == 2);
+    acct_id id = out.id;
+    acct_view *v = NULL;
+    WARD_CHECK(!acct_snapshot(f.profile.domain, NULL, &v));
+    uint32_t uid, primary;
+    WARD_CHECK(!acct_find(v, S("b"), &uid, &primary) && uid == 50 && primary == 20);
+    WARD_CHECK(acct_find(v, S("z"), &uid, &primary) == ACCT_NOT_FOUND);
+    acct_view_drop(&v);
+    char value[] = "5";
+    f.mutate = value;
+    WARD_CHECK(!RUN(3, S("chage"), S("-m"), S(value), S("-E1970-01-20"), S("-I-1"), S("b")));
+    WARD_CHECK(value[0] == 'z' && out.receipt.epoch == 4);
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("b")));
+    WARD_CHECK(out.days[1] == 5 && out.days[4] == -1 && out.days[5] == 19);
+    f.mutate = NULL;
+    WARD_CHECK(RUN(3, S("userdel"), S("b")) == ACCT_CONFLICT && !out.id.request);
+    WARD_CHECK(!ac_dispatch_lookup(&f.profile, id, &out) && out.receipt.outcome == AC_TX_NEW);
+    WARD_CHECK(out.receipt.epoch == 3 && out.id.request == 2);
+    id.key.ns++;
+    WARD_CHECK(ac_dispatch_lookup(&f.profile, id, &out) == ACCT_UNKNOWN && !out.id.request);
+    WARD_CHECK(!RUN(4, S("gpasswd"), S("-M"), S("a,b"), S("-A"), S("a"), S("team")));
+    WARD_CHECK(!RUN(5, S("usermod"), S("-u51"), S("-lbee"), S("b")));
+    WARD_CHECK(!RUN(6, S("groupmod"), S("-g21"), S("-nrenamed"), S("team")));
+    WARD_CHECK(!RUN(7, S("userdel"), S("bee")));
+    WARD_CHECK(!RUN(8, S("groupdel"), S("renamed")));
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.summary.epoch == 9);
+    WARD_CHECK(f.deliveries == 8 && out.summary.accounts == 2 && out.summary.group_rows == 2);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int aborted(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    f.delivery = ACCT_IO;
+    WARD_CHECK(RUN(1, S("userdel"), S("a")) == ACCT_IO && out.cause == ACCT_IO);
+    WARD_CHECK(out.receipt.outcome == AC_TX_OLD && out.id.request == 1);
+    acct_id id = out.id;
+    WARD_CHECK(!ac_dispatch_lookup(&f.profile, id, &out) && out.receipt.outcome == AC_TX_OLD);
+    f.delivery = ACCT_OK;
+    f.cancel = 1;
+    WARD_CHECK(RUN(2, S("userdel"), S("a")) == ACCT_CONFLICT);
+    WARD_CHECK(out.receipt.outcome == AC_TX_OLD && out.cause == ACCT_CONFLICT);
+    f.cancel = 0;
+    /* Protected rename fails after the candidate GID change. No partial write. */
+    WARD_CHECK(RUN(3, S("groupmod"), S("-g20"), S("-nroot"), S("users")) == ACCT_DENIED);
+    WARD_CHECK(out.receipt.outcome == AC_TX_OLD && out.id.request == 3);
+    f.fault = f.probe + 2;
+    f.inject = ACCT_IO;
+    WARD_CHECK(RUN(4, S("userdel"), S("a")) == ACCT_IO && out.receipt.outcome == AC_TX_OLD);
+    const acct_rc errors[] = {ACCT_DENIED, ACCT_CONFLICT, ACCT_LIMIT};
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); ++i) {
+        f.fault = f.probe + 4;
+        f.inject = errors[i];
+        WARD_CHECK(RUN(5 + i, S("userdel"), S("a")) == errors[i]);
+        WARD_CHECK(out.receipt.outcome == AC_TX_OLD && out.cause == errors[i]);
+    }
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.epoch == 1);
+    WARD_CHECK(!RUN(8, S("groupadd"), S("-g20"), S("new")) && out.receipt.epoch == 2);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int uncertain(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    f.fault = 4;
+    f.inject = ACCT_IO;
+    /* An ambiguous apply must not cause cancellation even when lookup sees a
+     * reservation. The injected error here is known to precede commit. */
+    WARD_CHECK(RUN(1, S("userdel"), S("a")) == ACCT_UNKNOWN && out.cause == ACCT_IO);
+    WARD_CHECK(out.id.request == 1 && out.receipt.outcome == AC_TX_RESERVED);
+    acct_id id = out.id;
+    WARD_CHECK(ac_dispatch_lookup(&f.profile, id, &out) == ACCT_UNKNOWN);
+    WARD_CHECK(out.receipt.outcome == AC_TX_RESERVED && out.id.request == 1);
+    ac_tx_result r;
+    WARD_CHECK(!acct_cancel_op(f.profile.domain, id, &r) && r.outcome == AC_TX_OLD);
+    f.transfer = 1;
+    WARD_CHECK(RUN(2, S("userdel"), S("a")) == ACCT_UNKNOWN && out.cause == ACCT_UNKNOWN);
+    WARD_CHECK(out.id.request == 2 && !out.receipt.outcome);
+    id = out.id;
+    WARD_CHECK(ac_dispatch_lookup(&f.profile, id, &out) == ACCT_UNKNOWN && !out.id.request);
+    --f.actor.session;
+    f.transfer = 0;
+    WARD_CHECK(!acct_cancel_op(f.profile.domain, id, &r) && r.outcome == AC_TX_OLD);
+    /* Issue, failed delivery, initial lookup, failed cancel, second lookup. */
+    f.delivery = ACCT_DENIED;
+    f.fault = f.probe + 3;
+    WARD_CHECK(RUN(3, S("userdel"), S("a")) == ACCT_UNKNOWN && out.cause == ACCT_DENIED);
+    WARD_CHECK(out.receipt.outcome == AC_TX_RESERVED);
+    id = out.id;
+    f.actor.now = 500;
+    WARD_CHECK(ac_dispatch_lookup(&f.profile, id, &out) == ACCT_UNKNOWN);
+    WARD_CHECK(out.receipt.outcome == AC_TX_PENDING && f.deliveries == 3);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.epoch == 1);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int consumed(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    f.already_used = 1;
+    WARD_CHECK(RUN(1, S("groupadd"), S("-g30"), S("team")) == ACCT_CONFLICT);
+    WARD_CHECK(out.receipt.outcome == AC_TX_NEW && out.id.request == 1 && f.deliveries == 1);
+    WARD_CHECK(!ac_dispatch_lookup(&f.profile, out.id, &out) && out.receipt.epoch == 2);
+    f.already_used = 0;
+    WARD_CHECK(!RUN(2, S("groupadd"), S("-g30"), S("team")) && out.receipt.epoch == 3);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+typedef struct {
+    const ac_dispatch_profile *profile;
+    acct_rc rc;
+    ac_dispatch_result out;
+} worker;
+
+static void *compete(void *context)
+{
+    worker *w = context;
+    ac_span args[] = {S("groupadd"), S("-g22"), S("staff")};
+    w->rc = ac_dispatch_run(w->profile, args, 3, 1, 500, &w->out);
+    return NULL;
+}
+
+static int concurrent(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    enum { COUNT = 4 };
+    pthread_t threads[COUNT];
+    worker tasks[COUNT];
+    for (size_t i = 0; i < COUNT; ++i) {
+        tasks[i] = (worker){.profile = &f.profile};
+        WARD_CHECK(!pthread_create(&threads[i], NULL, compete, &tasks[i]));
+    }
+    unsigned successes = 0;
+    for (size_t i = 0; i < COUNT; ++i) {
+        WARD_CHECK(!pthread_join(threads[i], NULL));
+        if (tasks[i].rc == ACCT_OK) {
+            ++successes;
+            WARD_CHECK(tasks[i].out.receipt.outcome == AC_TX_NEW && tasks[i].out.id.request == 1);
+        } else {
+            WARD_CHECK(tasks[i].rc == ACCT_CONFLICT && !tasks[i].out.id.request);
+        }
+    }
+    WARD_CHECK(successes == 1 && f.deliveries == 1);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.summary.epoch == 2 &&
+               out.summary.group_rows == 3);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int metadata(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r"), S("--quiet")) && out.quiet);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r"), S("-S")) && out.quiet);
+    WARD_CHECK(!RUN(1, S("groupadd"), S("-g28"), S("extra")));
+    WARD_CHECK(!RUN(2, S("useradd"), S("-u19"), S("-g10"), S("-Gextra"), S("-d/home/new"),
+                    S("-s/bin/sh"), S("-c"), S("Example"), S("new")));
+    WARD_CHECK(!RUN(3, S("usermod"), S("-a"), S("-Gusers"), S("new")));
+    WARD_CHECK(!RUN(4, S("usermod"), S("-r"), S("-Gextra"), S("new")));
+    WARD_CHECK(!RUN(5, S("gpasswd"), S("-a"), S("new"), S("extra")));
+    WARD_CHECK(!RUN(6, S("gpasswd"), S("-d"), S("new"), S("extra")));
+    WARD_CHECK(RUN(7, S("usermod"), S("-Gmissing"), S("new")) == ACCT_NOT_FOUND);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && !out.quiet && out.summary.epoch == 7);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int provisioned(void)
+{
+    ac_creation_policy cfg = {.grant = 1,
+                              .default_group = 10,
+                              .ceiling = 1000,
+                              .row_limit = 20,
+                              .probe_limit = 20,
+                              .uid_count = 1,
+                              .uids = {100},
+                              .gid_count = 1,
+                              .gids = {200}};
+    WARD_CHECK(!ac_defaults_parse(S("UID_MIN 100\nUID_MAX 103\nGID_MIN 200\nGID_MAX 202\n"
+                                    "PASS_MIN_DAYS 2\nPASS_MAX_DAYS 45\nPASS_WARN_AGE 6\n"),
+                                  7, &cfg.login, NULL));
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(RUN(1, S("useradd"), S("new")) == ACCT_UNSUPPORTED);
+    f.profile.creation = &cfg;
+    WARD_CHECK(!RUN(1, S("groupadd"), S("project")));
+    char name[] = "project";
+    f.mutate = name;
+    WARD_CHECK(!RUN(2, S("useradd"), S("-g"), S(name), S("-f9"), S("new")));
+    WARD_CHECK(name[0] == 'z');
+    f.mutate = NULL;
+    WARD_CHECK(!RUN(3, S("useradd"), S("other")));
+    acct_view *v = NULL;
+    WARD_CHECK(!acct_snapshot(f.profile.domain, NULL, &v));
+    uint32_t uid, gid;
+    WARD_CHECK(!acct_find(v, S("new"), &uid, &gid) && uid == 101 && gid == 201);
+    WARD_CHECK(!acct_find(v, S("other"), &uid, &gid) && uid == 102 && gid == 10);
+    acct_view_drop(&v);
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("new")));
+    WARD_CHECK(out.days[1] == 2 && out.days[2] == 45 && out.days[3] == 6 && out.days[4] == 9);
+    WARD_CHECK(!RUN(4, S("usermod"), S("-gusers"), S("new")));
+    WARD_CHECK(!RUN(5, S("useradd"), S("-g10"), S("-u103"), S("last")));
+    WARD_CHECK(RUN(6, S("useradd"), S("full")) == ACCT_LIMIT);
+    WARD_CHECK(RUN(7, S("useradd"), S("-u100"), S("reserved")) == ACCT_CONFLICT);
+    WARD_CHECK(RUN(8, S("groupadd"), S("-g201"), S("taken")) == ACCT_CONFLICT);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.summary.epoch == 6);
+    acct_close(&f.profile.domain);
+
+    WARD_CHECK(!start(&f));
+    f.profile.creation = &cfg;
+    WARD_CHECK(RUN(1, S("useradd"), S("-gmissing"), S("z")) == ACCT_NOT_FOUND);
+    WARD_CHECK(RUN(2, S("useradd"), S("-u104"), S("z")) == ACCT_DENIED);
+    cfg.grant = 2;
+    WARD_CHECK(RUN(3, S("groupadd"), S("z")) == ACCT_DENIED);
+    cfg.grant = 1;
+    cfg.default_group = 0;
+    WARD_CHECK(RUN(4, S("useradd"), S("z")) == ACCT_UNSUPPORTED);
+    cfg.default_group = 10;
+    f.profile.side_effect_mask = BIT(AC_USER_AGE);
+    WARD_CHECK(RUN(5, S("useradd"), S("z")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = 0;
+    cfg.login.values[AC_DEF_CREATE_HOME].value = 1;
+    WARD_CHECK(RUN(6, S("useradd"), S("z")) == ACCT_UNSUPPORTED);
+    cfg.login.values[AC_DEF_CREATE_HOME].value = 0;
+    cfg.ceiling = 0;
+    WARD_CHECK(RUN(7, S("groupadd"), S("z")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(8, S("usermod"), S("-gusers"), S("a")) == ACCT_LIMIT);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.epoch == 1);
+    acct_close(&f.profile.domain);
+    WARD_CHECK(!start(&f));
+    f.profile.creation = &cfg;
+    WARD_CHECK(RUN(1, S("usermod"), S("-g10"), S("a")) == ACCT_LIMIT);
+    cfg.ceiling = 1000;
+    cfg.grant = 2;
+    WARD_CHECK(RUN(2, S("usermod"), S("-g10"), S("a")) == ACCT_DENIED);
+    WARD_CHECK(RUN(3, S("usermod"), S("-gusers"), S("a")) == ACCT_DENIED);
+    cfg.grant = 1;
+    WARD_CHECK(RUN(4, S("usermod"), S("-g11"), S("a")) == ACCT_NOT_FOUND);
+    WARD_CHECK(RUN(5, S("usermod"), S("-gunlisted"), S("a")) == ACCT_NOT_FOUND);
+    WARD_CHECK(!RUN(6, S("groupadd"), S("-g201"), S("new")));
+    WARD_CHECK(!RUN(7, S("usermod"), S("-g201"), S("a")));
+    WARD_CHECK(!RUN(8, S("usermod"), S("-gusers"), S("a")));
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int special_creation(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    ac_creation_policy cfg = {
+        .grant = 1, .default_group = 10, .ceiling = 1000, .row_limit = 20, .probe_limit = 20};
+    WARD_CHECK(
+        !ac_defaults_parse(S("UID_MIN 100\nUID_MAX 103\nGID_MIN 200\nGID_MAX 203\n"
+                             "SYS_UID_MIN 50\nSYS_UID_MAX 59\nSYS_GID_MIN 30\nSYS_GID_MAX 39\n"
+                             "USERGROUPS_ENAB yes\nCREATE_HOME yes\n"),
+                           7, &cfg.login, NULL));
+    WARD_CHECK(RUN(1, S("groupadd"), S("-r"), S("foo")) == ACCT_UNSUPPORTED);
+    f.profile.creation = &cfg;
+    WARD_CHECK(RUN(1, S("useradd"), S("-N"), S("-U"), S("foo")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-U"), S("-gusers"), S("foo")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-b/home"), S("-d/opt/abc"), S("foo")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-b.."), S("foo")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-r"), S("-f3"), S("foo")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-r"), S("-e3"), S("foo")) == ACCT_FORMAT);
+    f.profile.edit_tools -= BIT(AC_TOOL_GROUPADD);
+    WARD_CHECK(RUN(1, S("useradd"), S("-r"), S("foo")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!f.deliveries);
+    f.profile.edit_tools += BIT(AC_TOOL_GROUPADD);
+    WARD_CHECK(!RUN(1, S("groupadd"), S("-r"), S("extra")));
+    WARD_CHECK(!RUN(2, S("useradd"), S("--system"), S("-U"), S("svc")));
+    WARD_CHECK(out.id.scope == ACCT_MIXED);
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("svc")));
+    for (size_t i = 0; i < 6; ++i)
+        WARD_CHECK(out.days[i] == -1);
+    WARD_CHECK(!RUN(3, S("useradd"), S("-M"), S("-b/home"), S("new")));
+    WARD_CHECK(!RUN(4, S("useradd"), S("-M"), S("-N"), S("other")));
+    WARD_CHECK(!RUN(5, S("useradd"), S("-M"), S("-gextra"), S("third")));
+    WARD_CHECK(RUN(6, S("useradd"), S("-M"), S("-U"), S("a")) != ACCT_OK);
+    WARD_CHECK(out.receipt.outcome == AC_TX_OLD);
+    f.profile.side_effect_mask = BIT(AC_GROUP_CREATE);
+    WARD_CHECK(RUN(7, S("useradd"), S("-M"), S("last")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 6 &&
+               out.summary.group_rows == 5 && out.summary.epoch == 6);
+    acct_view *v = NULL;
+    WARD_CHECK(!acct_snapshot(f.profile.domain, NULL, &v));
+    uint32_t uid, gid;
+    WARD_CHECK(!acct_find(v, S("svc"), &uid, &gid) && uid == 59 && gid == 38);
+    WARD_CHECK(!acct_find(v, S("new"), &uid, &gid) && uid == 100 && gid == 200);
+    WARD_CHECK(!acct_find(v, S("other"), &uid, &gid) && uid == 101 && gid == 10);
+    WARD_CHECK(!acct_find(v, S("third"), &uid, &gid) && uid == 102 && gid == 39);
+    acct_view_drop(&v);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int consistent_dates(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(RUN(1, S("chage"), S("-m8"), S("a")) == ACCT_FORMAT);
+    WARD_CHECK(out.receipt.outcome == AC_TX_OLD);
+    WARD_CHECK(RUN(2, S("chage"), S("-M9223372036854775807"), S("a")) == ACCT_LIMIT);
+    WARD_CHECK(RUN(3, S("chage"), S("-E2932897"), S("a")) == ACCT_LIMIT);
+    WARD_CHECK(RUN(4, S("chage"), S("-I2932890"), S("a")) == ACCT_LIMIT);
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("a")) && out.days[1] == 1 && out.days[2] == 7 &&
+               out.days[5] == -1);
+    WARD_CHECK(!RUN(5, S("chage"), S("-m8"), S("-M10"), S("-E2932896"), S("a")));
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("-i"), S("a")) && out.days[1] == 8 &&
+               out.days[2] == 10 && out.age_size < sizeof(out.age_text) &&
+               strstr(out.age_text, "9999-12-31"));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.epoch == 2);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int ownership(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    ac_creation_policy cfg = {
+        .grant = 1, .default_group = 10, .ceiling = 1000, .row_limit = 20, .probe_limit = 20};
+    WARD_CHECK(!ac_defaults_parse(S("UID_MIN 100\nUID_MAX 105\nGID_MIN 200\nGID_MAX 205\n"
+                                    "USERGROUPS_ENAB yes\n"),
+                                  7, &cfg.login, NULL));
+    WARD_CHECK(!start(&f));
+    f.profile.creation = &cfg;
+    WARD_CHECK(!RUN(1, S("useradd"), S("new")));
+    f.profile.edit_tools -= BIT(AC_TOOL_GROUPDEL);
+    WARD_CHECK(RUN(2, S("userdel"), S("new")) == ACCT_UNSUPPORTED);
+    f.profile.edit_tools += BIT(AC_TOOL_GROUPDEL);
+    WARD_CHECK(!RUN(3, S("userdel"), S("new")) && out.id.scope == ACCT_MIXED);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 2 &&
+               out.summary.group_rows == 2);
+    WARD_CHECK(!RUN(4, S("useradd"), S("new")));
+    WARD_CHECK(!RUN(5, S("gpasswd"), S("-A"), S("a"), S("new")));
+    WARD_CHECK(!RUN(6, S("userdel"), S("new")));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 2 &&
+               out.summary.group_rows == 3);
+    WARD_CHECK(RUN(7, S("useradd"), S("new")) != ACCT_OK);
+    WARD_CHECK(RUN(8, S("userdel"), S("missing")) == ACCT_NOT_FOUND);
+    acct_close(&f.profile.domain);
+
+    WARD_CHECK(!start(&f));
+    f.profile.creation = &cfg;
+    WARD_CHECK(!RUN(1, S("groupadd"), S("-g202"), S("10")));
+    WARD_CHECK(RUN(2, S("usermod"), S("-g10"), S("a")) == ACCT_CONFLICT);
+    WARD_CHECK(RUN(3, S("useradd"), S("-g10"), S("new")) == ACCT_CONFLICT);
+    WARD_CHECK(RUN(4, S("useradd"), S("-g010"), S("new")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(4, S("groupadd"), S("-r"), S("system")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!RUN(5, S("useradd"), S("-N"), S("-gusers"), S("new")));
+    WARD_CHECK(!RUN(6, S("userdel"), S("new")));
+    f.profile.side_effect_mask = BIT(AC_USER_HOME);
+    WARD_CHECK(RUN(7, S("useradd"), S("-b/opt"), S("new")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = 0;
+    cfg.login.values[AC_DEF_USER_GROUPS].value = 0;
+    WARD_CHECK(!RUN(7, S("useradd"), S("-U"), S("abc")));
+    WARD_CHECK(!RUN(8, S("userdel"), S("abc")));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.group_rows == 4);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int ordered(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(RUN(1, S("pwck"), S("-s")) == ACCT_UNSUPPORTED);
+    f.profile.sort_tools = BIT(AC_TOOL_USERADD);
+    WARD_CHECK(RUN(1, S("grpck"), S("-s")) == ACCT_INVALID);
+    f.profile.sort_tools = BIT(AC_TOOL_PWCK);
+    WARD_CHECK(RUN(1, S("grpck"), S("-s")) == ACCT_UNSUPPORTED);
+    f.actor.role = ACCT_INSPECT;
+    WARD_CHECK(RUN(1, S("pwck"), S("-s")) == ACCT_DENIED);
+    f.actor.role = ACCT_ADMIN;
+    WARD_CHECK(!f.deliveries);
+    WARD_CHECK(!RUN(1, S("pwck"), S("-s")) && out.id.scope == ACCT_ACCOUNTS &&
+               out.receipt.outcome == AC_TX_NEW);
+    f.profile.sort_tools = BIT(AC_TOOL_GRPCK);
+    WARD_CHECK(!RUN(2, S("grpck"), S("--sort")) && out.id.scope == ACCT_GROUPS);
+    f.delivery = ACCT_IO;
+    WARD_CHECK(RUN(3, S("grpck"), S("-s")) == ACCT_IO && out.receipt.outcome == AC_TX_OLD);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.epoch == 3 && out.summary.accounts == 2);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int creation_files(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    ac_creation_policy cfg = {.grant = 1,
+                              .ceiling = 1000,
+                              .row_limit = 20,
+                              .probe_limit = 20,
+                              .user_source = 91,
+                              .mail_default = AC_UD_MAIL_NO};
+    WARD_CHECK(!ac_defaults_parse(S("UID_MIN 100\nUID_MAX 105\nGID_MIN 200\nGID_MAX 205\n"
+                                    "SYS_UID_MIN 40\nSYS_UID_MAX 45\n"),
+                                  7, &cfg.login, NULL));
+    WARD_CHECK(!start(&f));
+    f.profile.creation = &cfg;
+    char file[] = "GROUP=users\nHOME=/data\nSHELL=/bin/sh\nINACTIVE=8\n"
+                  "EXPIRE=1970-01-31\nGROUPS=201\nLOG_INIT=no\n";
+    cfg.file = S(file);
+    WARD_CHECK(!RUN(1, S("groupadd"), S("-g201"), S("project")));
+    f.mutate = file + 6;
+    WARD_CHECK(!RUN(2, S("useradd"), S("new")));
+    WARD_CHECK(file[6] == 'z');
+    f.mutate = NULL;
+    file[6] = 'u';
+    acct_view *v = NULL;
+    uint32_t uid, gid;
+    WARD_CHECK(!acct_snapshot(f.profile.domain, NULL, &v));
+    WARD_CHECK(!acct_find(v, S("new"), &uid, &gid) && uid == 100 && gid == 10);
+    acct_view_drop(&v);
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("new")) && out.days[4] == 8 && out.days[5] == 30);
+    WARD_CHECK(!RUN(3, S("gpasswd"), S("-dnew"), S("project")));
+    WARD_CHECK(!RUN(4, S("useradd"), S("-d/custom"), S("-s/bin/other"), S("-G"), S(""), S("-e"),
+                    S(""), S("-f-1"), S("-g201"), S("second")));
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("second")) && out.days[4] == -1 && out.days[5] == -1);
+    WARD_CHECK(!RUN(5, S("useradd"), S("-r"), S("service")));
+    WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("service")) && out.days[4] == -1 &&
+               out.days[5] == -1);
+    f.profile.side_effect_mask = BIT(AC_USER_HOME);
+    WARD_CHECK(RUN(6, S("useradd"), S("other")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = BIT(AC_USER_SHELL);
+    WARD_CHECK(RUN(7, S("useradd"), S("other")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = BIT(AC_USER_GROUPS);
+    WARD_CHECK(RUN(8, S("useradd"), S("other")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 5 && out.summary.epoch == 6);
+    acct_close(&f.profile.domain);
+
+    WARD_CHECK(!start(&f));
+    f.profile.creation = &cfg;
+    cfg.default_group = 10;
+    WARD_CHECK(RUN(1, S("useradd"), S("x")) == ACCT_INVALID);
+    cfg.default_group = 0;
+    cfg.user_source = 0;
+    WARD_CHECK(RUN(1, S("useradd"), S("x")) == ACCT_INVALID);
+    cfg.user_source = 92;
+    cfg.file = (ac_span){NULL, 2};
+    WARD_CHECK(RUN(1, S("useradd"), S("x")) == ACCT_INVALID);
+    cfg.file = (ac_span){"", AC_LINE_BYTES + 1u};
+    WARD_CHECK(RUN(1, S("useradd"), S("x")) == ACCT_LIMIT);
+    WARD_CHECK(!f.deliveries);
+    cfg.file = S("GROUP=users\n");
+    WARD_CHECK(RUN(1, S("useradd"), S("x")) == ACCT_UNSUPPORTED);
+    cfg.file = S("GROUP=users\nLOG_INIT=no\nCREATE_MAIL_SPOOL=yes\n");
+    WARD_CHECK(RUN(2, S("useradd"), S("x")) == ACCT_UNSUPPORTED);
+    cfg.file = S("GROUP=users\nLOG_INIT=no\nINACTIVE=abc\n");
+    WARD_CHECK(RUN(3, S("useradd"), S("x")) == ACCT_FORMAT);
+    cfg.file = S("GROUP=missing\nLOG_INIT=no\n");
+    WARD_CHECK(RUN(4, S("useradd"), S("x")) == ACCT_UNSUPPORTED);
+    cfg.file = S("GROUP=users\nLOG_INIT=no\n");
+    cfg.mail_default = AC_UD_MAIL_UNSET;
+    WARD_CHECK(RUN(5, S("useradd"), S("x")) == ACCT_UNSUPPORTED);
+    cfg.mail_default = AC_UD_MAIL_NO;
+    WARD_CHECK(!RUN(6, S("useradd"), S("x")));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 3);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int delivery_gates(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    ac_creation_policy cfg = {.grant = 1,
+                              .ceiling = 1000,
+                              .row_limit = 20,
+                              .probe_limit = 20,
+                              .user_source = 1,
+                              .mail_default = AC_UD_MAIL_NO,
+                              .file = S("GROUP=0\nLOG_INIT=no\n")};
+    WARD_CHECK(!start(&f));
+    f.profile.creation = &cfg;
+    WARD_CHECK(RUN(1, S("useradd"), S("x")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("groupadd"), S("x")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!ac_defaults_parse(S("UID_MIN 100\nUID_MAX 105\nGID_MIN 200\nGID_MAX 205\n"
+                                    "CREATE_HOME yes\n"),
+                                  7, &cfg.login, NULL));
+    WARD_CHECK(RUN(1, S("useradd"), S("x")) == ACCT_UNSUPPORTED);
+    cfg.mail_default = 77u;
+    WARD_CHECK(RUN(1, S("useradd"), S("-M"), S("x")) == ACCT_INVALID);
+    cfg.mail_default = AC_UD_MAIL_NO;
+    f.profile.side_effect_mask = BIT(AC_GROUP_CREATE);
+    WARD_CHECK(RUN(1, S("useradd"), S("-M"), S("-U"), S("x")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = BIT(AC_USER_AGE);
+    WARD_CHECK(RUN(1, S("useradd"), S("-M"), S("x")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = BIT(AC_USER_HOME);
+    WARD_CHECK(RUN(1, S("useradd"), S("-M"), S("x")) == ACCT_UNSUPPORTED);
+    f.profile.side_effect_mask = 0;
+    cfg.grant = 0;
+    WARD_CHECK(RUN(1, S("useradd"), S("-M"), S("x")) == ACCT_DENIED);
+    cfg.grant = 1;
+    WARD_CHECK(!f.deliveries && !out.id.request);
+    WARD_CHECK(RUN(1, S("useradd"), S("-M"), S("x")) == ACCT_DENIED);
+    cfg.file = S("GROUP=root\nLOG_INIT=no\n");
+    WARD_CHECK(RUN(2, S("useradd"), S("-M"), S("x")) == ACCT_DENIED);
+    WARD_CHECK(!RUN(3, S("useradd"), S("-M"), S("-gusers"), S("x")));
+    cfg.file = S("GROUP=root\nGROUP=users\nLOG_INIT=no\n");
+    WARD_CHECK(RUN(4, S("useradd"), S("-M"), S("y")) == ACCT_CONFLICT);
+    WARD_CHECK(!RUN(5, S("usermod"), S("-c"), S("-h"), S("a")) && out.kind == AC_CMD_EDIT);
+    WARD_CHECK(!RUN(6, S("usermod"), S("--comment"), S("--help"), S("a")) &&
+               out.kind == AC_CMD_EDIT);
+    WARD_CHECK(RUN(7, S("userdel"), S("--"), S("-h")) != ACCT_OK && !out.help.size);
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 3);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int fragmented(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    acct_close(&f.profile.domain);
+    const ac_span split[AC_TABLES] = {files[0], files[1], S("root:x:0:\na:x:10:a\na:x:10:"),
+                                      S("a:!::a\nroot:!::")};
+    acct_config domain = {.key = {9, 8, 8},
+                          .current = current,
+                          .context = &f,
+                          .retention = 100,
+                          .gshadow = 1,
+                          .split = 1};
+    WARD_CHECK(!acct_open(&domain, split, &f.profile.domain));
+    ac_creation_policy cfg = {.grant = 1, .ceiling = 1000, .row_limit = 20, .probe_limit = 20};
+    WARD_CHECK(!ac_defaults_parse(S("USERGROUPS_ENAB yes\n"), 2, &cfg.login, NULL));
+    f.profile.creation = &cfg;
+    WARD_CHECK(!RUN(1, S("userdel"), S("a")));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 1 &&
+               out.summary.group_rows == 3);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.summary.epoch == 2);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int command_overrides(void)
+{
+    ac_creation_policy cfg = {.grant = 1,
+                              .default_group = 10,
+                              .ceiling = 1000,
+                              .row_limit = 20,
+                              .probe_limit = 20,
+                              .uid_count = 1,
+                              .uids = {103},
+                              .gid_count = 1,
+                              .gids = {203}};
+    WARD_CHECK(!ac_defaults_parse(S("UID_MIN 100\nUID_MAX 105\nGID_MIN 200\nGID_MAX 205\n"), 7,
+                                  &cfg.login, NULL));
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=101"), S("u")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("useradd"), S("-l"), S("u")) == ACCT_UNSUPPORTED);
+    f.profile.creation = &cfg;
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=101"), S("u")) == ACCT_DENIED);
+    WARD_CHECK(RUN(1, S("useradd"), S("-l"), S("u")) == ACCT_DENIED);
+    cfg.allow_narrow = cfg.allow_no_log_init = 1;
+    WARD_CHECK(RUN(1, S("useradd"), S("-l"), S("u")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("useradd"), S("-K"), S("-h"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("--key"), S("--help"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=101"), S("-D")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-r"), S("-KGID_MIN=201"), S("g")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("u"), S("--key")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("--key==1"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("--key=UID_MAX="), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=0"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=0100"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MAX=4294967295"), S("u")) == ACCT_LIMIT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=100,UID_MAX=101"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=100"), S("--key"), S("UID_MIN=101"), S("u")) ==
+               ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MAX=100"), S("-KUID_MIN=101"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=100"), S("-r"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KGID_MIN=201"), S("u")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-KUID_MIN=101"), S("g")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KPASS_MAX_DAYS=95"), S("u")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=99"), S("u")) == ACCT_DENIED);
+    WARD_CHECK(RUN(1, S("useradd"), S("-KUID_MIN=106"), S("u")) == ACCT_DENIED);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-KGID_MAX=206"), S("g")) == ACCT_DENIED);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-KGID_MAX=201"), S("-g202"), S("g")) == ACCT_DENIED);
+    cfg.ceiling = 204;
+    WARD_CHECK(RUN(1, S("groupadd"), S("-KGID_MAX=201"), S("g")) == ACCT_DENIED);
+    cfg.ceiling = 1000;
+    cfg.login.values[AC_DEF_GID_MAX].origin = AC_DEF_UNSET;
+    WARD_CHECK(RUN(1, S("groupadd"), S("-KGID_MAX=201"), S("g")) == ACCT_UNSUPPORTED);
+    cfg.login.values[AC_DEF_GID_MAX].origin = AC_DEF_LOGIN;
+    WARD_CHECK(!f.deliveries && !out.id.request);
+    WARD_CHECK(
+        !RUN(1, S("groupadd"), S("--key=GID_MAX=204"), S("-K"), S("GID_MIN=203"), S("project")));
+    char key[] = "UID_MIN=103";
+    f.mutate = &key[8];
+    WARD_CHECK(
+        !RUN(2, S("useradd"), S("-gproject"), S("--key"), S(key), S("-KUID_MAX=104"), S("u")));
+    WARD_CHECK(key[8] == 'z');
+    f.mutate = NULL;
+    WARD_CHECK(!RUN(3, S("useradd"), S("-KUID_MAX=101"), S("-u101"), S("-U"), S("private")));
+    WARD_CHECK(RUN(4, S("useradd"), S("-KUID_MIN=103"), S("-KUID_MAX=103"), S("full")) ==
+               ACCT_LIMIT);
+    WARD_CHECK(out.receipt.outcome == AC_TX_OLD);
+    WARD_CHECK(!RUN(5, S("useradd"), S("next")));
+    acct_view *v = NULL;
+    uint32_t uid, gid;
+    WARD_CHECK(!acct_snapshot(f.profile.domain, NULL, &v));
+    WARD_CHECK(!acct_find(v, S("u"), &uid, &gid) && uid == 104 && gid == 204);
+    WARD_CHECK(!acct_find(v, S("private"), &uid, &gid) && uid == 101 && gid == 205);
+    WARD_CHECK(!acct_find(v, S("next"), &uid, &gid) && uid == 105 && gid == 10);
+    WARD_CHECK(acct_find(v, S("full"), &uid, &gid) == ACCT_NOT_FOUND);
+    WARD_CHECK(cfg.login.values[AC_DEF_UID_MIN].value == 100 &&
+               cfg.login.values[AC_DEF_GID_MIN].value == 200);
+    acct_view_drop(&v);
+    acct_close(&f.profile.domain);
+
+    WARD_CHECK(!start(&f));
+    cfg.default_group = 0;
+    cfg.user_source = 1;
+    cfg.mail_default = AC_UD_MAIL_NO;
+    cfg.file = S("GROUP=users\nLOG_INIT=yes\n");
+    f.profile.creation = &cfg;
+    WARD_CHECK(RUN(1, S("useradd"), S("-l"), S("--no-log-init"), S("u")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-D"), S("-l")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("useradd"), S("u")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!RUN(2, S("useradd"), S("--no-log-init"), S("u")));
+    acct_audit_record audit;
+    WARD_CHECK(!acct_audit_lookup(f.profile.domain, out.id, &audit) &&
+               audit.kind == ACCT_AUDIT_EDIT);
+    WARD_CHECK(RUN(3, S("useradd"), S("v")) == ACCT_UNSUPPORTED);
+    cfg.file = S("GROUP=users\nLOG_INIT=yes\nCREATE_MAIL_SPOOL=yes\n");
+    WARD_CHECK(RUN(4, S("useradd"), S("-l"), S("v")) == ACCT_UNSUPPORTED);
+    cfg.file = S("GROUP=users\n");
+    f.profile.side_effect_mask = BIT(AC_USER_CREATE);
+    WARD_CHECK(RUN(5, S("useradd"), S("-l"), S("v")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!out.id.request);
+    f.profile.side_effect_mask = 0;
+    WARD_CHECK(!RUN(5, S("useradd"), S("-l"), S("v")));
+    WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.accounts == 4 && out.summary.epoch == 3);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+int main(void)
+{
+    WARD_CHECK(!command_overrides());
+    WARD_CHECK(!fragmented());
+    WARD_CHECK(!delivery_gates());
+    WARD_CHECK(!creation_files());
+    WARD_CHECK(!ordered());
+    WARD_CHECK(!consistent_dates());
+    WARD_CHECK(!ownership());
+    WARD_CHECK(!special_creation());
+    ac_dispatch_result out;
+    WARD_CHECK(!ac_dispatch_run(NULL, (ac_span[]){S("useradd"), S("--help")}, 2, 0, 0, &out));
+    WARD_CHECK(out.help.size && out.kind == AC_CMD_HELP && !out.id.request);
+    WARD_CHECK(ac_dispatch_run(NULL, (ac_span[]){S("pwck"), S("-h"), S("file")}, 3, 0, 0, &out) ==
+               ACCT_FORMAT);
+    WARD_CHECK(!out.help.size);
+    WARD_CHECK(!provisioned());
+    WARD_CHECK(!metadata());
+    WARD_CHECK(!inspection());
+    WARD_CHECK(!targeted());
+    WARD_CHECK(!admission());
+    WARD_CHECK(!committed());
+    WARD_CHECK(!aborted());
+    WARD_CHECK(!uncertain());
+    WARD_CHECK(!consumed());
+    WARD_CHECK(!concurrent());
+    return 0;
+}

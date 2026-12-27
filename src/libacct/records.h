@@ -41,6 +41,8 @@ typedef struct {
 
 /* Shared structural name check. This does not enforce device naming policy. */
 int ac_name_valid(ac_span name);
+/* Metadata only. A successful lexical check cannot authorize path access. */
+int ac_account_path(ac_span path);
 
 /* Single line without LF. Inputs are borrowed, valid for their stated byte length,
  * and disjoint from out. On success, views expire with the input. On failure out
@@ -52,7 +54,7 @@ typedef struct {
     ac_span name;
     uint64_t id;
     uint64_t primary;
-    uint64_t member_bits;
+    uint64_t member_bits, admin_bits;
     int split_marker;
 } ac_ref;
 

@@ -1,5 +1,7 @@
 # 从功能需求到开发批次
 
+[账号层宿主验证](./reviews/acct-host.md)分列 AC-00～11 的实施范围与未验部分，具体用例追溯见[专项矩阵](../design/libacct/compatibility.md)。
+
 [PRE-02](./reviews/acct-pre02.md) 关联 FR-A-04/06/14 与 AT-08 中的身份绑定和版本复核。入口为 `tests/acct/identity.c`。仅覆盖合成元数据，正式验收另测。
 
 [第二层兼容矩阵](../design/libacct/compatibility.md)逐项关联 FR-A-01～16、AC01～15、FL01～05 与命令编号，见[批次和验收表](./libacct-plan.md)。阶段一追加 [K01～03](./reviews/compat-k.md)、[Q03](./reviews/compat-q03.md)、[Q09](./reviews/compat-q09.md) 的隔离复测。
