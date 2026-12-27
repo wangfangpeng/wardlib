@@ -249,7 +249,18 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
         r->id.domain = cfg->key.id;
         slot->owner.domain = cfg->key;
     }
-    NUMBER(op->prepared, int, 1);
+    /* Bit 1 marks a path-bound reservation. Only its synchronous driver
+     * may use it. Once terminal, the original 0/1 encoding is sufficient. */
+    if (!w->reading && ((unsigned)op->prepared > 1u || (unsigned)op->selected > 1u))
+        return 0;
+    unsigned flags = w->reading ? 0u : (unsigned)op->prepared | ((unsigned)op->selected << 1);
+    NUMBER(flags, unsigned, 3);
+    if (w->reading) {
+        op->prepared = (int)(flags & 1u);
+        op->selected = (int)(flags >> 1);
+    }
+    if (op->selected && (r->outcome != AC_TX_RESERVED || slot->owner.scope > ACCT_MIXED))
+        return 0;
     NUMBER(op->unchanged, int, 1);
     if (!issuer(w, &op->issuer) || op->issuer.grant != slot->owner.actor ||
         op->issuer.now > s->checkpoint || slot->owner.scope < ACCT_ACCOUNTS ||
@@ -283,7 +294,8 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
         NUMBER(op->audit.old_skipped, size_t, op->event.changes);
     }
     unsigned transfer = op->event.changed_tables >> ACCT_HOME_SHIFT;
-    if (transfer && !(op->event.changed_tables & ACCT_HOME_BIT))
+    if ((transfer && !(op->event.changed_tables & ACCT_HOME_BIT)) ||
+        (op->selected && (op->event.changed_tables & ACCT_HOME_BIT)))
         return 0;
     int release = slot->owner.scope == ACCT_HOME_RELEASE;
     if (release) {

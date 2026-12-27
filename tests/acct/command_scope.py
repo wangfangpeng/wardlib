@@ -46,6 +46,8 @@ FAILL = {"FL01": "--user NAME", "FL02": "--user NAME --reset", "FL03": "<base>",
          "FL04": "--reset", "FL05": "--dir DIR / --conf FILE"}
 START = "<!-- command-scope:start -->"
 END = "<!-- command-scope:end -->"
+DIFF_START = "<!-- option-comparisons:start -->"
+DIFF_END = "<!-- option-comparisons:end -->"
 
 
 def check(ok, reason):
@@ -787,10 +789,90 @@ def check_imports(rows, observed):
         register(rows, observed, key, "HOST_IMPORT")
 
 
+def check_directories(rows, observed):
+    """Pin the original table effects and bind the HOST replay to all 19 IDs."""
+    path = Path(__file__).with_name("dir_fields.tsv")
+    raw = path.read_bytes()
+    check(hashlib.sha256(raw).hexdigest() ==
+          "1630f18265c544e191134dbc26002500df85521f8e1744617e0c2c33f0b494c6",
+          "review original directory field observations")
+    fields = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    names = {r["case_id"]: r["form"] for r in rows if r["case_id"] in observed and
+             ("--root " in r["form"] or "--prefix " in r["form"])}
+    check(len(names) == 19 and [f["case_id"] for f in fields] == sorted(names),
+          "directory capture IDs")
+    source_data = path.with_name("option_observations.tsv").read_text(encoding="ascii")
+    data = {(s["case_id"], s["probe"]): s for s in
+            csv.DictReader(source_data.splitlines(), delimiter="\t")}
+    replay = without_comments(path.with_name("archive_path_vectors.c").read_text(encoding="utf-8"))
+    required(replay, '#include "option_probes.h"', '#include "group_paths.inc"',
+             "ac_archive_path_run(", "ac_dispatch_lookup(", "acct_audit_lookup(",
+             "acct_notify_ack(", "outer_files(", "verify_fields(", "AC_TX_PUBLISH")
+    required(source("archive_path.c"), "ac_archive_path_run(")
+    operations = {"chage": ("AGE", "inner"), "chpasswd": ("IMPORT", "inner"),
+                  "gpasswd": ("MEMBER", "aux"), "groupadd": ("CREATE_GROUP", "team"),
+                  "groupdel": ("DROP_GROUP", "aux"), "groupmod": ("RENAME_GROUP", "aux"),
+                  "grpck": ("CHECK_GROUPS", ""), "pwck": ("CHECK_USERS", ""),
+                  "useradd": ("CREATE_USER", "extra"), "userdel": ("DROP_USER", "inner"),
+                  "usermod": ("EDIT_USER", "inner")}
+    for f in fields:
+        key = f["case_id"]
+        tool = key.split(".")[0]
+        mode = "ROOT" if "--root " in names[key] else "PREFIX"
+        flag = "-Q" if tool == "gpasswd" else "-R" if mode == "ROOT" else "-P"
+        check(names[key] == flag + (", --root CHROOT_DIR" if mode == "ROOT" else
+                                   ", --prefix PREFIX_DIR"), key)
+        op, target = operations[tool]
+        required(replay, f'{{"{key}", AC_PATH_{mode}, {op}, "{target}"}}')
+        a, b = data[key, "primary"], data[key, "alternate"]
+        code = "3" if mode == "ROOT" else {"chage": "15", "chpasswd": "1",
+                                           "groupadd": "10"}.get(tool, "6")
+        check(a["command"].replace("/work/view", "/work/absent") == b["command"] and
+              a["stdin"] == b["stdin"] == ("inner-marker" if op == "IMPORT" else "empty") and
+              a["exit"] == "0" and f["probe"] == "primary" and b["exit"] == code and
+              b["stdout_bytes"] == "0" and int(b["stderr_bytes"]) > 0, key)
+        user, protected = "inner/uid-2000-gid-2000", "inner/marked"
+        group, aux = "aux/gid-2002", "aux/blocked"
+        if op == "AGE":
+            protected += "/min-3"
+        elif op == "IMPORT":
+            protected = "inner/imported/dated"
+        elif op == "MEMBER":
+            group += "-members-inner"
+            aux += "/members-inner"
+        elif op == "CREATE_GROUP":
+            group += ",team/gid-2004"
+            aux += ",team/blocked"
+        elif op == "DROP_GROUP":
+            group = aux = "-"
+        elif op == "RENAME_GROUP":
+            group, aux = "team/gid-2002", "team/blocked"
+        elif op == "CREATE_USER":
+            user += ",extra/uid-2004-gid-2000"
+            protected += ",extra/blocked/dated"
+        elif op == "DROP_USER":
+            user = protected = "-"
+        elif op == "EDIT_USER":
+            user += "-set"
+        check((f["passwd"], f["shadow"], f["group"], f["gshadow"]) ==
+              (user, protected, group, aux), f"inner directory effect drift {key}")
+        register(rows, observed, key, "HOST_PATH")
+
+    with path.with_name("group_paths.tsv").open(encoding="ascii", newline="") as f:
+        lines = [f'PATH_SAMPLE("{r["sample"]}", "{r["case_id"]}", {r["exit"]}, '
+                 f'{r["stderr_bytes"]}, {probe_argv(r["command"].split())})\n'
+                 for r in csv.DictReader(f, delimiter="\t", strict=True)]
+    check(len(lines) == 20 and path.with_name("group_paths.inc").read_bytes() ==
+          "".join(lines).encode("ascii"), "review 20 group path probes")
+    counts = Counter(r["status"] for r in rows if r["case_id"] in observed)
+    check(counts == {"HOST_PATH": 19, "HOST_IMPORT": 5, "HOST_ADMIN": 4, "HOST_HOME": 4,
+                     "HOST_REFUSED": 10, "HOST_DISABLED": 10}, "review original 52 routes")
+
+
 def table(rows):
     labels = {"HOST_OPTION": "常规选项编号", "HOST_CREATION": "受信创建",
               "HOST_HELP": "帮助", "HOST_DEFAULTS": "默认值适配器", "HOST_HOME": "目录任务",
-              "HOST_ADMIN": "管理操作", "HOST_IMPORT": "授权导入"}
+              "HOST_ADMIN": "管理操作", "HOST_IMPORT": "授权导入", "HOST_PATH": "目录选择"}
     limited = {"HOST_REFUSED": "策略拒绝", "HOST_DISABLED": "条件裁剪"}
     groups = (*labels, *limited)
     lines = ["| 命令 | 基础行 .00 | " + " | ".join([*labels.values(), *limited.values()])
@@ -1278,6 +1360,7 @@ def audit(check_review=True):
     check_policy(rows, observed)
     check_admin(rows, observed)
     check_imports(rows, observed)
+    check_directories(rows, observed)
     check_home_overrides()
     check_home_parents()
     check_age_observations()
@@ -1303,7 +1386,47 @@ def audit(check_review=True):
         review = REVIEW.read_text(encoding="utf-8")
         check(only(re.escape(START) + "(.*?)" + re.escape(END), review).strip() == table(rows),
               "stale review table, compare --table")
+        check(only(re.escape(DIFF_START) + "(.*?)" + re.escape(DIFF_END), review).strip() ==
+              comparisons(rows), "stale option comparisons, compare --comparisons")
     return rows
+
+
+def comparisons(rows):
+    """Report the assertions made by C tests. This function never runs them."""
+    with Path(__file__).with_name("option_observations.tsv").open(encoding="ascii", newline="") as f:
+        reference = {(s["case_id"], s["probe"]): s["exit"] for s in csv.DictReader(f, delimiter="\t")}
+    evidence = {
+        "HOST_PATH": ("目录选择", "archive_path_vectors"),
+        "HOST_IMPORT": ("授权导入", "archive_import_vectors"),
+        "HOST_ADMIN": ("标记管理", "archive_admin_vectors"),
+        "HOST_HOME": ("目录任务", "archive_lifecycle_vectors"),
+        "HOST_REFUSED": ("策略拒绝", "option_policy_vectors"),
+        "HOST_DISABLED": ("配置裁剪", "option_policy_vectors"),
+    }
+    lines = ["| 选项 ID | 选项 | 原版主例 / 对照 | HOST 主例 / 对照 | 断言出处 |",
+             "| --- | --- | ---: | ---: | --- |"]
+    for row in rows:
+        key, status = row["case_id"], row["status"]
+        if (key, "primary") not in reference:
+            continue
+        tool = row["command"]
+        a, b = reference[key, "primary"], reference[key, "alternate"]
+        label, test = evidence[status]
+        if status in ("HOST_REFUSED", "HOST_DISABLED"):
+            expected = "2 / 2"
+        elif status == "HOST_HOME":
+            expected = {"useradd": "完成 / 格式拒绝", "usermod": "完成 / 2",
+                        "userdel": "完成 / 6"}[tool]
+        elif status == "HOST_PATH":
+            value = 3 if "--root " in row["form"] else {"groupadd": 10, "chpasswd": 1,
+                                                       "chage": 15}.get(tool, 6)
+            expected = f"0 / {value}"
+        else:
+            expected = "0 / 2"
+        lines.append(f'| {key} | `{row["form"]}` | {a} / {b} | {expected} | '
+                     f'[{label}](../../../tests/acct/{test}.c) |')
+    check(len(lines) == 54, "52 comparisons")
+    return "\n".join(lines)
 
 
 def selected_probes(rows):
@@ -1328,8 +1451,12 @@ def main():
     group.add_argument("--list", action="store_true", help="show each catalog ID and its status")
     group.add_argument("--probes", action="store_true", help="show routing and original exits for 52 IDs")
     group.add_argument("--table", action="store_true", help="print the review table")
+    group.add_argument("--comparisons", action="store_true", help="show original exits and C test expectations")
     args = parser.parse_args()
-    rows = audit(check_review=not args.table)
+    rows = audit(check_review=not (args.table or args.comparisons))
+    if args.comparisons:
+        print(comparisons(rows))
+        return
     if args.table:
         print(table(rows))
         return

@@ -1,24 +1,24 @@
 # AC-09 / AC-10 命令范围核对
 
-按[开发计划](../libacct-plan.md)核对 [shadow 4.14.3 命令清单](../../design/libacct/commands.tsv)与 HOST 私有适配器。11 个命令共 134 行，含 11 行基础形式和 123 行选项。**84 行选项已映射，含 45 行常规选项、10 行受信创建选项、10 行帮助、6 行默认值适配器、4 行目录任务、4 行管理操作和 5 行授权导入。另有 10 行按策略拒绝，10 行在当前构建裁剪，19 行待处理。已对照 Linux 上的三条组命令、useradd 家目录行为和 chage 只读日期，另有覆盖全部 11 个命令的 52 项原版选项观察。完整 CLI 与设备差分待验。** 其余 128 行属于其他阶段、条件式 lastlog、可选工具或范围外命令。Linux-PAM 的 faillock 另计。
+按[开发计划](../libacct-plan.md)核对 [shadow 4.14.3 命令清单](../../design/libacct/commands.tsv)与 HOST 私有适配器。11 个命令共 134 行，含 11 行基础形式和 123 行选项。**103 行选项有受限功能入口，含 45 行常规选项、10 行受信创建选项、10 行帮助、6 行默认值适配器、4 行目录任务、4 行管理操作、5 行授权导入及 19 行目录选择。另有 10 行按策略拒绝、10 行在当前构建裁剪，未归类 0 行。已对照 Linux 上的三条组命令、useradd 家目录行为和 chage 只读日期，另有覆盖全部 11 个命令的 52 项原版选项观察。完整 CLI 与设备差分待验。** 其余 128 行属于其他阶段、条件式 lastlog、可选工具或范围外命令。Linux-PAM 的 faillock 另计。
 
 编号按命令名拼接，例如 `useradd` 的 03 对应 `useradd.03`。一行内的长、短拼写只计一次。同名选项的不同条件分别计算。基础行只表示命令和位置参数的要求。
 
 <!-- command-scope:start -->
-| 命令 | 基础行 .00 | 常规选项编号 | 受信创建 | 帮助 | 默认值适配器 | 目录任务 | 管理操作 | 授权导入 | 策略拒绝 | 条件裁剪 | 有功能入口 | 待处理 | 选项总数 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: |
-| useradd | 须受信配置 | 03、04、06、07、09、10、23、24 | 02、13、14、16、17、20、25 | 11 | 05、28、29、30、31、32 | 12、15 | 无 | 19 | 01、18 | 08、26、27 | 25 | 2 | 32 |
-| usermod | 须加选项 | 01、03、04、05、06、07、08、09、14、17、18 | 无 | 无 | 无 | 11 | 10、19 | 13 | 02、12 | 20、21、22、23、24、25 | 15 | 2 | 25 |
-| userdel | 可用受限形式 | 无 | 无 | 02 | 无 | 03 | 无 | 无 | 01 | 06 | 2 | 2 | 6 |
-| groupadd | 须受信配置 | 02、10 | 01、04、07 | 03 | 无 | 无 | 无 | 06 | 05 | 无 | 7 | 2 | 10 |
-| groupmod | 须加选项 | 01、02、04、09 | 无 | 03 | 无 | 无 | 无 | 06 | 05 | 无 | 6 | 2 | 9 |
-| groupdel | 可用受限形式 | 无 | 无 | 02 | 无 | 无 | 无 | 无 | 01 | 无 | 1 | 2 | 4 |
-| chage | 须加选项 | 01、02、04、05、06、07、08、11 | 无 | 03 | 无 | 无 | 无 | 无 | 无 | 无 | 9 | 2 | 11 |
-| chpasswd | 可用受限形式 | 01、07 | 无 | 03 | 无 | 无 | 无 | 02 | 04 | 无 | 4 | 2 | 7 |
-| gpasswd | 须加选项 | 01、02、07、08 | 无 | 03 | 无 | 无 | 05、06 | 无 | 无 | 无 | 7 | 1 | 8 |
-| pwck | 须加选项 | 03、04、06 | 无 | 02 | 无 | 无 | 无 | 无 | 01 | 无 | 4 | 1 | 6 |
-| grpck | 须加选项 | 02、04、05 | 无 | 01 | 无 | 无 | 无 | 无 | 无 | 无 | 4 | 1 | 5 |
-| 合计 | 11 行 | 45 | 10 | 10 | 6 | 4 | 4 | 5 | 10 | 10 | 84 | 19 | 123 |
+| 命令 | 基础行 .00 | 常规选项编号 | 受信创建 | 帮助 | 默认值适配器 | 目录任务 | 管理操作 | 授权导入 | 目录选择 | 策略拒绝 | 条件裁剪 | 有功能入口 | 待处理 | 选项总数 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| useradd | 须受信配置 | 03、04、06、07、09、10、23、24 | 02、13、14、16、17、20、25 | 11 | 05、28、29、30、31、32 | 12、15 | 无 | 19 | 21、22 | 01、18 | 08、26、27 | 27 | 0 | 32 |
+| usermod | 须加选项 | 01、03、04、05、06、07、08、09、14、17、18 | 无 | 无 | 无 | 11 | 10、19 | 13 | 15、16 | 02、12 | 20、21、22、23、24、25 | 17 | 0 | 25 |
+| userdel | 可用受限形式 | 无 | 无 | 02 | 无 | 03 | 无 | 无 | 04、05 | 01 | 06 | 4 | 0 | 6 |
+| groupadd | 须受信配置 | 02、10 | 01、04、07 | 03 | 无 | 无 | 无 | 06 | 08、09 | 05 | 无 | 9 | 0 | 10 |
+| groupmod | 须加选项 | 01、02、04、09 | 无 | 03 | 无 | 无 | 无 | 06 | 07、08 | 05 | 无 | 8 | 0 | 9 |
+| groupdel | 可用受限形式 | 无 | 无 | 02 | 无 | 无 | 无 | 无 | 03、04 | 01 | 无 | 3 | 0 | 4 |
+| chage | 须加选项 | 01、02、04、05、06、07、08、11 | 无 | 03 | 无 | 无 | 无 | 无 | 09、10 | 无 | 无 | 11 | 0 | 11 |
+| chpasswd | 可用受限形式 | 01、07 | 无 | 03 | 无 | 无 | 无 | 02 | 05、06 | 04 | 无 | 6 | 0 | 7 |
+| gpasswd | 须加选项 | 01、02、07、08 | 无 | 03 | 无 | 无 | 05、06 | 无 | 04 | 无 | 无 | 8 | 0 | 8 |
+| pwck | 须加选项 | 03、04、06 | 无 | 02 | 无 | 无 | 无 | 无 | 05 | 01 | 无 | 5 | 0 | 6 |
+| grpck | 须加选项 | 02、04、05 | 无 | 01 | 无 | 无 | 无 | 无 | 03 | 无 | 无 | 5 | 0 | 5 |
+| 合计 | 11 行 | 45 | 10 | 10 | 6 | 4 | 4 | 5 | 19 | 10 | 10 | 103 | 0 | 123 |
 <!-- command-scope:end -->
 
 ## 已接入的受限路径
@@ -36,8 +36,32 @@
 - `chage` 支持六项日期或天数变更及 `-l` 读取。`-i` 限列出时使用，单独指定会拒绝。授权查询返回结构化天数与[日期显示](acct-age-display.md)，可选 ISO 格式或固定英文月份。66 项原版回放覆盖 max 的显示门限、组合标志及 ISO 选项顺序，不增加选项行。
 - `pwck` 和 `grpck` 的 `-r` 只读检查分别可加 `-q/--quiet` 和 `-S/--silence-warnings`。独立格式化器仅过滤成功状态下的独立警告，记录错误、截断及调用失败仍可见。拒绝访问或未找到目标时不披露位置。
 - `pwck.06` 和 `grpck.04` 的 [`-s/--sort`](acct-sort.md) 是独立写请求。仅接受该选项，不带值、其他选项或位置参数。分别按 UID 或 GID 升序重排选中主表和已启用的保护表。实际存在拆分组时拒绝。调用方须取得对应工具的排序授权并通过事务提交，未开放自选路径或交互修复。
-- [非 PAM chpasswd](../../../src/libacct/chpasswd.c) 使用独立的合成批量输入，至少一行、最多 16 行。无选项时沿用受信配置。`-c` 仅允许与既定策略一致的 SM3、SHA256 或 SHA512，SM3 是项目扩展。`-s` 仅适用 SHA256 或 SHA512 且必须与既定轮数相同。`-m` 按策略拒绝。`-e` 另走授权导入。路径切换待处理。
+- [非 PAM chpasswd](../../../src/libacct/chpasswd.c) 使用独立的合成批量输入，至少一行、最多 16 行。无选项时沿用受信配置。`-c` 仅允许与既定策略一致的 SM3、SHA256 或 SHA512，SM3 是项目扩展。`-s` 仅适用 SHA256 或 SHA512 且必须与既定轮数相同。`-m` 按策略拒绝。`-e` 另走授权导入。带目录的 `-e` 另经[目录选择](#目录选择)。
 - [faillock 的独立清单](../../design/libacct/compatibility.md)中，FL01 定向 `--user NAME` 查询和 FL02 定向加 `--reset` 已经接入[受限适配器](../../../src/libacct/failcmd.c)。FL03 无参数、FL04 无目标重置、FL05 自选目录与配置在核心入口拒绝。完整工具的这些功能仍待开发和验收。
+
+## 目录选择
+
+[目录入口](../../../src/libacct/archive_path.h)面向已授权的离线夹具。监控器先固定内外两个根、子目录与挂载身份，单独批准访问模式、命令、每个参数值、目标、配置与账号代次。执行器只操作已打开的内层归档。`--root` 和 `--prefix` 分开授权，切换其中一个须重新批准。argv 中的路径仅与授权值比对，不传给文件系统调用。宿主不执行进程切根。
+
+- 先按工具与参数个数识别目录选项，保留其他选项和值的配对。需要值的选项会消费紧随其后的参数，`--` 终止扫描。重复和冲突的目录选择直接拒绝。目录绑定、身份、角色、代次及命令授权失败不能冒充缺目录。已证明缺目录的调用无操作号，也不会改用外层账号。
+- 两种视图下的合成账号均来自内层。普通用户与组分别以 2000 起编，自动分配按内层号段。`useradd` 本次验证使用 `-N -g base -u 2004 -M`，将可信日期同新账号一起写入。`chpasswd` 仅回放一行已获授权的 `-e` 合成标记。`pwck` 与 `grpck` 只读检查仍须管理权限。
+- 主例与缺目录反例共 38 条，退出值及输出流是否为空逐项比对。按[原版字段记录](../../../tests/acct/dir_fields.tsv)复核主例四表变化。原版独立启动两次，工具版本与[补充对照](#补充的原版对照)相同。`marked`、`blocked`、`imported` 和 `dated` 同管理操作，`min-3` 表示最短期限为三天，`set` 表示备注已写入，`members-inner` 表示成员中有 inner。只统计相关合成行。
+
+| 工具 | 切根 ID | 前缀 ID | 本次验证的内层结果 | 缺目录退出码（切根 / 前缀） |
+| --- | --- | --- | --- | --- |
+| chage | 09 | 10 | 最短期限改为 3，改密日不变 | 3 / 15 |
+| chpasswd | 05 | 06 | 合成导入并更新改密日 | 3 / 1 |
+| gpasswd | 04 | 无 | `-Q` 下把 inner 加入 aux，group 与 gshadow 成员一致。`-R` 仍是限制操作 | 3 / 无 |
+| groupadd | 08 | 09 | 建 team，GID 2004 | 3 / 10 |
+| groupdel | 03 | 04 | 删除没有主组引用的 aux | 3 / 6 |
+| groupmod | 07 | 08 | aux 改名为 team，保留 GID 2002 | 3 / 6 |
+| grpck | 03 | 无 | 只读核对内层组表 | 3 / 无 |
+| pwck | 05 | 无 | 只读核对内层账号表 | 3 / 无 |
+| useradd | 21 | 22 | 建 extra，UID 2004，主 GID 2000，不创建家目录 | 3 / 6 |
+| userdel | 04 | 05 | 删除 inner，保留 base 组 | 3 / 6 |
+| usermod | 15 | 16 | 只改 inner 备注 | 3 / 6 |
+
+[集成回放](../../../tests/acct/archive_path_vectors.c)另外纳入[组命令 20 项](acct-shadow-groups.md#另测两套目录)。路径操作的早期中断、回执和并发锁见[事务记录](acct-integration.md#目录选择与中断恢复)。这里没有仿真原版锁文件、备份名、子 ID 文件联动、逐字输出或真实的进程根与 NSS 环境。实际制镜、设备 CLI、目标挂载与身份仍须按 LIBC-DIR-01、PROC-01 和 CMP-05 取证。
 
 ## 管理操作
 
@@ -94,21 +118,22 @@ python3 -B tests/acct/command_scope.py
 python3 -B tests/acct/command_scope.py --list
 python3 -B tests/acct/command_scope.py --probes
 python3 -B tests/acct/command_scope.py --table
+python3 -B tests/acct/command_scope.py --comparisons
 ```
 
 `--probes` 逐项显示基线 52 个 ID 的当前处理入口及两个原版退出码。`primary_changes` 和 `primary_home` 也取自原版。受限 HOST 结果与有意保留的差异在各组回放中另验。静态检查逐字节核实[两组命令输入](../../../tests/acct/option_observations.inc)与原始观测的对应关系，防止只更新表格。
 
-逐行输出中，HOST_OPTION 表示常规选项，HOST_CREATION 仅适用于受信创建配置，HOST_HELP 表示帮助入口，HOST_DEFAULTS 表示默认值适配器，HOST_HOME 表示限定目录任务，HOST_ADMIN 表示独立授权的管理操作，HOST_IMPORT 表示授权导入。HOST_REFUSED 表示策略拒绝，HOST_DISABLED 表示当前配置裁剪，NOT_MAPPED 表示待处理。后面三类不计入功能入口。HOST_BASE 表示受限基础形式可用，HOST_BOUND 表示只有带受信配置的绑定模式允许省略编号，NEEDS_OPTIONS 表示另需选项。HOST_RESTRICTED 和 CORE_REJECT 分别表示 faillock 定向路径与核心拒绝项。未映射和拒绝均不计作兼容通过。[帮助与诊断用例](../../../tests/acct/usage.c)覆盖 12 个工具、非终止字节段、混合参数、越界长度、全类记录错误和静默下的失败状态。授权、事务和结果由[命令解析](../../../tests/acct/command.c)、[调度](../../../tests/acct/dispatch.c)、[批量处理](../../../tests/acct/chpasswd.c)及[失败状态](../../../tests/acct/failcmd.c)的合成 C 用例分别验证。
+逐行输出中，HOST_OPTION 表示常规选项，HOST_CREATION 仅适用于受信创建配置，HOST_HELP 表示帮助入口，HOST_DEFAULTS 表示默认值适配器，HOST_HOME 表示限定目录任务，HOST_ADMIN 表示独立授权的管理操作，HOST_IMPORT 表示授权导入，HOST_PATH 表示授权目录选择。HOST_REFUSED 表示策略拒绝，HOST_DISABLED 表示当前配置裁剪，NOT_MAPPED 表示待处理。后面三类不计入功能入口。HOST_BASE 表示受限基础形式可用，HOST_BOUND 表示只有带受信配置的绑定模式允许省略编号，NEEDS_OPTIONS 表示另需选项。HOST_RESTRICTED 和 CORE_REJECT 分别表示 faillock 定向路径与核心拒绝项。未映射和拒绝均不计作兼容通过。[帮助与诊断用例](../../../tests/acct/usage.c)覆盖 12 个工具、非终止字节段、混合参数、越界长度、全类记录错误和静默下的失败状态。授权、事务和结果由[命令解析](../../../tests/acct/command.c)、[调度](../../../tests/acct/dispatch.c)、[批量处理](../../../tests/acct/chpasswd.c)及[失败状态](../../../tests/acct/failcmd.c)的合成 C 用例分别验证。
 
 另将基线 `d8d873e` 的 52 个未映射 ID 与 C 负例逐项比对，校验所属入口、长短拼写与是否带值。`groupmod.01` 的选项表写有 GID，正文却描述配合 `-U` 追加成员。[Linux 实测](acct-shadow-groups.md)证实该标志不带值。清单保留原文，校验器只为这一行按原文和实测分别核对。负例验证普通入口的限制，专用入口另外核对。
 
-## 基线 52 项的核对顺序
+## 基线 52 项的核对结果
 
-按冻结清单的长选项逐行分类，每项只计一次。下表列出解除当前限制所需的下一份证据或开发工作。保留拒绝用例，直到相应功能及验收条件就绪。
+按冻结清单的长选项逐行分类，每项只计一次。其中 32 项接入专用功能，10 项按策略拒绝，10 项按当前构建裁剪。普通入口保留拒绝验证。
 
-| 范围 | 行数 | 下一步 |
+| 范围 | 行数 | HOST 结果和设备待验项 |
 | --- | ---: | --- |
-| 切根或路径前缀 | 19 | [组命令六项的原版观察](acct-shadow-groups.md)已归档。核实 LIBC-DIR-01、PROC-01 适用项和目标挂载组合，验证 `--root` 和 `--prefix` 各自的路径边界 |
+| 切根或路径前缀 | 19 | [目录选择](#目录选择)已按两种模式授权并验证内外归档。设备切根、进程身份和真实 CLI 另验 |
 | 家目录、模板、迁移和移除 | 4 | [家目录](acct-home.md)四项已接入受限 HOST 持久路径和重启回放。同卷与跨卷、隔离内容回收均有独立验证。设备验证另列 |
 | 子 ID 和 SELinux | 10 | 已有两种原版子 ID 构建与关闭 SELinux 的对照。设备开关、后端与标签服务另验 |
 | 名称例外、重复 ID、强制删除 | 9 | 已逐项明确拒绝，保持主组引用完整、稳定身份唯一。兼容差异单列 CMP-05 |
@@ -126,3 +151,66 @@ python3 -B tests/acct/command_scope.py --table
 - 自检固定摘要、命令与选项拼写、成对覆盖、出口及内外层关系。另核验[迁移与移除的 18 条对照](acct-home.md#迁移与移除的原版对照)。这些观察只覆盖选择的参数、文件和输出长度，不代表逐字节 CLI、真实挂载、权限、语言或产品验收通过。
 
 [子 ID 关闭对照](../../../tests/acct/subid_disabled.tsv)只在以上原版配置增加 `--disable-subordinate-ids`，仍启用 shadowgrp、关闭 SELinux。两次独立启动的 10 项记录逐项一致。脚本要求其 ID、场景和命令与默认构建相同，标准输出为空、标准错误非空，退出 2，未观察到两层文件或家目录变化。该结果只代表本组参数和构建组合。
+
+## 52 项逐项对照
+
+每对结果左侧为主例，右侧为对照输入。[原版输入与观测](../../../tests/acct/option_observations.tsv)记录 104 次执行的命令和结果。HOST 一栏给出相应 C 回放要求的结果，数字为命令适配器给出的状态。家目录交付分步进行，“完成”须通过交付检查和解限，“格式拒绝”须返回 `ACCT_FORMAT` 且不建号。这些场景没有换算为命令退出码。`--comparisons` 生成下表，不执行 C 测试。不带参数运行脚本时核对文档和生成结果。测试执行记录见[联合验证](acct-integration.md)。
+
+32 个适用选项的主例均完成，对照输入均被拒绝。策略拒绝的 10 项和子 ID 的 5 项主例在原版默认构建中均成功。关闭子 ID 后该组 10 条原版输入均退出 2。SELinux 未启用时原版和候选均拒绝五项。拒绝码相同也须核对原因，不表示政策与原版相同。
+
+<!-- option-comparisons:start -->
+| 选项 ID | 选项 | 原版主例 / 对照 | HOST 主例 / 对照 | 断言出处 |
+| --- | --- | ---: | ---: | --- |
+| chage.09 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| chage.10 | `-P, --prefix PREFIX_DIR` | 0 / 15 | 0 / 15 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| chpasswd.02 | `-e, --encrypted` | 0 / 2 | 0 / 2 | [授权导入](../../../tests/acct/archive_import_vectors.c) |
+| chpasswd.04 | `-m, --md5` | 0 / 2 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| chpasswd.05 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| chpasswd.06 | `-P, --prefix PREFIX_DIR` | 0 / 1 | 0 / 1 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| gpasswd.04 | `-Q, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| gpasswd.05 | `-r, --remove-password` | 0 / 2 | 0 / 2 | [标记管理](../../../tests/acct/archive_admin_vectors.c) |
+| gpasswd.06 | `-R, --restrict` | 0 / 2 | 0 / 2 | [标记管理](../../../tests/acct/archive_admin_vectors.c) |
+| groupadd.05 | `-o, --non-unique` | 0 / 2 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| groupadd.06 | `-p, --password PASSWORD` | 0 / 2 | 0 / 2 | [授权导入](../../../tests/acct/archive_import_vectors.c) |
+| groupadd.08 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| groupadd.09 | `-P, --prefix PREFIX_DIR` | 0 / 10 | 0 / 10 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| groupdel.01 | `-f, --force` | 0 / 6 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| groupdel.03 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| groupdel.04 | `-P, --prefix PREFIX_DIR` | 0 / 6 | 0 / 6 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| groupmod.05 | `-o, --non-unique` | 0 / 2 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| groupmod.06 | `-p, --password PASSWORD` | 0 / 2 | 0 / 2 | [授权导入](../../../tests/acct/archive_import_vectors.c) |
+| groupmod.07 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| groupmod.08 | `-P, --prefix PREFIX_DIR` | 0 / 6 | 0 / 6 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| grpck.03 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| pwck.01 | `--badname` | 0 / 1 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| pwck.05 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| useradd.01 | `--badname` | 0 / 9 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| useradd.08 | `-F, --add-subids-for-system` | 0 / 9 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| useradd.12 | `-k, --skel SKEL_DIR` | 0 / 2 | 完成 / 格式拒绝 | [目录任务](../../../tests/acct/archive_lifecycle_vectors.c) |
+| useradd.15 | `-m, --create-home` | 0 / 2 | 完成 / 格式拒绝 | [目录任务](../../../tests/acct/archive_lifecycle_vectors.c) |
+| useradd.18 | `-o, --non-unique` | 0 / 2 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| useradd.19 | `-p, --password PASSWORD` | 0 / 2 | 0 / 2 | [授权导入](../../../tests/acct/archive_import_vectors.c) |
+| useradd.21 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| useradd.22 | `-P, --prefix PREFIX_DIR` | 0 / 6 | 0 / 6 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| useradd.26 | `-Z, --selinux-user SEUSER` | 2 / 2 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| useradd.27 | `--selinux-range SERANGE` | 2 / 2 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| userdel.01 | `-f, --force` | 0 / 6 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| userdel.03 | `-r, --remove` | 0 / 6 | 完成 / 6 | [目录任务](../../../tests/acct/archive_lifecycle_vectors.c) |
+| userdel.04 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| userdel.05 | `-P, --prefix PREFIX_DIR` | 0 / 6 | 0 / 6 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| userdel.06 | `-Z, --selinux-user` | 2 / 2 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| usermod.02 | `-b, --badname` | 0 / 6 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| usermod.10 | `-L, --lock` | 0 / 2 | 0 / 2 | [标记管理](../../../tests/acct/archive_admin_vectors.c) |
+| usermod.11 | `-m, --move-home` | 0 / 2 | 完成 / 2 | [目录任务](../../../tests/acct/archive_lifecycle_vectors.c) |
+| usermod.12 | `-o, --non-unique` | 0 / 2 | 2 / 2 | [策略拒绝](../../../tests/acct/option_policy_vectors.c) |
+| usermod.13 | `-p, --password PASSWORD` | 0 / 2 | 0 / 2 | [授权导入](../../../tests/acct/archive_import_vectors.c) |
+| usermod.15 | `-R, --root CHROOT_DIR` | 0 / 3 | 0 / 3 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| usermod.16 | `-P, --prefix PREFIX_DIR` | 0 / 6 | 0 / 6 | [目录选择](../../../tests/acct/archive_path_vectors.c) |
+| usermod.19 | `-U, --unlock` | 0 / 2 | 0 / 2 | [标记管理](../../../tests/acct/archive_admin_vectors.c) |
+| usermod.20 | `-v, --add-subuids FIRST-LAST` | 0 / 3 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| usermod.21 | `-V, --del-subuids FIRST-LAST` | 0 / 3 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| usermod.22 | `-w, --add-subgids FIRST-LAST` | 0 / 3 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| usermod.23 | `-W, --del-subgids FIRST-LAST` | 0 / 3 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| usermod.24 | `-Z, --selinux-user SEUSER` | 2 / 2 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+| usermod.25 | `--selinux-range SERANGE` | 2 / 2 | 2 / 2 | [配置裁剪](../../../tests/acct/option_policy_vectors.c) |
+<!-- option-comparisons:end -->

@@ -1,6 +1,6 @@
 #ifndef WARD_ACCT_ARCHIVE_ADMIN_INTERNAL_H
 #define WARD_ACCT_ARCHIVE_ADMIN_INTERNAL_H
-#include "archive_admin.h"
+#include "archive_import.h"
 #include "domain_state.h"
 
 /* Internal and synchronous. Both adapters freeze all inputs before the
@@ -22,4 +22,8 @@ acct_rc ac_admin_execute(const ac_dispatch_profile *profile, ac_admin_job *job,
 int ac_admin_owner(ac_owner x, ac_owner y);
 int ac_admin_unique_group(const ac_image *image, ac_span target, ac_scratch *scratch);
 acct_rc ac_admin_advance(ac_id_map *expected, ac_span name, int lock);
+/* Pure authorization and synthetic-input check, also before a missing
+ * path diagnosis. Does not consult any account image or run a callback. */
+acct_rc ac_import_permitted(const ac_dispatch_profile *p, const ac_archive_import_policy *policy,
+                            const ac_import_input *input);
 #endif

@@ -284,7 +284,7 @@ static int reopen(acct_domain *d)
 static acct_rc detach(acct_domain *d)
 {
     archive *a = d->archive;
-    if (!ac_storage_owned(&a->guard))
+    if (!ac_storage_owned(&a->guard) || d->selection)
         return ACCT_DENIED;
     int failed = a->peer.attached && ac_storage_detach(&a->guard, &a->peer.guard);
     if (a->file.fd >= 0 && close(a->file.fd))

@@ -102,7 +102,8 @@ static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx
         (!d->staged || index >= AC_TX_SLOTS || next->epoch != d->tx.epoch + 1))
         return AC_TX_MAINTENANCE;
     ac_tx_state publication;
-    if (step == AC_TX_PUBLISH && (d->creation || acct_marker_scope(next->log.owner.scope))) {
+    if (step == AC_TX_PUBLISH &&
+        (d->selection || d->creation || acct_marker_scope(next->log.owner.scope))) {
         if (index >= AC_TX_SLOTS || (d->creation && !d->creation->verify(d->creation->context, d)))
             return AC_TX_RESTRICT;
         acct_execution who = d->ops[index].issuer;
@@ -115,8 +116,12 @@ static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx
     if (step == AC_TX_RESERVE) {
         if (!d->issuing || index >= AC_TX_SLOTS)
             return AC_TX_MAINTENANCE;
-        d->ops[index] = (operation){.issuer = *d->issuing};
+        d->ops[index] =
+            (operation){.issuer = *d->issuing,
+                        .selected = d->selection && next->slots[index].owner.scope <= ACCT_MIXED};
     }
+    if (step == AC_TX_RECEIPT && index < AC_TX_SLOTS)
+        d->ops[index].selected = 0;
     if (step == AC_TX_RECEIPT && index < AC_TX_SLOTS && d->unchanged_slot == index + 1 &&
         next->slots[index].result.outcome == AC_TX_OLD)
         d->ops[index].unchanged = 1;
@@ -154,7 +159,17 @@ static acct_rc leave(acct_domain *d, acct_rc rc)
     return pthread_mutex_unlock(&d->mutex) ? ACCT_IO : rc;
 }
 
-static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
+static acct_rc selected(acct_domain *d, const acct_execution *now)
+{
+    const ac_domain_selection *s = d->selection;
+    if (!s)
+        return ACCT_OK;
+    if (!same_actor(&s->issuer, now) || now->now >= s->until)
+        return ACCT_DENIED;
+    return s->verify(s->context, d, now);
+}
+
+static acct_rc enter_for(acct_domain *d, acct_role role, acct_execution *now, uint64_t receipt)
 {
     if (!d)
         return ACCT_INVALID;
@@ -164,6 +179,8 @@ static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
         return ACCT_IO;
     if (d->check && !d->check(d))
         return leave(d, ACCT_RECOVERY);
+    if (d->selection && d->selection->delivering && (!receipt || receipt != d->selection->request))
+        return leave(d, ACCT_DENIED);
     *now = (acct_execution){0};
     acct_rc rc = d->cfg.current(d->cfg.context, now);
     if (rc != ACCT_OK)
@@ -180,8 +197,21 @@ static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
         return leave(d, ACCT_DENIED);
     if (d->store.now > now->now)
         return leave(d, ACCT_RECOVERY);
+    rc = selected(d, now);
+    if (rc)
+        return leave(d, rc);
     d->store.now = now->now;
     return ACCT_OK;
+}
+
+static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
+{
+    return enter_for(d, role, now, 0);
+}
+
+uint64_t acct_selected_day(const acct_domain *d)
+{
+    return d->selection ? d->selection->day : 0;
 }
 
 size_t acct_releases(const acct_domain *d)
@@ -334,6 +364,8 @@ static acct_rc locate(acct_domain *d, const acct_execution *who, acct_id id, siz
 static acct_rc issue_locked(acct_domain *d, const acct_execution *who, uint64_t request,
                             acct_scope scope, uint64_t until, acct_id *out)
 {
+    if (d->selection && (request != d->selection->request || until != d->selection->until))
+        return ACCT_DENIED;
     if (acct_held(d) && !(scope == ACCT_HOME_RELEASE && d->releasing))
         return ACCT_BUSY;
     if (until > who->expires || until <= who->now)
@@ -397,7 +429,7 @@ static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out
         return ACCT_INVALID;
     *out = (ac_tx_result){0};
     acct_execution who;
-    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    acct_rc rc = enter_for(d, ACCT_ADMIN, &who, id.request);
     if (rc)
         return rc;
     size_t k = slot_of(d, id.number);
@@ -485,6 +517,9 @@ static acct_rc reserved(acct_domain *d, const acct_execution *who, acct_id id, s
     acct_rc rc = locate(d, who, id, k, &result);
     if (!rc && result.outcome != AC_TX_RESERVED)
         rc = ACCT_CONFLICT;
+    if (!rc && d->ops[*k].selected &&
+        (!d->selection || d->selection->delivering || id.request != d->selection->request))
+        rc = ACCT_DENIED;
     return rc;
 }
 
@@ -1106,13 +1141,13 @@ acct_rc acct_recover(acct_domain *d)
     if (rc)
         return rc;
     rc = from_tx(ac_tx_recover(&d->store));
-    /* Private settlements, releases and markers have no resumable caller-side plan.
+    /* Private operations and selected fixtures have no resumable caller-side plan.
      * A crash after its reservation but before BEGIN leaves no decision.
      * Resolve just those slots. Ordinary edit plans may still be in use. */
     for (size_t i = 0; !rc && i < AC_TX_SLOTS; ++i) {
         const ac_tx_slot *slot = &d->tx.slots[i];
-        if ((slot->owner.scope == ACCT_FAILURES || slot->owner.scope == ACCT_HOME_RELEASE ||
-             acct_marker_scope(slot->owner.scope)) &&
+        if ((d->ops[i].selected || slot->owner.scope == ACCT_FAILURES ||
+             slot->owner.scope == ACCT_HOME_RELEASE || acct_marker_scope(slot->owner.scope)) &&
             slot->result.outcome == AC_TX_RESERVED) {
             ac_tx_result result;
             rc = from_tx(ac_tx_cancel(&d->store, slot->owner, slot->result.id, &result));
@@ -1242,6 +1277,9 @@ acct_rc acct_refresh(acct_domain *d, acct_execution *who, acct_deadline limits)
     if (!same_actor(who, &current) || current.now >= current.expires ||
         current.now < limits.observed || (limits.until && current.now >= limits.until))
         return ACCT_DENIED;
+    rc = selected(d, &current);
+    if (rc)
+        return rc;
     *who = current;
     d->store.now = current.now;
     return ACCT_OK;

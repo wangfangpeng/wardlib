@@ -559,6 +559,23 @@ static acct_rc creation_inputs(const ac_dispatch_profile *p, const ac_cmd_bindin
                : ACCT_UNSUPPORTED;
 }
 
+acct_rc ac_dispatch_permitted(const ac_dispatch_profile *p, const ac_cmd_request *r,
+                              const ac_cmd_binding *b)
+{
+    if (!valid_masks(p))
+        return ACCT_INVALID;
+    if (r->kind != AC_CMD_EDIT)
+        return ACCT_OK;
+    acct_rc rc = allow_edits(p, r);
+    if (!rc)
+        rc = creation_inputs(p, b, r, 0);
+    if (!rc && p->creation && (r->tool == AC_TOOL_USERADD || r->tool == AC_TOOL_GROUPADD)) {
+        ac_creation_policy policy = *p->creation;
+        rc = creation_options(&policy, b, r);
+    }
+    return rc;
+}
+
 /* Expand defaults only on the same pinned group index used for allocation.
  * Configuration is below explicit options and never grants write access. */
 static acct_rc user_values(const ac_creation_policy *cfg, const ac_scratch *index,
@@ -817,6 +834,21 @@ static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cm
     group_failure failure = {.view = view};
     if (!rc)
         rc = provision(p, view, binding, r, ages, buffer, out, &failure.error);
+    /* The archive path monitor supplies UTC day only for its non-home
+     * user creation. Apply it in the same candidate and permission set. */
+    char digits[20];
+    if (!rc && hook && r->tool == AC_TOOL_USERADD && acct_selected_day(p->domain)) {
+        if (r->count >= ACCT_BATCH_MAX || specified(r, AC_USER_AGE, 3))
+            rc = ACCT_LIMIT;
+        else {
+            r->changes[r->count++] =
+                (ac_change){.kind = AC_USER_AGE,
+                            .name = r->target,
+                            .field = 3,
+                            .value = number_text(acct_selected_day(p->domain), digits)};
+            rc = allow_edits(p, r);
+        }
+    }
     if (!rc && out->unchanged) {
         acct_view_drop(&view);
         return ACCT_OK;

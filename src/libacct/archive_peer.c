@@ -131,6 +131,20 @@ static acct_rc roots(const ac_storage_guard *primary, int root, int child, const
     return ACCT_OK;
 }
 
+acct_rc ac_peer_outer(acct_domain *d, const acct_execution *who, const ac_archive_peer *a,
+                      int outer, int *child)
+{
+    if (ac_archive_companion(d)->attached)
+        return ACCT_BUSY;
+    if (!authorized(d, a, who, a->ticket))
+        return ACCT_DENIED;
+    if (*child < 0)
+        *child = open_child(outer);
+    if (*child < 0)
+        return ACCT_CONFLICT;
+    return roots(ac_archive_guard(d), outer, *child, a);
+}
+
 acct_rc ac_peer_validate(acct_domain *d, acct_execution *who, uint64_t ticket)
 {
     ac_peer_binding *p = ac_archive_companion(d);

@@ -1,6 +1,6 @@
 # wardlib 开发计划
 
-[账号层宿主实现与取证](./reviews/acct-host.md)并行推进四表、日志、策略、计数与受限执行路径，正式启动按[登记表](templates/libacct-entry.csv)逐项核准。
+[账号层宿主基线](./reviews/acct-host.md)之后，已在离线夹具完成[账号持久事务、恢复和家目录联动](./reviews/acct-integration.md)，并针对 shadow 4.14.3 给出[52 项逐项对照](./reviews/acct-command-scope.md#52-项逐项对照)。下一步按[准入登记表](templates/libacct-entry.csv)落实设备平台、权限、真实 CLI 与独立验收条件。
 
 [PRE-02](./reviews/acct-pre02.md) 在宿主内存中核对跨域请求、删除重建与旧版本冲突。产品准入条件不变。
 

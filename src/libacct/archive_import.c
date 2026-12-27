@@ -218,6 +218,22 @@ static acct_rc targets(import_work *w, acct_scope scope, ac_span name, const ac_
     return i == count ? ACCT_OK : ACCT_FORMAT;
 }
 
+acct_rc ac_import_permitted(const ac_dispatch_profile *p, const ac_archive_import_policy *policy,
+                            const ac_import_input *input)
+{
+    import_work *w = calloc(1, sizeof(*w));
+    if (!w)
+        return ACCT_LIMIT;
+    w->profile = *p;
+    w->policy = *policy;
+    acct_rc rc = permissions(w, ACCT_IMPORT_CHPASSWD);
+    if (!rc)
+        rc = targets(w, ACCT_IMPORT_CHPASSWD, (ac_span){0}, input);
+    (void)ward_memzero(w, sizeof(*w));
+    free(w);
+    return rc;
+}
+
 static acct_rc configuration(import_work *w, acct_scope scope, ac_span group)
 {
     if (!creating(scope))

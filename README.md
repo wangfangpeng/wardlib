@@ -14,6 +14,8 @@
 
 ## 开发与验证
 
+**2026-12-28　[libacct 事务恢复与家目录联动](docs/development/reviews/acct-integration.md) · [shadow 4.14.3 的 52 项逐项对照](docs/development/reviews/acct-command-scope.md#52-项逐项对照)**　[账号层源码](src/libacct/)与[回归用例](tests/acct/)限隔离 HOST。新增 32 项受限功能，10 项按策略拒绝，10 项按构建配置裁剪。真实 CLI、提供方、目标板和产品签署仍待完成。
+
 **2026-12-27　[libacct 宿主验证](docs/development/reviews/acct-host.md) · [分批交付](docs/development/reviews/acct-evidence.md) · [AC-00 产品输入](docs/development/templates/libacct-input.md)**　01～03 已选 A。宿主模型默认关闭，设备验证和团队会签继续按[准入登记表](docs/development/templates/libacct-entry.csv)跟踪。
 
 **2026-12-26　[libacct 规格和设计](./docs/design/libacct/) · [开发计划](./docs/development/libacct-plan.md) · [阶段一兼容复测](./docs/development/reviews/libacct-review.md)**　已开展设计和离线验证。产品验收与阶段二正式启动按 SRS 门禁办理。

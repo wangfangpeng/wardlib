@@ -13,7 +13,7 @@ typedef struct {
     acct_audit_record audit;
     uint64_t ticket, attempt, completion; /* home reference in the account decision */
     ac_transfer_source source;
-    int prepared, unchanged;
+    int prepared, unchanged, selected;
 } operation;
 
 /* Retained confirmations survive ordinary slot recycling. */
@@ -37,6 +37,17 @@ typedef struct {
     ac_old_phase phase;
 } ac_old_record;
 
+/* Stack-scoped execution on the archive owner's thread. Recheck the
+ * monitor projection and both roots on entry and immediately before C.
+ * Delivery temporarily permits only this operation's receipt APIs. */
+typedef struct {
+    void *context;
+    acct_rc (*verify)(void *context, acct_domain *d, const acct_execution *who);
+    acct_execution issuer;
+    uint64_t request, until, day;
+    int delivering;
+} ac_domain_selection;
+
 struct acct_domain {
     pthread_mutex_t mutex;
     pid_t process;
@@ -48,6 +59,7 @@ struct acct_domain {
     ac_id_map checkpoint;
     const acct_execution *issuing;
     const ac_creation_hook *creation;
+    const ac_domain_selection *selection;
     ac_release_record released;
     ac_release_record prior[AC_HOME_HISTORY - 1];
     size_t retired;

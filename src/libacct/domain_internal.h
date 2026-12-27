@@ -39,6 +39,12 @@ acct_rc ac_dispatch_checked(const ac_dispatch_profile *profile, const ac_span *a
                             uint64_t request, uint64_t until, ac_dispatch_result *out,
                             const ac_creation_hook *hook);
 
+/* Validates projected masks, implicit edits and provisioning policy
+ * without opening a view or reserving a number in a missing fixture. */
+acct_rc ac_dispatch_permitted(const ac_dispatch_profile *profile, const ac_cmd_request *request,
+                              const ac_cmd_binding *binding);
+uint64_t acct_selected_day(const acct_domain *d);
+
 /* Calculate a private import's candidate in the authorized, immutable index.
  * No ordinary edit ID, plan or live archive handle is accepted as authority. */
 acct_rc ac_dispatch_import_create(const ac_dispatch_profile *profile, const ac_scratch *index,
