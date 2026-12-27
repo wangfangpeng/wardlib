@@ -51,10 +51,12 @@ static acct_rc preflight(acct_domain *d, acct_execution *who, void *ctx)
         return ACCT_OK;
     /* This fixture has exactly one physical slot. Retirement and reuse
      * require a new, independently authenticated binding. */
-    if (acct_releases(d) >= AC_HOME_HISTORY ||
+    if (ac_old_pending(d))
+        return ACCT_BUSY;
+    if (ac_seal_next(d) >= AC_HOME_HISTORY || d->old_count >= AC_OLD_LIMIT ||
         (d->released.epoch && d->released.transfer < AC_REMOVE_HOME))
         return ACCT_LIMIT;
-    if (acct_by_ticket(d, s->ticket))
+    if (acct_by_ticket(d, s->ticket) || ac_old_ticket(d, s->ticket))
         return ACCT_CONFLICT;
     if (!s->ticket || !matches(s->home, c->plan.home, c->plan.home_size) ||
         !matches(s->skel, c->plan.skel, c->plan.skel_size))
@@ -85,7 +87,7 @@ static acct_rc prepare(void *ctx, acct_domain *d, const acct_execution *who, acc
         id.number,    subject.target.owner, c->epoch,     subject.version.config,
         c->plan.mode, s->max_entries,       s->max_bytes, s->parent};
     const ac_storage_guard *g = ac_archive_guard(d);
-    if (!ac_seal_available(g, acct_releases(d))) {
+    if (!ac_seal_available(g, ac_seal_next(d))) {
         c->out->cause = AC_STAGE_RESIDUE;
         return ACCT_CONFLICT;
     }

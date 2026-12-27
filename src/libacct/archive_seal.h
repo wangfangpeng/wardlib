@@ -14,10 +14,17 @@ typedef struct {
     ac_home_stage_plan stage;
     ac_home_job job;
     ward_block_t data;
-    size_t offset, size, index;
+    size_t offset, size;
+    size_t index;      /* physical sidecar, including earlier OLD entries */
+    size_t generation; /* logical release index */
     ac_transfer transfer;
 } ac_archive_seal;
 enum { AC_SIDECAR_SEAL, AC_SIDECAR_COPY, AC_SIDECAR_RESULT, AC_SIDECAR_RETIRE, AC_SIDECARS };
+size_t ac_seal_next(const acct_domain *d);
+const ac_old_record *ac_old_ticket(const acct_domain *d, uint64_t ticket);
+int ac_old_pending(const acct_domain *d);
+int ac_old_transition(acct_domain *d, ac_tx_step step, const ac_tx_state *next);
+int ac_seal_old(const acct_domain *d, size_t index, ac_archive_seal *seal);
 const char *ac_sidecar(size_t index, unsigned file);
 ac_home_leaf ac_transfer_leaf(ac_transfer transfer, int installed);
 int ac_seal_available(const ac_storage_guard *g, size_t index);

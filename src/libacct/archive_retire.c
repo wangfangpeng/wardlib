@@ -124,14 +124,12 @@ static int select_record(acct_domain *d, size_t index, retirement *t)
 {
     if (index >= AC_HOME_HISTORY)
         return 0;
-    const char *name = ac_sidecar(index, AC_SIDECAR_RETIRE);
-    *t = (retirement){.domain = d,
-                      .guard = ac_archive_guard(d),
-                      .record = acct_released(d, index),
-                      .recycle = ac_home_leaf_name((ac_home_leaf)(AC_LEAF_RECYCLE + index)),
-                      .name = {name, strlen(name)}};
+    *t = (retirement){.domain = d, .guard = ac_archive_guard(d), .record = acct_released(d, index)};
     if (!ac_seal_removed(d, index, &t->seal))
         return 0;
+    const char *name = ac_sidecar(t->seal.index, AC_SIDECAR_RETIRE);
+    t->name = (ward_leaf_t){name, strlen(name)};
+    t->recycle = ac_home_leaf_name((ac_home_leaf)(AC_LEAF_RECYCLE + t->seal.index));
     if (!ac_seal_applied(d, &t->seal, t->record->completion) || !load(t, &t->current) ||
         !!t->current.step != !!(d->retire_mask & (UINT64_C(1) << index))) {
         ac_seal_drop(&t->seal);
@@ -160,7 +158,7 @@ static size_t last_removal(const acct_domain *d)
 
 int ac_archive_quarantine_free(acct_domain *d)
 {
-    size_t next = acct_releases(d);
+    size_t next = ac_seal_next(d);
     if (next >= AC_HOME_HISTORY ||
         !absent(ac_archive_guard(d)->dir.fd,
                 ac_home_leaf_name((ac_home_leaf)(AC_LEAF_RECYCLE + next))))
@@ -187,7 +185,7 @@ static int refresh(const retirement *t, acct_execution *who, const request *r)
     acct_domain *d = t->domain;
     ac_archive_seal fresh;
     if (acct_refresh(d, who, (acct_deadline){r->access.issued, r->access.expires}) ||
-        !d->check(d) || !unchanged(t) || !ac_seal_removed(d, t->seal.index, &fresh))
+        !d->check(d) || !unchanged(t) || !ac_seal_removed(d, t->seal.generation, &fresh))
         return 0;
     int ok = fresh.size == t->seal.size &&
              !memcmp(fresh.data.data, t->seal.data.data, t->seal.size) &&
@@ -201,7 +199,7 @@ static int refresh(const retirement *t, acct_execution *who, const request *r)
 static int anchor(retirement *t)
 {
     acct_domain *d = t->domain;
-    d->retire_mask |= UINT64_C(1) << t->seal.index;
+    d->retire_mask |= UINT64_C(1) << t->seal.generation;
     d->tx.checkpoint = d->store.now;
     return !d->save(d, AC_TX_RESYNC, &d->tx);
 }
@@ -294,7 +292,7 @@ static acct_rc execute(retirement *t, acct_execution *who, const request *r)
     if (t->current.step == MUTATING || t->current.step == DELETING)
         return ACCT_RECOVERY;
     if (!repeated) {
-        if (t->seal.index != last_removal(t->domain))
+        if (t->seal.generation != last_removal(t->domain))
             return ACCT_CONFLICT;
         if (acct_held(t->domain))
             return ACCT_BUSY;

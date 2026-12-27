@@ -193,6 +193,8 @@ static int update(acct_domain *d, ac_tx_step step, const ac_tx_state *next)
     if (step == AC_TX_PUBLISH &&
         !ac_seal_selected(d, d->staged, next->log.id.number, next->epoch + 1))
         return 0;
+    if (!ac_old_transition(d, step, next))
+        return 0;
     if (step == AC_TX_SYNC && (fsync(a->file.fd) || fsync(a->guard.dir.fd)))
         return 0;
     uint64_t current = step == AC_TX_EPOCH ? next->log.id.number : a->operation_id;

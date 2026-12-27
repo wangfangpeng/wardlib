@@ -97,9 +97,19 @@ if(WARD_DEV02_PREVIEW)
     endif()
     acct_model_test(archive_retire_restart ${archive_home_core} "${model}/archive_delivery.c" $<TARGET_OBJECTS:acct_retire_injected>)
     list(APPEND archive_home_core "${model}/archive_retire.c")
+    add_library(acct_compensate_injected OBJECT "${model}/archive_compensate.c")
+    target_include_directories(acct_compensate_injected PRIVATE "${model}" "${PROJECT_SOURCE_DIR}/src/common")
+    target_compile_options(acct_compensate_injected PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/archive_compensate_fault.h")
+    target_compile_definitions(acct_compensate_injected PRIVATE ACCT_COMPENSATE_REDIRECT)
+    ward_apply_flags(acct_compensate_injected)
+    if(APPLE)
+        target_compile_definitions(acct_compensate_injected PRIVATE _DARWIN_C_SOURCE)
+    endif()
+    acct_model_test(archive_compensate_restart ${archive_home_core} "${model}/archive_delivery.c" $<TARGET_OBJECTS:acct_compensate_injected>)
+    list(APPEND archive_home_core "${model}/archive_compensate.c")
     acct_model_test(archive_home_restart ${archive_home_core} $<TARGET_OBJECTS:acct_delivery_injected>)
     acct_model_test(archive_lifecycle_restart ${archive_home_core} $<TARGET_OBJECTS:acct_delivery_injected>)
-    foreach(name IN ITEMS archive_home archive_home_vectors archive_release archive_release_restart archive_lifecycle archive_lifecycle_vectors archive_retire)
+    foreach(name IN ITEMS archive_home archive_home_vectors archive_release archive_release_restart archive_lifecycle archive_lifecycle_vectors archive_retire archive_compensate)
         acct_model_test(${name} ${archive_home_core} "${model}/archive_delivery.c")
     endforeach()
     acct_model_test(storage "${model}/storage.c")
@@ -108,7 +118,7 @@ if(WARD_DEV02_PREVIEW)
     acct_model_test(home_gate "${model}/home_gate.c" "${model}/home.c" "${model}/home_stage.c"
         "${model}/storage.c" "${model}/journal.c" "${model}/transaction.c" "${model}/home_plan.c"
         "${model}/command.c" "${model}/defaults.c" "${model}/user_defaults.c")
-    foreach(name IN ITEMS storage journal home_stage home_gate archive archive_dispatch archive_restart archive_ledger archive_failcmd archive_home archive_home_restart archive_home_vectors archive_release archive_release_restart archive_lifecycle archive_lifecycle_vectors archive_lifecycle_restart archive_retire archive_retire_restart)
+    foreach(name IN ITEMS storage journal home_stage home_gate archive archive_dispatch archive_restart archive_ledger archive_failcmd archive_home archive_home_restart archive_home_vectors archive_release archive_release_restart archive_lifecycle archive_lifecycle_vectors archive_lifecycle_restart archive_retire archive_retire_restart archive_compensate archive_compensate_restart)
         target_link_libraries(acct_${name} PRIVATE dev02_common dev01_common Threads::Threads)
         set_tests_properties(acct.${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
         if(APPLE)
@@ -177,6 +187,8 @@ set(acct_sources "${model}/verify.c" "${model}/domain_internal.h" "${model}/doma
     "${model}/batch_failure.h" "${model}/batch_failure.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_delivery_fault.h"
     "${model}/archive_seal.h" "${model}/archive_seal.c" "${model}/home_tree.h"
+    "${model}/archive_compensate.h" "${model}/archive_compensate.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_compensate.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/archive_compensate_fault.h" "${CMAKE_CURRENT_SOURCE_DIR}/archive_compensate_restart.c"
     "${model}/archive_retire.h" "${model}/archive_retire.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_retire.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_retire_fault.h" "${CMAKE_CURRENT_SOURCE_DIR}/archive_retire_restart.c"
     "${model}/archive_lifecycle.h" "${model}/archive_lifecycle.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_lifecycle.c"

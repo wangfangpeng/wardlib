@@ -7,6 +7,43 @@
 #include <string.h>
 #include <unistd.h>
 
+/* Successful releases and confirmed OLD preparations share the bounded
+ * physical slots in order of issue. TEMP owns the live slot until PUBLISH
+ * discards it or an OLD receipt makes it permanent. */
+size_t ac_seal_next(const acct_domain *d)
+{
+    size_t count = acct_releases(d);
+    for (size_t i = 0; i < d->old_count; i++)
+        if (d->old[i].phase != AC_OLD_TEMP)
+            count++;
+    return count;
+}
+
+const ac_old_record *ac_old_ticket(const acct_domain *d, uint64_t ticket)
+{
+    for (size_t i = 0; i < d->old_count; i++)
+        if (d->old[i].ticket == ticket)
+            return &d->old[i];
+    return NULL;
+}
+
+int ac_old_pending(const acct_domain *d)
+{
+    return d->old_count && d->old[d->old_count - 1].phase != AC_OLD_DONE;
+}
+
+static size_t physical(const acct_domain *d, size_t generation)
+{
+    if (generation == acct_releases(d))
+        return ac_seal_next(d);
+    uint64_t op = acct_released(d, generation)->original.number.number;
+    size_t slot = generation;
+    for (size_t i = 0; i < d->old_count; i++)
+        if (d->old[i].original.number.number < op)
+            slot++;
+    return slot;
+}
+
 const char *ac_sidecar(size_t index, unsigned file)
 {
 #define FILES(base) {base "-seal", base "-seal.copy", base "-result", base "-retire"}
@@ -272,20 +309,22 @@ int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan 
     int ok = words(&c, header, HEADER) && consume(&c, plan->name, plan->name_size) &&
              consume(&c, plan->home, plan->home_size) && consume(&c, plan->skel, plan->skel_size) &&
              footprint(&c, g, tree, 0) && !ward_store_le(c.bytes, c.pos, 8, 8, c.pos) &&
-             !ac_storage_revalidate(g, AC_STORAGE_A) && publish(g, &c, acct_releases(d));
+             !ac_storage_revalidate(g, AC_STORAGE_A) && publish(g, &c, ac_seal_next(d));
     return !ward_free_zero(&storage) && ok;
 }
 
-static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
+static int decode(const acct_domain *d, size_t slot, const ac_image *image,
+                  const ac_old_record *old, ac_archive_seal *s)
 {
-    int retired = slot == AC_TX_SLOTS;
-    const ac_release_record *previous = retired ? acct_released(d, s->index) : &d->released;
-    const operation prior = {.ticket = previous->ticket, .event = {.epoch = previous->epoch - 1}};
-    const ac_tx_slot saved = {
-        .result = {.id = previous->original.number},
-        .owner = {d->cfg.key, previous->original.request, 0, previous->original.scope}};
-    const operation *op = retired ? &prior : &d->ops[slot];
-    const ac_tx_slot *account = retired ? &saved : &d->tx.slots[slot];
+    int retired = slot == AC_TX_SLOTS && !old;
+    const ac_release_record *previous = retired ? acct_released(d, s->generation) : &d->released;
+    const acct_id id = old ? old->original : previous->original;
+    const operation prior = {.ticket = old ? old->ticket : previous->ticket,
+                             .event = {.epoch = old ? old->epoch + 1 : previous->epoch - 1}};
+    const ac_tx_slot saved = {.result = {.id = id.number},
+                              .owner = {d->cfg.key, id.request, old ? old->actor : 0, id.scope}};
+    const operation *op = retired || old ? &prior : &d->ops[slot];
+    const ac_tx_slot *account = retired || old ? &saved : &d->tx.slots[slot];
     s->transfer =
         retired ? previous->transfer : (ac_transfer)(op->event.changed_tables >> ACCT_HOME_SHIFT);
     const ac_storage_guard *g = ac_archive_guard(d);
@@ -298,9 +337,10 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_a
         h[OP] != account->result.id.number || h[REQUEST] != account->owner.request ||
         (!retired && h[ACTOR] != account->owner.actor) || h[SCOPE] != account->owner.scope ||
         h[BEFORE] != op->event.epoch - 1 || h[TICKET] != op->ticket ||
-        h[CONFIG] != image->ids.version.config ||
-        (retired ? h[VERSION] > image->ids.version.epoch
-                 : h[VERSION] != image->ids.version.epoch) ||
+        h[CONFIG] != (old ? old->config : image->ids.version.config) ||
+        (old       ? h[VERSION] < old->owner.serial
+         : retired ? h[VERSION] > image->ids.version.epoch
+                   : h[VERSION] != image->ids.version.epoch) ||
         (!s->transfer && !h[SOURCE]) || !h[LOGIN_SOURCE] || h[SYSTEM] > 1 || h[MODE] > 0777 ||
         (h[MODE] & 07722u) != 0700u || h[LOCATION] >= AC_PARENT_COUNT ||
         h[MAX_ENTRIES] > AC_STAGE_ENTRIES || h[MAX_BYTES] > AC_STAGE_BYTES ||
@@ -309,7 +349,7 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_a
         h[HOME_SIZE] > AC_LINE_BYTES || h[SKEL_SIZE] > AC_LINE_BYTES)
         return 0;
     if (s->transfer &&
-        (h[SOURCE] != (s->index ? acct_released(d, s->index - 1)->ticket : 0) ||
+        (h[SOURCE] != (s->generation ? acct_released(d, s->generation - 1)->ticket : 0) ||
          (!retired && h[SOURCE] != op->source.previous) || h[LOGIN_SOURCE] != h[CONFIG] ||
          h[LOCATION] != AC_PARENT_BASE ||
          (!retired && (h[SERIAL] != op->source.serial || h[ACCOUNT] != op->source.account ||
@@ -329,7 +369,15 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_a
     if (!ac_seal_route((ac_home_parent)h[LOCATION], home) || !ac_account_path(skel))
         return 0;
     ac_owner owner = {d->cfg.key, h[SERIAL], h[ACCOUNT]};
-    if (s->transfer >= AC_REMOVE_HOME) {
+    if (old) {
+        /* A provisional identity is not a reference to a later live user.
+         * Never reconstruct a failed candidate from the current account map. */
+        if (owner.serial != old->owner.serial || owner.account != old->owner.account ||
+            h[DEVICE] != old->device || h[PARENT] != old->parent || h[INODE] != old->inode ||
+            h[LOCATION] != old->location || h[COUNT] != old->entries ||
+            (!old->entries && h[BYTES]) || !ac_name_valid(name))
+            return 0;
+    } else if (s->transfer >= AC_REMOVE_HOME) {
         ac_id_result found = ac_id_read(&image->ids, name, &subject);
         if (!owner.account || !owner.serial || owner.serial > image->ids.version.epoch ||
             owner.account > image->ids.version.issued || home.size != skel.size ||
@@ -372,13 +420,14 @@ void ac_seal_drop(ac_archive_seal *seal)
     *seal = (ac_archive_seal){0};
 }
 
-static int read_seal(const acct_domain *d, size_t slot, const ac_image *image, size_t count,
-                     ac_archive_seal *s)
+static int read_seal(const acct_domain *d, size_t slot, const ac_image *image, size_t generation,
+                     const ac_old_record *old, ac_archive_seal *s)
 {
     const ac_storage_guard *g = ac_archive_guard(d);
+    size_t count = old ? generation : physical(d, generation);
     if (count >= AC_HOME_HISTORY)
         return 0;
-    *s = (ac_archive_seal){.index = count};
+    *s = (ac_archive_seal){.index = count, .generation = generation};
     for (unsigned i = 0; i < 2; i++) {
         ward_blob_t data = {0};
         const char *name = ac_sidecar(count, i);
@@ -394,7 +443,7 @@ static int read_seal(const acct_domain *d, size_t slot, const ac_image *image, s
             if (ward_free_zero(&data.block))
                 ok = 0;
         }
-        if (!ok || (i && !decode(d, slot, image, s))) {
+        if (!ok || (i && !decode(d, slot, image, old, s))) {
             ac_seal_drop(s);
             return 0;
         }
@@ -410,13 +459,82 @@ int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_ar
             return 0;
         --count;
     }
-    return read_seal(d, slot, image, count, s);
+    return read_seal(d, slot, image, count, NULL, s);
 }
 
 int ac_seal_removed(const acct_domain *d, size_t index, ac_archive_seal *s)
 {
     return index < acct_releases(d) && acct_released(d, index)->transfer >= AC_REMOVE_HOME &&
-           read_seal(d, AC_TX_SLOTS, d->current, index, s);
+           read_seal(d, AC_TX_SLOTS, d->current, index, NULL, s);
+}
+
+int ac_seal_old(const acct_domain *d, size_t index, ac_archive_seal *seal)
+{
+    if (index >= d->old_count)
+        return 0;
+    const ac_old_record *r = &d->old[index];
+    size_t count = index;
+    for (size_t i = 0; i < acct_releases(d); i++)
+        if (acct_released(d, i)->original.number.number < r->original.number.number)
+            count++;
+    return read_seal(d, AC_TX_SLOTS, NULL, count, r, seal);
+}
+
+/* Called only by the checkpoint writer. A failed save makes the handle
+ * inaccessible. A successful BEGIN pins evidence even when recovery has
+ * to discard an unreadable candidate, without consulting its spare files. */
+int ac_old_transition(acct_domain *d, ac_tx_step step, const ac_tx_state *next)
+{
+    if (step == AC_TX_BEGIN) {
+        size_t k = 0;
+        while (k < AC_TX_SLOTS && next->slots[k].result.id.number != next->log.id.number)
+            k++;
+        if (k == AC_TX_SLOTS)
+            return 0;
+        const ac_tx_slot *slot = &next->slots[k];
+        unsigned changed = d->ops[k].event.changed_tables;
+        if (!(changed & ACCT_HOME_BIT) || (changed >> ACCT_HOME_SHIFT) ||
+            slot->owner.scope == ACCT_HOME_RELEASE)
+            return 1;
+        ac_archive_seal seal;
+        if (d->old_count >= AC_OLD_LIMIT || ac_old_pending(d) ||
+            !ac_seal_read(d, k, d->staged, &seal))
+            return 0;
+        d->old[d->old_count++] =
+            (ac_old_record){.original = {d->cfg.key, slot->result.id, slot->owner.request,
+                                         (acct_scope)slot->owner.scope},
+                            .owner = seal.job.subject,
+                            .actor = slot->owner.actor,
+                            .epoch = next->epoch,
+                            .ticket = seal.job.ticket,
+                            .config = seal.stage.config,
+                            .device = seal.job.mount,
+                            .parent = seal.job.parent,
+                            .inode = seal.job.inode,
+                            .location = seal.stage.location,
+                            .entries = seal.job.entries,
+                            .clock = next->checkpoint,
+                            .phase = AC_OLD_TEMP};
+        ac_seal_drop(&seal);
+    } else if (d->old_count && (step == AC_TX_PUBLISH || step == AC_TX_RECEIPT)) {
+        ac_old_record *r = &d->old[d->old_count - 1];
+        if (r->phase != AC_OLD_TEMP)
+            return 1;
+        if (next->log.id.number != r->original.number.number)
+            return 0;
+        if (step == AC_TX_PUBLISH) {
+            ac_archive_seal current;
+            if (!ac_seal_old(d, d->old_count - 1, &current))
+                return 0;
+            ac_seal_drop(&current);
+            *r = (ac_old_record){0};
+            --d->old_count;
+        } else {
+            r->phase = AC_OLD_QUEUED;
+            r->clock = next->checkpoint;
+        }
+    }
+    return 1;
 }
 
 int ac_seal_previous(const acct_domain *d, ac_archive_seal *seal)

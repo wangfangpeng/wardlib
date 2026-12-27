@@ -26,6 +26,17 @@ typedef struct {
     ac_transfer transfer;
 } ac_release_record;
 
+/* Unpublished candidate identities are provisional. No reference here may
+ * be used to identify a real account or to authorize a future transaction. */
+enum { AC_OLD_LIMIT = 3 };
+typedef enum { AC_OLD_TEMP = 1, AC_OLD_QUEUED, AC_OLD_MUTATING, AC_OLD_DONE } ac_old_phase;
+typedef struct {
+    acct_id original;
+    ac_owner owner;
+    uint64_t actor, epoch, ticket, config, device, parent, inode, location, entries, clock;
+    ac_old_phase phase;
+} ac_old_record;
+
 struct acct_domain {
     pthread_mutex_t mutex;
     pid_t process;
@@ -41,6 +52,8 @@ struct acct_domain {
     ac_release_record prior[AC_HOME_HISTORY - 1];
     size_t retired;
     uint64_t retire_mask; /* permanent bit per started, released quarantine */
+    size_t old_count;
+    ac_old_record old[AC_OLD_LIMIT];
     const ac_release_record *releasing;
     size_t unchanged_slot; /* 1-based, valid only during group cancellation */
     struct acct_archive *archive;

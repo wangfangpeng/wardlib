@@ -22,7 +22,8 @@ typedef enum {
     AC_HOME_INSPECT,
     AC_HOME_FINISH,
     AC_HOME_RELEASE,
-    AC_HOME_RETIRE
+    AC_HOME_RETIRE,
+    AC_HOME_COMPENSATE_OLD
 } ac_home_use;
 typedef struct {
     ac_home_job job;

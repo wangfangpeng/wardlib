@@ -113,7 +113,7 @@ static int physical(lifecycle *c, acct_domain *d)
     if (s->never_bound)
         return !c->unchanged && predecessor(c, d) && object_absent(g, AC_LEAF_STAGE) &&
                object_absent(g, AC_LEAF_HOME) && object_absent(g, AC_LEAF_MOVED) &&
-               object_absent(g, AC_LEAF_RETIRED) && ac_seal_available(g, 0);
+               object_absent(g, AC_LEAF_RETIRED) && ac_seal_available(g, ac_seal_next(d));
     ac_home_leaf src = c->unchanged && d->released.transfer == AC_MOVE
                            ? AC_LEAF_MOVED
                            : ac_transfer_leaf(c->transfer, 0);
@@ -144,7 +144,9 @@ static acct_rc check(acct_domain *d, acct_execution *who, void *ctx)
         return ACCT_BUSY;
     if (who->grant != c->actor || who->now >= c->until || who->expires < c->until)
         return ACCT_DENIED;
-    if (acct_releases(d) >= AC_HOME_HISTORY)
+    if (ac_old_pending(d))
+        return ACCT_BUSY;
+    if (ac_seal_next(d) >= AC_HOME_HISTORY)
         return ACCT_LIMIT;
     ac_span name = {c->plan.name, c->plan.name_size};
     ac_record row;
@@ -158,9 +160,10 @@ static acct_rc check(acct_domain *d, acct_execution *who, void *ctx)
         return ACCT_RECOVERY;
     if (ac_image_find(d->current, AC_PASSWD, name, &row, NULL) || !equal(row.fields[5], s->from) ||
         !ac_seal_route(AC_PARENT_BASE, s->from) || !s->ticket || acct_by_ticket(d, s->ticket) ||
-        s->epoch != d->tx.epoch || s->config != subject.version.config ||
-        s->owner.domain.root != d->cfg.key.root || s->owner.domain.ns != d->cfg.key.ns ||
-        s->owner.domain.id != d->cfg.key.id || s->owner.account != subject.target.owner.account ||
+        ac_old_ticket(d, s->ticket) || s->epoch != d->tx.epoch ||
+        s->config != subject.version.config || s->owner.domain.root != d->cfg.key.root ||
+        s->owner.domain.ns != d->cfg.key.ns || s->owner.domain.id != d->cfg.key.id ||
+        s->owner.account != subject.target.owner.account ||
         s->owner.serial != subject.target.owner.serial)
         return ACCT_CONFLICT;
     if (s->uid != subject.target.uid) {
@@ -188,7 +191,7 @@ static acct_rc check(acct_domain *d, acct_execution *who, void *ctx)
     c->plan.source = s->previous;
     c->plan.login_source = s->config;
     c->plan.create = 1;
-    if (!physical(c, d) || !ac_seal_available(ac_archive_guard(d), acct_releases(d)))
+    if (!physical(c, d) || !ac_seal_available(ac_archive_guard(d), ac_seal_next(d)))
         return ACCT_CONFLICT;
     c->source = (ac_transfer_source){s->previous, s->owner.serial, s->owner.account, c->parent,
                                      c->inode,    s->uid,          row.number[3]};

@@ -1,4 +1,5 @@
 #include "archive_codec.h"
+#include "home_stage.h"
 #include <limits.h>
 #include <string.h>
 
@@ -363,8 +364,11 @@ static int release_fields(wire *w, ac_release_record *r, ac_domain key)
 }
 
 /* 17 common words, 15 image versions, at most 42 manifest words,
- * 34 words per retained slot, a bounded release section and retirement bitmap. */
-_Static_assert((18 + AC_TX_END - 1 + 10 + 2 * AC_TX_LIMIT_ITEMS + 34 * AC_TX_SLOTS) * 8 +
+ * 34 words per retained slot, a bounded release section, retirement bitmap
+ * and an optional OLD section with at most three 16-word records. */
+_Static_assert((18 + AC_TX_END - 1 + 10 + 2 * AC_TX_LIMIT_ITEMS + 34 * AC_TX_SLOTS + 2 +
+                16 * AC_OLD_LIMIT) *
+                           8 +
                        AC_RELEASE_LIMIT <=
                    AC_ARCHIVE_PAGE,
                "complete journal frame");
@@ -551,6 +555,129 @@ static int bindings(const acct_domain *d, const ac_tx_state *s, const timeline *
     return 1;
 }
 
+static int old_fields(wire *w, ac_old_record *r, ac_domain key)
+{
+    if (w->reading) {
+        r->original.key = r->owner.domain = key;
+        r->original.number.domain = key.id;
+    }
+    U64(r->original.number.number);
+    U64(r->original.request);
+    NUMBER(r->original.scope, acct_scope, ACCT_MIXED);
+    U64(r->owner.serial);
+    U64(r->owner.account);
+    U64(r->actor);
+    U64(r->epoch);
+    U64(r->ticket);
+    U64(r->config);
+    U64(r->device);
+    U64(r->parent);
+    U64(r->inode);
+    NUMBER(r->location, uint64_t, AC_PARENT_COUNT - 1);
+    NUMBER(r->entries, uint64_t, AC_STAGE_ENTRIES);
+    U64(r->clock);
+    NUMBER(r->phase, ac_old_phase, AC_OLD_DONE);
+    return r->original.number.number && r->original.request &&
+           (r->original.scope == ACCT_ACCOUNTS || r->original.scope == ACCT_MIXED) &&
+           r->owner.account && r->owner.serial >= r->owner.account && r->actor && r->epoch &&
+           r->epoch < UINT64_MAX && r->ticket && r->config && r->parent && r->inode &&
+           r->parent != r->inode && r->phase >= AC_OLD_TEMP &&
+           (r->phase < AC_OLD_MUTATING || (!r->entries && r->clock));
+}
+
+static int old_binding(const acct_domain *d, const ac_tx_state *s, const timeline *t,
+                       const ac_old_record *r, uint64_t current)
+{
+    uint64_t id = r->original.number.number;
+    int temp = r->phase == AC_OLD_TEMP;
+    if (id == current || id > s->issued || r->original.request > s->last_request ||
+        r->clock > s->checkpoint || r->epoch > s->epoch ||
+        (temp && (s->log.area != AC_TX_ACTIVE || s->log.marker != AC_TX_NONE ||
+                  s->log.id.number != id || r->epoch != s->epoch)))
+        return 0;
+    for (size_t i = 0; i < t->count; i++) {
+        const ac_release_record *h = &t->records[i];
+        if (h->ticket == r->ticket)
+            return 0;
+        if (h->id.number.number < id) {
+            if (h->id.request >= r->original.request || h->epoch > r->epoch)
+                return 0;
+        } else if (h->original.number.number <= id || h->original.request <= r->original.request ||
+                   h->epoch - 1 <= r->epoch || r->phase != AC_OLD_DONE)
+            return 0;
+    }
+    int matched = 0;
+    for (size_t i = 0; i < AC_TX_SLOTS; i++) {
+        const ac_tx_slot *slot = &s->slots[i];
+        const operation *op = &d->ops[i];
+        if (slot->result.id.number == id || slot->owner.request == r->original.request) {
+            if (slot->result.id.number != id || slot->owner.request != r->original.request ||
+                slot->owner.actor != r->actor || slot->owner.scope != r->original.scope ||
+                !op->prepared || op->issuer.now > r->clock)
+                return 0;
+            if (temp) {
+                if (slot->result.outcome != AC_TX_RESERVED || op->ticket != r->ticket ||
+                    !(op->event.changed_tables & ACCT_HOME_BIT) ||
+                    (op->event.changed_tables >> ACCT_HOME_SHIFT))
+                    return 0;
+            } else if (slot->result.outcome != AC_TX_OLD || slot->result.epoch != r->epoch)
+                return 0;
+            matched = 1;
+        } else if ((slot->result.outcome == AC_TX_NEW || slot->result.outcome == AC_TX_RESERVED) &&
+                   op->ticket) {
+            /* Ordinary older reservations can commit later. Only physical
+             * operations are issued and completed in strict ticket order. */
+            if (op->ticket == r->ticket)
+                return 0;
+            if (slot->result.id.number > id) {
+                if (r->phase != AC_OLD_DONE || slot->owner.request <= r->original.request ||
+                    op->event.epoch <= r->epoch)
+                    return 0;
+            } else {
+                size_t k = 0;
+                while (k < t->count && t->records[k].ticket != op->ticket)
+                    k++;
+                if (k == t->count)
+                    return 0;
+            }
+        }
+    }
+    return matched || (!temp && id < s->issued);
+}
+
+static int old_records(wire *w, acct_domain *d, const ac_tx_state *s, const timeline *t,
+                       uint64_t current)
+{
+    const uint64_t tag = UINT64_C(0x31444c4f43434141);
+    uint64_t marker = d->old_count ? tag : 0;
+    if (!scalar(w, &marker))
+        return 0;
+    if (!marker) {
+        if (w->reading)
+            d->old_count = 0;
+        return 1;
+    }
+    if (marker != tag)
+        return 0;
+    NUMBER(d->old_count, size_t, AC_OLD_LIMIT);
+    if (!d->old_count || d->old_count + t->count > AC_HOME_HISTORY)
+        return 0;
+    for (size_t i = 0; i < d->old_count; i++) {
+        ac_old_record *r = &d->old[i];
+        if (!old_fields(w, r, d->cfg.key) || !old_binding(d, s, t, r, current))
+            return 0;
+        for (size_t j = 0; j < i; j++) {
+            const ac_old_record *a = &d->old[j];
+            if (a->phase != AC_OLD_DONE || a->ticket == r->ticket ||
+                a->original.number.number >= r->original.number.number ||
+                a->original.request >= r->original.request || a->epoch > r->epoch ||
+                a->clock > r->clock)
+                return 0;
+        }
+    }
+    return 1;
+}
+
 static int history(wire *w, acct_domain *d, const ac_tx_state *s, uint64_t current)
 {
     timeline t = {0};
@@ -574,6 +701,8 @@ static int history(wire *w, acct_domain *d, const ac_tx_state *s, uint64_t curre
         return 0;
     if (w->reading)
         d->retire_mask = word & allowed;
+    if (!old_records(w, d, s, &t, current))
+        return 0;
     if (w->reading && t.count) {
         d->retired = t.count - 1;
         d->released = t.records[d->retired];
