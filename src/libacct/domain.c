@@ -22,6 +22,7 @@ struct acct_view {
     size_t users, groups;
     summary_row rows[AC_ROWS];
     ac_image *image;
+    ac_fail_state *failures;
     ac_id_map checkpoint;
 };
 struct acct_plan {
@@ -426,6 +427,26 @@ static acct_rc reserved(acct_domain *d, const acct_execution *who, acct_id id, s
     return rc;
 }
 
+int acct_failure_route(const acct_domain *d, ac_failure_handler handler)
+{
+    return d && (!d->archive || d->failure == handler);
+}
+
+/* This is a read of the caller-owned write snapshot, never a second lock.
+ * The final account commit separately checks the original transaction epoch. */
+acct_rc acct_failure_state(const acct_view *v, size_t index, const ac_fail_state **out)
+{
+    *out = NULL;
+    if (!v->image || index >= v->image->ids.count)
+        return ACCT_INVALID;
+    if (v->domain->archive) {
+        if (!v->failures || !v->failures[index].revision)
+            return ACCT_RECOVERY;
+        *out = &v->failures[index];
+    }
+    return ACCT_OK;
+}
+
 static acct_rc capture(acct_domain *d, acct_view *v)
 {
     ac_scratch scratch;
@@ -455,6 +476,12 @@ static acct_rc capture(acct_domain *d, acct_view *v)
     if (v->image) {
         *v->image = *d->current;
         v->checkpoint = d->checkpoint;
+        if (d->archive && v->id.scope == ACCT_ACCOUNTS) {
+            v->failures = calloc(AC_ROWS, sizeof(*v->failures));
+            if (!v->failures)
+                return ACCT_LIMIT;
+            return d->capture_failures(d, v->failures);
+        }
     }
     return ACCT_OK;
 }
@@ -506,6 +533,7 @@ acct_rc acct_snapshot(acct_domain *d, const acct_id *id, acct_view **out)
 void acct_view_drop(acct_view **view)
 {
     if (view && *view) {
+        discard((*view)->failures, AC_ROWS * sizeof(ac_fail_state));
         discard((*view)->image, sizeof(ac_image));
         discard(*view, sizeof(**view));
         *view = NULL;
@@ -1102,9 +1130,30 @@ static acct_rc check_projection(const ac_image *src, const ac_image *dst, uint64
     return ACCT_OK;
 }
 
+static acct_rc refresh(acct_domain *d, acct_execution *who, acct_deadline limits)
+{
+    acct_execution current = {0};
+    acct_rc rc = d->cfg.current(d->cfg.context, &current);
+    if (rc)
+        return rc;
+    if (!same_actor(who, &current) || current.now >= current.expires ||
+        current.now < limits.observed || (limits.until && current.now >= limits.until))
+        return ACCT_DENIED;
+    *who = current;
+    d->store.now = current.now;
+    return ACCT_OK;
+}
+
 acct_rc acct_protected_update(acct_domain *d, const acct_view *v, const ac_span *names,
                               size_t count, void *ctx, acct_transform prepare,
                               acct_transform finish, ac_tx_result *out)
+{
+    return acct_checked_update(d, v, names, count, ctx, prepare, finish, NULL, out);
+}
+
+acct_rc acct_checked_update(acct_domain *d, const acct_view *v, const ac_span *names, size_t count,
+                            void *ctx, acct_transform prepare, acct_transform finish,
+                            const acct_deadline *limits, ac_tx_result *out)
 {
     if (!out)
         return ACCT_INVALID;
@@ -1150,6 +1199,11 @@ acct_rc acct_protected_update(acct_domain *d, const acct_view *v, const ac_span 
             (void)ward_memzero(&expected, sizeof(expected));
             (void)ward_memzero(&scratch, sizeof(scratch));
         }
+        if (!rc && d->archive) {
+            rc = refresh(d, &who, limits ? *limits : (acct_deadline){0});
+            if (!rc && who.now >= d->tx.slots[k].until)
+                rc = ACCT_DENIED;
+        }
         if (!rc) {
             /* This bridge is reserved for administrative replacements with
              * no prior plaintext. finish checked that fact for every item. */
@@ -1171,7 +1225,8 @@ static acct_rc commit_failure(acct_domain *d, const acct_execution *who, ac_fail
     if (!plan.candidate)
         return ACCT_LIMIT;
     *plan.candidate = *d->current;
-    acct_rc rc = issue_locked(d, who, effect->request, ACCT_FAILURES, who->expires, &effect->id);
+    acct_rc rc = issue_locked(d, who, effect->request, ACCT_FAILURES,
+                              effect->until ? effect->until : who->expires, &effect->id);
     if (!rc) {
         plan.id = effect->id;
         d->ops[slot_of(d, plan.id.number)].prepared = 1;
@@ -1212,15 +1267,9 @@ acct_rc acct_domain_visit(acct_domain *d, const acct_view *v, ac_span name, void
     if (!rc)
         rc = visit(ctx, &subject, &who, epoch);
     if (!rc && effect) {
-        acct_execution fresh = {0};
-        rc = d->cfg.current(d->cfg.context, &fresh);
-        if (!rc && (!same_actor(&who, &fresh) || fresh.now >= fresh.expires))
-            rc = ACCT_DENIED;
-        if (!rc) {
-            d->store.now = fresh.now;
-            if (effect->write)
-                rc = commit_failure(d, &fresh, effect);
-        }
+        rc = refresh(d, &who, (acct_deadline){.until = effect->until});
+        if (!rc && effect->write)
+            rc = commit_failure(d, &who, effect);
     }
     return leave(d, rc);
 }

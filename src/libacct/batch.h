@@ -15,7 +15,9 @@ typedef struct {
     void *ctx;
     /* Independently authorized monitor, NOT a grant synthesized from the
      * arguments. Supplies pinned quality, provider and current policy view
-     * (including grant, clock and lock state). Identity, actor, operation and
+     * (including grant and clock). Only a memory domain accepts the monitor
+     * lock bit. Archive batches derive it from the transaction snapshot.
+     * Identity, actor, operation and
      * data columns are always supplied by the domain. Recalled with the lock
      * held, so this may neither block nor call the domain. Keep all provider
      * and rule publications pinned through the entire atomic update. */

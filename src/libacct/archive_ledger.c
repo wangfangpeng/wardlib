@@ -99,7 +99,7 @@ static ac_ledger_rc reduce(attempt *a, const ac_id_snapshot *subject, const acct
     if (a->source.clock(a->source.ctx, &a->now) != AC_EX_FOUND)
         return AC_LEDGER_IO;
     uint64_t observed = who->now - a->source.boot_floor;
-    uint64_t until = who->expires - a->source.boot_floor;
+    uint64_t until = (a->effect.until ? a->effect.until : who->expires) - a->source.boot_floor;
     if (a->now.mono < observed || a->now.mono >= until)
         return AC_LEDGER_DENIED;
     const ac_id_map *map = &a->domain->current->ids;
@@ -186,6 +186,23 @@ static ac_ledger_rc translate(acct_rc rc)
     default:
         return AC_LEDGER_DENIED;
     }
+}
+
+ac_ledger_rc ac_archive_bound(acct_domain *domain, const ac_id_snapshot *subject,
+                              const acct_execution *who, uint64_t epoch,
+                              const acct_ledger_source *source, const ac_exec_intent *intent,
+                              ac_failure_effect *effect, ac_fail_view *query, acct_id *prior)
+{
+    attempt a = {
+        .domain = domain, .source = *source, .intent = intent, .query = query, .effect = *effect};
+    acct_rc rc = visit(&a, subject, who, epoch);
+    if (rc)
+        return translate(rc);
+    *effect = a.effect;
+    *prior = a.prior;
+    if (query)
+        *query = a.result;
+    return a.status;
 }
 
 static ac_ledger_rc execute(acct_domain *domain, const acct_view *view, ac_span name,

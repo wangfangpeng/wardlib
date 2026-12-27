@@ -680,10 +680,12 @@ static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cm
 }
 
 static acct_rc failure(const ac_dispatch_profile *p, const ac_cmd_request *r, const acct_view *v,
-                       uint64_t request, uint64_t until, ac_fail_view *out)
+                       uint64_t request, uint64_t until, ac_fail_view *out, acct_id *issued)
 {
     if (!p->failure)
         return ACCT_UNSUPPORTED;
+    if (!acct_failure_route(p->domain, p->failure))
+        return ACCT_DENIED;
     if (!request || !until)
         return ACCT_INVALID;
     acct_rc rc = acct_admin_check(v);
@@ -697,7 +699,7 @@ static acct_rc failure(const ac_dispatch_profile *p, const ac_cmd_request *r, co
     rc = acct_find(v, r->target, &uid, &primary);
     if (rc)
         return rc;
-    ac_dispatch_failure call = {r->kind, r->target, uid, s.epoch, request, until};
+    ac_dispatch_failure call = {r->kind, r->target, uid, s.epoch, request, until, issued};
     return p->failure(p->context, v, &call, out);
 }
 
@@ -727,7 +729,7 @@ static acct_rc inspect(const ac_dispatch_profile *p, const ac_cmd_request *r, ui
         break;
     case AC_CMD_QUERY_FAILURE:
     case AC_CMD_RESET_FAILURE:
-        rc = failure(p, r, view, request, until, &local.failure);
+        rc = failure(p, r, view, request, until, &local.failure, &local.id);
         if (r->kind == AC_CMD_RESET_FAILURE)
             local.failure = (ac_fail_view){0};
         break;
@@ -735,7 +737,7 @@ static acct_rc inspect(const ac_dispatch_profile *p, const ac_cmd_request *r, ui
         rc = ACCT_UNSUPPORTED;
     }
     acct_view_drop(&view);
-    if (!rc)
+    if (!rc || (r->kind == AC_CMD_RESET_FAILURE && local.id.scope == ACCT_FAILURES))
         *out = local;
     return rc;
 }

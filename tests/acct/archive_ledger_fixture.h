@@ -10,6 +10,7 @@ typedef struct {
     acct_ledger_source source;
     ac_exec_lookup time_status;
     acct_execution *revoke;
+    uint64_t *advance, late;
     unsigned reads;
 } ledger_monitor;
 
@@ -38,6 +39,8 @@ static ac_exec_lookup ledger_observe(void *ctx, uint64_t request, ac_exec_sample
                             .target_matches = 1};
     if (++m->reads == 2 && m->revoke)
         m->revoke->grant++;
+    if (m->reads == 2 && m->advance)
+        *m->advance = m->late;
     return request == m->grant.scope.intent.request ? AC_EX_FOUND : AC_EX_ABSENT;
 }
 

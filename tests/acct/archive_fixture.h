@@ -41,7 +41,7 @@ static int check_users(acct_domain *d, uint64_t epoch, uint32_t gid)
 
 /* Inspect both tables and the unchanged administrator, then cancel our
  * separate reservation. The original receipt must remain independently usable. */
-static int check_group(acct_domain *d, int committed)
+static inline int check_group(acct_domain *d, int committed)
 {
     acct_id id;
     acct_view *view = NULL;

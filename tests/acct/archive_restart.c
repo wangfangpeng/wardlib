@@ -1,6 +1,7 @@
 #include "archive_fixture.h"
 #include "archive_fault.h"
 #include "archive_ledger_fixture.h"
+#include "archive_failcmd_fixture.h"
 
 /* Only the fault build of archive.c calls this shim. The journal itself
  * uses real writes and its ordinary barriers before the process stops. */
@@ -351,6 +352,79 @@ static int ledger_uncertain(int root)
     return 0;
 }
 
+/* FL02 runs through the same dispatcher as FL01. After ambiguity the caller
+ * keeps the actual issued ID, resolves that decision before acting, then
+ * verifies an old clear receipt cannot erase a newer failure. */
+static int clear_interrupted(int root)
+{
+    acct_execution actor = {
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    const acct_config cfg = {.key = {9, 8, 7},
+                             .context = &actor,
+                             .current = current,
+                             .gshadow = 1,
+                             .retention = 100,
+                             .recipients = 1};
+    acct_domain *d = NULL;
+    acct_id id;
+    WARD_CHECK(!acct_archive_open(&cfg, root, seed, &d));
+    WARD_CHECK(
+        !fixture_ledger(d, S("a"), &actor, 1, 0, 0, AC_EXEC_NONE, AC_FAIL_NEUTRAL, NULL, &id));
+    WARD_CHECK(!fixture_ledger(d, S("a"), &actor, 2, 11, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG,
+                               NULL, &id));
+    ac_dispatch_result out = {0};
+    WARD_CHECK(!fixture_failcmd(d, S("a"), &actor, 0, 20, 0, 0, &out));
+    WARD_CHECK(out.failure.count == 1 && out.failure.revision == 2 && !out.id.request);
+    inject = committed ? AFTER_DECISION : BEFORE_DECISION;
+    WARD_CHECK(fixture_failcmd(d, S("a"), &actor, 3, 21, 2, 1, &out) == ACCT_RECOVERY);
+    id = out.id;
+    WARD_CHECK(inject == NONE && id.request == 3 && id.scope == ACCT_FAILURES &&
+               id.number.number == 3 && !out.failure.count && !out.failure.revision);
+    WARD_CHECK(!acct_archive_close(&d) && !acct_archive_open(&cfg, root, NULL, &d));
+    ac_tx_result receipt;
+    WARD_CHECK(!acct_lookup(d, id, &receipt) &&
+               receipt.outcome == (committed ? AC_TX_NEW : AC_TX_OLD) &&
+               receipt.pending == (uint64_t)committed);
+    WARD_CHECK(!fixture_failcmd(d, S("a"), &actor, 0, 22, 0, 0, &out));
+    WARD_CHECK(out.failure.count == (committed ? 0u : 1u));
+    if (!committed) {
+        acct_audit_record audit;
+        WARD_CHECK(acct_audit_lookup(d, id, &audit) == ACCT_NOT_FOUND && !audit.kind);
+        WARD_CHECK(!fixture_failcmd(d, S("a"), &actor, 4, 21, 2, 1, &out));
+        id = out.id;
+        WARD_CHECK(id.number.number == 4 && id.request == 4);
+    }
+    acct_audit_record audit;
+    WARD_CHECK(!acct_audit_lookup(d, id, &audit) && audit.kind == ACCT_AUDIT_FAILURE &&
+               audit.epoch == 4 && audit.changes == 1);
+    acct_id later;
+    WARD_CHECK(!fixture_ledger(d, S("a"), &actor, 5, 23, 3, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG,
+                               NULL, &later));
+    WARD_CHECK(!acct_archive_close(&d));
+    /* A separate process must resolve the original operation and still see
+     * the failure which happened after the clear. Start with no live handles. */
+    pid_t child = fork();
+    WARD_CHECK(child >= 0);
+    if (!child) {
+        if (acct_archive_open(&cfg, root, NULL, &d) || acct_lookup(d, id, &receipt) ||
+            receipt.outcome != AC_TX_NEW || receipt.epoch != 4 ||
+            fixture_failcmd(d, S("a"), &actor, 0, 25, 0, 0, &out) || out.failure.count != 1 ||
+            out.failure.revision != 4 || acct_archive_close(&d))
+            _exit(1);
+        _exit(0);
+    }
+    int status;
+    WARD_CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+    WARD_CHECK(!fixture_failcmd(d, S("a"), &actor, 6, 21, 2, 1, &out));
+    WARD_CHECK(out.id.number.number == id.number.number && out.id.request == id.request &&
+               !out.failure.revision);
+    WARD_CHECK(!fixture_failcmd(d, S("a"), &actor, 0, 24, 0, 0, &out));
+    WARD_CHECK(out.failure.revision == 4 && out.failure.count == 1 && !check_users(d, 5, 10));
+    WARD_CHECK(!acct_archive_close(&d));
+    return 0;
+}
+
 static fault scenario;
 static int io_failure(int root)
 {
@@ -500,6 +574,7 @@ int main(void)
     WARD_CHECK(!isolated(ledger_uncertain));
     abandoned = 0;
     for (committed = 0; committed <= 1; ++committed) {
+        WARD_CHECK(!isolated(clear_interrupted));
         WARD_CHECK(!isolated(ledger_uncertain));
         for (size_t i = 0; i < sizeof(common) / sizeof(*common); ++i) {
             recovery_step = common[i];

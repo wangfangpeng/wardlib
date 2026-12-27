@@ -1,7 +1,12 @@
 #ifndef WARD_ACCT_DOMAIN_INTERNAL_H
 #define WARD_ACCT_DOMAIN_INTERNAL_H
 
-#include "domain.h"
+#include "dispatch.h"
+
+/* The backend binds the archive failure route and supplies a captured
+ * failure snapshot to the private batch policy adapter. */
+int acct_failure_route(const acct_domain *d, ac_failure_handler handler);
+acct_rc acct_failure_state(const acct_view *v, size_t index, const ac_fail_state **out);
 
 /* Trusted administrative replacement only. Each change has no old plaintext.
  * A different path must bind its own audit reason. Never expose to command handlers
@@ -13,6 +18,15 @@ typedef acct_rc (*acct_transform)(void *ctx, const ac_image *image, const acct_e
 acct_rc acct_protected_update(acct_domain *d, const acct_view *v, const ac_span *names,
                               size_t count, void *ctx, acct_transform prepare,
                               acct_transform finish, ac_tx_result *out);
+
+/* Domain-clock lower bound and earliest operation-specific expiry,
+ * populated by the archive batch adapter before the final authorization. */
+typedef struct {
+    uint64_t observed, until;
+} acct_deadline;
+acct_rc acct_checked_update(acct_domain *d, const acct_view *v, const ac_span *names, size_t count,
+                            void *ctx, acct_transform prepare, acct_transform finish,
+                            const acct_deadline *limits, ac_tx_result *out);
 
 /* Trusted visitor must not reenter the domain. Lock order is domain, then
  * ledger. Pointers are borrowed through the duration of a single call. */

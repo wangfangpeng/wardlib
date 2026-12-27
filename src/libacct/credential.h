@@ -2,6 +2,7 @@
 #define WARD_ACCT_CREDENTIAL_H
 
 #include "check.h"
+#include "failure.h"
 #include "inventory.h"
 #include "policy.h"
 
@@ -46,6 +47,10 @@ typedef struct {
     ac_policy_view view;
     ac_span gecos, history; /* trusted full row without LF, even for zero entries */
     ac_owner history_owner;
+    /* Archive batch only. The monitor supplies a trusted time sample and
+     * fixed boot offset, never the failure count or decision. */
+    ac_fail_time failure_time;
+    uint64_t boot_floor;
 } ac_credential_source;
 
 typedef struct {

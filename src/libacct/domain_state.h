@@ -26,6 +26,8 @@ struct acct_domain {
     const acct_execution *issuing;
     size_t unchanged_slot; /* 1-based, valid only during group cancellation */
     struct acct_archive *archive;
+    ac_failure_handler failure;
+    acct_rc (*capture_failures)(const acct_domain *d, ac_fail_state states[AC_ROWS]);
     unsigned (*project)(acct_domain *d, const ac_image *candidate);
     int (*check)(acct_domain *d);
     ac_tx_rc (*save)(acct_domain *d, ac_tx_step step, const ac_tx_state *next);
@@ -36,7 +38,7 @@ struct acct_domain {
  * success, the domain reserves and commits while still under the same lock.
  * A repeated or read-only visit must leave write clear. */
 typedef struct {
-    uint64_t request;
+    uint64_t request, until;
     int write;
     acct_id id;
 } ac_failure_effect;

@@ -1,5 +1,6 @@
 #ifndef WARD_ACCT_ARCHIVE_BOOK_H
 #define WARD_ACCT_ARCHIVE_BOOK_H
+#include "archive_ledger.h"
 #include "domain_state.h"
 #include "ledger_internal.h"
 
@@ -23,6 +24,12 @@ typedef struct {
     ac_book_entry entries[AC_BOOK_RECEIPTS];
 } ac_archive_book;
 
+acct_rc ac_book_capture(const acct_domain *d, ac_fail_state states[AC_ROWS]);
+/* Archive command bridge only. The caller already holds the owner lock. */
+ac_ledger_rc ac_archive_bound(acct_domain *domain, const ac_id_snapshot *subject,
+                              const acct_execution *who, uint64_t epoch,
+                              const acct_ledger_source *source, const ac_exec_intent *intent,
+                              ac_failure_effect *effect, ac_fail_view *query, acct_id *prior);
 ac_archive_book *ac_archive_books(const acct_domain *d);
 unsigned ac_book_project(acct_domain *d, const ac_image *candidate);
 int ac_book_bound(const ac_archive_book *book, const acct_domain *d, uint64_t epoch,

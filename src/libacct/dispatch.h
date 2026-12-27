@@ -37,7 +37,10 @@ typedef struct {
     ac_span name;
     uint32_t uid;
     uint64_t epoch, request, until;
+    acct_id *issued; /* archive reset only, borrowed until the call returns */
 } ac_dispatch_failure;
+typedef acct_rc (*ac_failure_handler)(void *ctx, const acct_view *view,
+                                      const ac_dispatch_failure *call, ac_fail_view *out);
 
 typedef struct {
     acct_domain *domain;
@@ -58,8 +61,7 @@ typedef struct {
      * independent current owner and recheck the grant, domain, epoch, UID and
      * operation under the ledger lock. Own the audit and replay protection.
      * Neither the name nor view may be retained. */
-    acct_rc (*failure)(void *ctx, const acct_view *view, const ac_dispatch_failure *call,
-                       ac_fail_view *out);
+    ac_failure_handler failure;
 } ac_dispatch_profile;
 
 typedef struct {
@@ -71,7 +73,7 @@ typedef struct {
     size_t age_size;
     char age_text[AC_AGE_TEXT_CAP];
     ac_fail_view failure; /* Query only. Clear never attests a resulting state. */
-    acct_id id;           /* Populated once an edit number has been issued. */
+    acct_id id;           /* Issued edit or archive reset, including uncertain outcomes. */
     ac_tx_result receipt; /* OLD or NEW is conclusive. Never replay on doubt. */
     int unchanged;        /* OLD explicitly confirmed an existing group. Never inferred from OLD. */
     acct_rc cause;        /* Original edit error if reconciliation is needed. */

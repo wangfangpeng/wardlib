@@ -1,5 +1,6 @@
 #include "archive.h"
 #include "archive_codec.h"
+#include "archive_failcmd.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -254,6 +255,8 @@ static int reopen(acct_domain *d)
     d->check = check;
     d->save = save;
     d->project = ac_book_project;
+    d->failure = ac_archive_failcmd_run;
+    d->capture_failures = ac_book_capture;
     return check(d) && acct_recover(d) == ACCT_OK && check(d);
 }
 

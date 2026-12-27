@@ -424,7 +424,7 @@ static int recreated(void)
     ac_exec_grant stale = f.grant;
     acct_view *before = NULL;
     WARD_CHECK(!acct_snapshot(f.domain, NULL, &before));
-    ac_dispatch_failure call = {AC_CMD_RESET_FAILURE, S("a"), 42, f.epoch, 2, 70};
+    ac_dispatch_failure call = {AC_CMD_RESET_FAILURE, S("a"), 42, f.epoch, 2, 70, NULL};
     ac_fail_view view;
     WARD_CHECK(!edit(&f, AC_USER_DROP, 10));
     WARD_CHECK(run(&f, 4, 2, &out) == ACCT_NOT_FOUND);
@@ -504,7 +504,7 @@ static int invalid(void)
     WARD_CHECK(!start(&f));
     acct_view *v = NULL;
     WARD_CHECK(!acct_snapshot(f.domain, NULL, &v));
-    ac_dispatch_failure call = {AC_CMD_QUERY_FAILURE, S("a"), 42, f.epoch, 2, 70};
+    ac_dispatch_failure call = {AC_CMD_QUERY_FAILURE, S("a"), 42, f.epoch, 2, 70, NULL};
     ac_fail_view out;
     WARD_CHECK(ac_failcmd_run(&f.route, v, &call, NULL) == ACCT_INVALID);
     WARD_CHECK(ac_failcmd_run(NULL, v, &call, &out) == ACCT_INVALID);

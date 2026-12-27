@@ -16,6 +16,9 @@ typedef struct {
                        uint64_t *operation);
 } ac_failcmd;
 
+/* Shared status mapping for the in-memory and archive command adapters. */
+acct_rc ac_failcmd_status(ac_ledger_rc rc);
+
 /* For ac_dispatch_profile.failure only. On query, return the authorized
  * view. On clear, an empty result accompanies a confirmed or already applied
  * operation. Never infer a post-clear lock state from this empty result. */

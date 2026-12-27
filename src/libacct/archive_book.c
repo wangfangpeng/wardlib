@@ -14,6 +14,21 @@ ac_fail_target ac_book_target(const ac_subject *subject, ac_id_version version)
                             .marked = subject->marked};
 }
 
+acct_rc ac_book_capture(const acct_domain *d, ac_fail_state states[AC_ROWS])
+{
+    const ac_archive_book *book = &ac_archive_books(d)[d->tx.epoch & 1u];
+    const ac_id_map *ids = &d->current->ids;
+    for (size_t i = 0; i < ids->count; ++i) {
+        const ac_book_row *row = &book->rows[i];
+        ac_fail_target t = ac_book_target(&ids->rows[i], ids->version);
+        if (row->anchor.generation &&
+            (memcmp(row->image.data, row->anchor.image.data, AC_LEDGER_BYTES) ||
+             !ac_ledger_inspect(&row->anchor, &t, &states[i])))
+            return ACCT_RECOVERY;
+    }
+    return ACCT_OK;
+}
+
 /* Project by immutable owner only. Neither the old row number, spelling,
  * UID, credential version nor the edit order identifies a successor. */
 unsigned ac_book_project(acct_domain *d, const ac_image *candidate)

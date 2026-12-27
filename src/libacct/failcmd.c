@@ -9,7 +9,7 @@ typedef struct {
     ac_fail_view view;
 } command;
 
-static acct_rc translate(ac_ledger_rc rc)
+acct_rc ac_failcmd_status(ac_ledger_rc rc)
 {
     switch (rc) {
     case AC_LEDGER_OK:
@@ -70,7 +70,7 @@ static acct_rc visit(void *context, const ac_id_snapshot *subject, const acct_ex
                              .egid = who->effective_gid,
                              .disabled = target->disabled,
                              .marked = target->marked};
-    return translate(ac_ledger_admin(ledger, &intent, &scope, &cmd->view));
+    return ac_failcmd_status(ac_ledger_admin(ledger, &intent, &scope, &cmd->view));
 }
 
 acct_rc ac_failcmd_run(void *context, const acct_view *view, const ac_dispatch_failure *call,

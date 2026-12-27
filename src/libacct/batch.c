@@ -1,10 +1,13 @@
 #include "batch.h"
+#include "batch_failure.h"
 #include "domain_internal.h"
 
 #include <stdio.h>
 #include <string.h>
 
 typedef struct {
+    const acct_view *snapshot;
+    ac_batch_clock clock;
     const ac_batch_monitor *monitor;
     const ac_batch_item *items;
     size_t count;
@@ -50,7 +53,7 @@ static acct_rc source_for(work *w, size_t i, const ac_image *image, const acct_e
      * change sentinel to shadow when the clock has not been established. */
     if (src->view.today <= 0)
         return ACCT_RECOVERY;
-    return ACCT_OK;
+    return ac_batch_failure(w->snapshot, k, &target, who, src, &w->clock);
 }
 
 static acct_rc translate(work *w, ac_cred_rc reason)
@@ -203,9 +206,9 @@ acct_rc acct_batch_update(acct_domain *domain, const acct_view *snapshot,
         return ACCT_LIMIT;
     for (size_t i = 0; i < count; ++i)
         names[i] = items[i].name;
-    work w = {.monitor = monitor, .items = items, .count = count, .out = out};
-    acct_rc rc =
-        acct_protected_update(domain, snapshot, names, count, &w, prepare, finish, &out->receipt);
+    work w = {.snapshot = snapshot, .monitor = monitor, .items = items, .count = count, .out = out};
+    acct_rc rc = acct_checked_update(domain, snapshot, names, count, &w, prepare, finish,
+                                     &w.clock.limits, &out->receipt);
     for (size_t i = 0; i < count; ++i)
         ac_cred_drop(&w.plans[i]);
     return rc;
