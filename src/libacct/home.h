@@ -96,8 +96,9 @@ typedef struct {
 
 /* For the private staging adapter, after a successful grant lookup only.
  * Reject stale authority before checking independent journal or tree state.
- * Require the complete initial image, even for an uncertain attempt. */
-ac_home_io ac_home_staged_sample(const ac_home_sample *s, const ac_home_grant *g);
+ * Match a complete initial or post-action layout. This does not authenticate
+ * the external result or advance the task. Only decide() interprets proof. */
+ac_home_io ac_home_check_sample(const ac_home_sample *s, const ac_home_grant *g);
 
 /* Only the trusted HOST monitor supplies this store. The operation ID is
  * the only request input. No side effects outside the supplied memory.

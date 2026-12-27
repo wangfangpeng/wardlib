@@ -389,6 +389,42 @@ def check_home_overrides():
           "review duplicate-setting scope")
 
 
+def check_age_observations():
+    """Bind the exact guest output bytes, raw fields and argv to dispatcher cases."""
+    raw = Path(__file__).with_name("age_observations.tsv").read_bytes()
+    digest = "1c255b2c6c9149cad80717e6768297848dac8467cf96cfc267f9d4f3610a985a"
+    check(hashlib.sha256(raw).hexdigest() == digest, "review chage -l captures")
+    rows = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    vectors = Path(__file__).with_name("age_vectors.inc").read_bytes().splitlines(keepends=True)
+    check(len(vectors) == len(rows) == len({r["sample"] for r in rows}) == 66, "chage count")
+    labels = ("Last password change", "Password expires", "Password inactive", "Account expires",
+              "Minimum number of days between password change",
+              "Maximum number of days between password change",
+              "Number of days of warning before password expires")
+    for r, vector in zip(rows, vectors):
+        case = r["sample"]
+        args = r["command"].split()
+        check(args[0] == "./tools/chage" and args[-1] == "sample" and r["exit"] == "0" and
+              r["stderr_bytes"] == "0" and r["tz"] in ("UTC", "EST5"), f"chage query {case}")
+        cells = [r[k] for k in ("last", "expires", "inactive", "account", "min", "max", "warn")]
+        text = "".join(label + "\t" * tabs + ": " + value + "\n"
+                       for label, tabs, value in zip(labels, (5, 5, 5, 6, 2, 2, 1), cells))
+        check(len(text) == int(r["stdout_bytes"]) and
+              hashlib.sha256(text.encode("ascii")).hexdigest() == r["stdout_sha256"],
+              f"chage bytes {case}")
+        fields = [field or "-1" for field in r["shadow_3_8"].split(":")]
+        check(len(fields) == 6 and cells[4:] == fields[1:4], f"chage columns {case}")
+        flags = args[1:-1]
+        formats = {"-l": 0, "--list": 0, "-l -i": 1, "-i -l": 1,
+                   "-il": 1, "-li": 1, "--list --iso8601": 1}
+        spelling = " ".join(flags)
+        check(spelling in formats, f"chage flags {case}")
+        parts = [json.dumps(case), json.dumps(r["shadow_3_8"]), str(formats[spelling]),
+                 *fields, *map(json.dumps, [*cells, *flags])]
+        expected = "AGE_CASE(" + ", ".join(parts) + ")\n"
+        check(vector == expected.encode("ascii"), f"chage invocation {case}")
+
+
 def check_home_parents():
     """Bind the parent-directory captures to logical plans, including b11's failed mkdir."""
     data = Path(__file__).with_name("home_parents.tsv").read_bytes()
@@ -453,6 +489,7 @@ def audit(check_review=True):
     check_home_observations(rows)
     check_home_overrides()
     check_home_parents()
+    check_age_observations()
     # Confirm the named paths exist. C tests own runtime and authorization assertions.
     required(source("dispatch.c"), "AC_CMD_LIST_AGE", "AC_CMD_CHECK_USERS", "AC_CMD_CHECK_GROUPS",
              "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",

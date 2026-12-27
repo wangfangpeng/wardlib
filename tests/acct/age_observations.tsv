@@ -1,0 +1,67 @@
+sample	shadow_3_8	tz	command	exit	last	expires	inactive	account	min	max	warn	stdout_bytes	stdout_sha256	stderr_bytes
+a01n	:::::	UTC	./tools/chage -l sample	0	never	never	never	never	-1	-1	-1	282	0f6ca62f538524a853facf878f9918888b4f5631589206051fe8614f9beabb6f	0
+a01i	:::::	UTC	./tools/chage -l -i sample	0	never	never	never	never	-1	-1	-1	282	0f6ca62f538524a853facf878f9918888b4f5631589206051fe8614f9beabb6f	0
+a02n	:0:90:7:10:1	UTC	./tools/chage -l sample	0	never	never	never	Jan 02, 1970	0	90	7	287	10deaf899054c3c2b276e25f0dfb4931113d2e381ff60e422d91e43c3b3e82ef	0
+a02i	:0:90:7:10:1	UTC	./tools/chage -l -i sample	0	never	never	never	1970-01-02	0	90	7	285	7772ac16ebe7489f807fbf89517a804604c0ba81e480b5e1468afa0964a3192b	0
+a03n	0:0:90:7:10:0	UTC	./tools/chage -l sample	0	password must be changed	password must be changed	password must be changed	Jan 01, 1970	0	90	7	344	cfce0fc01961ef3f885db8456ed60a6588ec55f365044d3bedc826c944ebe9fa	0
+a03i	0:0:90:7:10:0	UTC	./tools/chage -l -i sample	0	password must be changed	password must be changed	password must be changed	1970-01-01	0	90	7	342	ee2468155ea6abd649a6941f5fc56a74fc67f6c10e277a82924f638880e1ddfc	0
+a04n	0:::::	UTC	./tools/chage -l sample	0	password must be changed	password must be changed	password must be changed	never	-1	-1	-1	339	52d8b3eef30c8f507e75f979d4a24b52a2b6b18c340a39c27a1643c808944d0d	0
+a04i	0:::::	UTC	./tools/chage -l -i sample	0	password must be changed	password must be changed	password must be changed	never	-1	-1	-1	339	52d8b3eef30c8f507e75f979d4a24b52a2b6b18c340a39c27a1643c808944d0d	0
+a05n	1:0::7:3:0	UTC	./tools/chage -l sample	0	Jan 02, 1970	never	never	Jan 01, 1970	0	-1	7	294	3c7afc36bde113a95be5bb1976f1624051f6993a96c0ce0f95124009faa22666	0
+a05i	1:0::7:3:0	UTC	./tools/chage -l -i sample	0	1970-01-02	never	never	1970-01-01	0	-1	7	290	66eacd494a127074e3fe1e349ad0f21e0e2e83b9bec87717e2f29664a77a54a9	0
+a06n	1:0:0:0:0:1	UTC	./tools/chage -l sample	0	Jan 02, 1970	Jan 02, 1970	Jan 02, 1970	Jan 02, 1970	0	0	0	307	1df73daddca6baa3c681e61fd071b84d41c47e4ca54bae2acddf63897a6b13db	0
+a06i	1:0:0:0:0:1	UTC	./tools/chage -l -i sample	0	1970-01-02	1970-01-02	1970-01-02	1970-01-02	0	0	0	299	44ab812b16afc5e167e565751fb5a5031e34cae42d32a3d1158449d2cf124234	0
+a07n	11015:1:1:0:1:11017	UTC	./tools/chage -l sample	0	Feb 28, 2000	Feb 29, 2000	Mar 01, 2000	Mar 01, 2000	1	1	0	307	d7a4cbbbe665940a1db2d1b6b992c45d0ab50afaf790c1519441727445a9b200	0
+a07i	11015:1:1:0:1:11017	UTC	./tools/chage -l -i sample	0	2000-02-28	2000-02-29	2000-03-01	2000-03-01	1	1	0	299	c99ee3b2fb068aa5ed3e274ac2b1339099731f7c48135f1f3b7306ea9bc2c3a3	0
+a08n	19782::0:::2932896	UTC	./tools/chage -l sample	0	Feb 29, 2024	Feb 29, 2024	never	Dec 31, 9999	-1	0	-1	302	25ff00a420d2f4fd411f64f1f243e7d9e440d0e0d4b188622a163bfbeffd63fd	0
+a08i	19782::0:::2932896	UTC	./tools/chage -l -i sample	0	2024-02-29	2024-02-29	never	9999-12-31	-1	0	-1	296	98dad69993f75c02aef316c95898b96ebb7de84e65f7c4688554008d7c41bd03	0
+a09n	24854:0:1:7:1:24856	UTC	./tools/chage -l sample	0	Jan 18, 2038	Jan 19, 2038	Jan 20, 2038	Jan 20, 2038	0	1	7	307	53741999463b0761bef85cd5ac69bc3ac95b90fc7358e1f43f049b8d87660c92	0
+a09i	24854:0:1:7:1:24856	UTC	./tools/chage -l -i sample	0	2038-01-18	2038-01-19	2038-01-20	2038-01-20	0	1	7	299	1641163ecf23480d808e8ff76ccd3fa7b56ec969571da01100534ee39a716966	0
+a10n	47540:0:1:7:0:47541	UTC	./tools/chage -l sample	0	Feb 28, 2100	Mar 01, 2100	Mar 01, 2100	Mar 01, 2100	0	1	7	307	9896c6bbca7a5d23bbfeb74f27228e422de80729e67cd25c8d9eaa639814d769	0
+a10i	47540:0:1:7:0:47541	UTC	./tools/chage -l -i sample	0	2100-02-28	2100-03-01	2100-03-01	2100-03-01	0	1	7	299	832063d97d9eced047e151d70bc1c9d43d699745e0c1749c831c6ded3fc50dcf	0
+a11n	2932895:0:1:7:0:2932896	UTC	./tools/chage -l sample	0	Dec 30, 9999	Dec 31, 9999	Dec 31, 9999	Dec 31, 9999	0	1	7	307	32414c42d1d4603e2f34debbe153cab9910e8946bda1d3e2daa73f05b72e51df	0
+a11i	2932895:0:1:7:0:2932896	UTC	./tools/chage -l -i sample	0	9999-12-30	9999-12-31	9999-12-31	9999-12-31	0	1	7	299	2a85e8d3f78388ad893ff6485fa6e1a48523cf9da5e53d9de358090c7d9cb907	0
+a12n	1:0:0:0:3:	UTC	./tools/chage -l sample	0	Jan 02, 1970	Jan 02, 1970	Jan 05, 1970	never	0	0	0	300	2313ce9a1beb455a744eb2e7af8cbe46a74dfc88a844c8373a05c39c8f038939	0
+a12i	1:0:0:0:3:	UTC	./tools/chage -l -i sample	0	1970-01-02	1970-01-02	1970-01-05	never	0	0	0	294	727dbe5182fb74b9b5d9bdd02aec660c888725329abae480eceb1fde6add3048	0
+b01n	19782:0:9999:7:3:	UTC	./tools/chage -l sample	0	Feb 29, 2024	Jul 16, 2051	Jul 19, 2051	never	0	9999	7	303	e010b2dca05b71ccc205f3f218c11f39cc38bfd257cde7a6b7c365130c0c14bd	0
+b01i	19782:0:9999:7:3:	UTC	./tools/chage -l -i sample	0	2024-02-29	2051-07-16	2051-07-19	never	0	9999	7	297	4dd5c86ffe929faa96e8053a0f6a8346939bef313a126e8ec7435601cb71b8d1	0
+b02n	19782:0:10000:7:3:	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	10000	7	290	f33c66324f5519ec7d747c11fb2f46f14c0949c304dc1300ce4edd93f44b93e3	0
+b02i	19782:0:10000:7:3:	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	10000	7	288	5f4cd0fee396c4c8c28bf9368b00f84adc6f36b6d7301b83a2f1592b5389d9c7	0
+b03n	19782:0:10001:7:3:	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	10001	7	290	4e2911b46f967d8fc8c81d24226ffaf5548220c93568a49793cb7661c02137fe	0
+b03i	19782:0:10001:7:3:	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	10001	7	288	4b9024de7018026ddb821f5b889b088d8de1322bb42f19f21664503f20b2437c	0
+b04n	19782:0:99998:7:3:	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	99998	7	290	44b324cffae8e388d6ec3d6eeb2f0ccf12b86fcce5950b480e2b5184017f0d4b	0
+b04i	19782:0:99998:7:3:	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	99998	7	288	70b8fdb952343e7b2975df817c7e0de7ab54feb7ce7852217ab3875913688831	0
+b05n	19782:0:99999:7:3:	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	99999	7	290	e3fc7bf665099782ee7893e3cd95318300e772c1a1458f1ae527ae3b7a3cf00e	0
+b05i	19782:0:99999:7:3:	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	99999	7	288	67aeba417c5cfa51b0435071a3ac68980ed42f0dadef5db3eec8977ae42a198d	0
+b06n	19782:0:100000:7:3:	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	100000	7	291	a32aea2cd866d44aa3f238700badb4f738de6f5bf4493e5ddcb7270fe5ceb63c	0
+b06i	19782:0:100000:7:3:	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	100000	7	289	e437a0ba8abada5ff2e75e0b2d8fb9fb11ed880c937e1ac078c1a262d824ae04	0
+b07n	19782:0:99998:7::	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	99998	7	290	44b324cffae8e388d6ec3d6eeb2f0ccf12b86fcce5950b480e2b5184017f0d4b	0
+b07i	19782:0:99998:7::	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	99998	7	288	70b8fdb952343e7b2975df817c7e0de7ab54feb7ce7852217ab3875913688831	0
+b08n	19782:0:99999:7::	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	99999	7	290	e3fc7bf665099782ee7893e3cd95318300e772c1a1458f1ae527ae3b7a3cf00e	0
+b08i	19782:0:99999:7::	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	99999	7	288	67aeba417c5cfa51b0435071a3ac68980ed42f0dadef5db3eec8977ae42a198d	0
+b09n	19782:0:99998:7:0:	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	99998	7	290	44b324cffae8e388d6ec3d6eeb2f0ccf12b86fcce5950b480e2b5184017f0d4b	0
+b09i	19782:0:99998:7:0:	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	99998	7	288	70b8fdb952343e7b2975df817c7e0de7ab54feb7ce7852217ab3875913688831	0
+b10n	19782:0:99999:7:0:	UTC	./tools/chage -l sample	0	Feb 29, 2024	never	never	never	0	99999	7	290	e3fc7bf665099782ee7893e3cd95318300e772c1a1458f1ae527ae3b7a3cf00e	0
+b10i	19782:0:99999:7:0:	UTC	./tools/chage -l -i sample	0	2024-02-29	never	never	never	0	99999	7	288	67aeba417c5cfa51b0435071a3ac68980ed42f0dadef5db3eec8977ae42a198d	0
+b11n	19782:0:3:7:99999:99999	UTC	./tools/chage -l sample	0	Feb 29, 2024	Mar 03, 2024	Dec 16, 2297	Oct 16, 2243	0	3	7	307	09ba98e2eab487c3e02adf93c48c938d501ae450108a5a615426335e994d4fcb	0
+b11i	19782:0:3:7:99999:99999	UTC	./tools/chage -l -i sample	0	2024-02-29	2024-03-03	2297-12-16	2243-10-16	0	3	7	299	3275b90b2f46b0e19bb68c068d4c22a8f528cc9d7fd3e46469a32bd94bcd9927	0
+b12n	19782:0:3:7:99998:99999	UTC	./tools/chage -l sample	0	Feb 29, 2024	Mar 03, 2024	Dec 15, 2297	Oct 16, 2243	0	3	7	307	96f10cabd0de0d53ca5162265f18dc74f1712db4bf0558cc25c21aaa86726934	0
+b12i	19782:0:3:7:99998:99999	UTC	./tools/chage -l -i sample	0	2024-02-29	2024-03-03	2297-12-15	2243-10-16	0	3	7	299	ec48e9a5f6de6fbf37903be8533741bd171b083c7fbc2fa7915fad774d2ed13b	0
+x01	11015:1:1:0:1:11017	UTC	./tools/chage -il sample	0	2000-02-28	2000-02-29	2000-03-01	2000-03-01	1	1	0	299	c99ee3b2fb068aa5ed3e274ac2b1339099731f7c48135f1f3b7306ea9bc2c3a3	0
+x02	11015:1:1:0:1:11017	UTC	./tools/chage --list --iso8601 sample	0	2000-02-28	2000-02-29	2000-03-01	2000-03-01	1	1	0	299	c99ee3b2fb068aa5ed3e274ac2b1339099731f7c48135f1f3b7306ea9bc2c3a3	0
+x03	11015:1:1:0:1:11017	EST5	./tools/chage -l sample	0	Feb 28, 2000	Feb 29, 2000	Mar 01, 2000	Mar 01, 2000	1	1	0	307	d7a4cbbbe665940a1db2d1b6b992c45d0ab50afaf790c1519441727445a9b200	0
+x04	11015:1:1:0:1:11017	EST5	./tools/chage -l -i sample	0	2000-02-28	2000-02-29	2000-03-01	2000-03-01	1	1	0	299	c99ee3b2fb068aa5ed3e274ac2b1339099731f7c48135f1f3b7306ea9bc2c3a3	0
+c01n	1:0:9999:1:0:	UTC	./tools/chage -l sample	0	Jan 02, 1970	May 19, 1997	May 19, 1997	never	0	9999	1	303	daa90c668d5a044917f85f907b929560426aee14ffd417568444c775bef5d818	0
+c01i	1:0:9999:1:0:	UTC	./tools/chage -l -i sample	0	1970-01-02	1997-05-19	1997-05-19	never	0	9999	1	297	59c45f251bc6c8299dffe23219cdcf851fd3f334a8166b5f87644c54d48e2aef	0
+c02n	1:0:10000:1:0:	UTC	./tools/chage -l sample	0	Jan 02, 1970	never	never	never	0	10000	1	290	a4d1b76514b285b41b46425f059cb3a3ae877382c7c0361ef1a3d23e7f5cf7d4	0
+c02i	1:0:10000:1:0:	UTC	./tools/chage -l -i sample	0	1970-01-02	never	never	never	0	10000	1	288	c5d4520a7bf8b0b016b2de14ccc16ae470b424b80a1f676032c515fbbe816f45	0
+c03n	1:0:9999:1::	UTC	./tools/chage -l sample	0	Jan 02, 1970	May 19, 1997	never	never	0	9999	1	296	44160ae665979515f9dec1f3c50bde4be9f23b71fc05fead4abe6e2fba7a732f	0
+c03i	1:0:9999:1::	UTC	./tools/chage -l -i sample	0	1970-01-02	1997-05-19	never	never	0	9999	1	292	0426d1c48bfb5867240409664dd3845c6404455cafd7a1a603324ee0179031e3	0
+c04n	1:0:10000:1::	UTC	./tools/chage -l sample	0	Jan 02, 1970	never	never	never	0	10000	1	290	a4d1b76514b285b41b46425f059cb3a3ae877382c7c0361ef1a3d23e7f5cf7d4	0
+c04i	1:0:10000:1::	UTC	./tools/chage -l -i sample	0	1970-01-02	never	never	never	0	10000	1	288	c5d4520a7bf8b0b016b2de14ccc16ae470b424b80a1f676032c515fbbe816f45	0
+c05n	0:0:99999:7:3:1	UTC	./tools/chage -l sample	0	password must be changed	password must be changed	password must be changed	Jan 02, 1970	0	99999	7	347	30936694eac35c0d432ad499c0c1911ca8c58e06e8ad0f51dc7ea9fc824f25a7	0
+c05i	0:0:99999:7:3:1	UTC	./tools/chage -l -i sample	0	password must be changed	password must be changed	password must be changed	1970-01-02	0	99999	7	345	50af287136ca5ba55b21a2952b646afcd7849464d71dbf4284b5171ebc35140c	0
+c06n	:0:99999:7:3:1	UTC	./tools/chage -l sample	0	never	never	never	Jan 02, 1970	0	99999	7	290	523f0e5c2165b757ed7fd00d8d4f0d1cc0c6083a407126e2db19bcc775d6b45f	0
+c06i	:0:99999:7:3:1	UTC	./tools/chage -l -i sample	0	never	never	never	1970-01-02	0	99999	7	288	8b069105ee6340f6742a0517612f0adc4a073f49ae1d78db0c09d65ed2bbcc3b	0
+x05	11015:1:1:0:1:11017	UTC	./tools/chage -li sample	0	2000-02-28	2000-02-29	2000-03-01	2000-03-01	1	1	0	299	c99ee3b2fb068aa5ed3e274ac2b1339099731f7c48135f1f3b7306ea9bc2c3a3	0
+x06	11015:1:1:0:1:11017	UTC	./tools/chage -i -l sample	0	2000-02-28	2000-02-29	2000-03-01	2000-03-01	1	1	0	299	c99ee3b2fb068aa5ed3e274ac2b1339099731f7c48135f1f3b7306ea9bc2c3a3	0

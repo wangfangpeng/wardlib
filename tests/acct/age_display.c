@@ -62,6 +62,18 @@ static int samples(void)
                       LAST_ROW "9999-12-30\n" END_ROW "9999-12-31\n" GRACE_ROW
                                "9999-12-31\n" ACCOUNT_ROW "9999-12-31\n" MIN_ROW "0\n" MAX_ROW
                                "1\n" WARN_ROW "7\n"));
+    WARD_CHECK(!exact(D(19782, 0, 9999, 7, 3, -1), 0,
+                      LAST_ROW "Feb 29, 2024\n" END_ROW "Jul 16, 2051\n" GRACE_ROW
+                               "Jul 19, 2051\n" ACCOUNT_ROW "never\n" MIN_ROW "0\n" MAX_ROW
+                               "9999\n" WARN_ROW "7\n"));
+    WARD_CHECK(!exact(D(19782, 0, 10000, 7, 3, 1), 1,
+                      LAST_ROW "2024-02-29\n" END_ROW "never\n" GRACE_ROW "never\n" ACCOUNT_ROW
+                               "1970-01-02\n" MIN_ROW "0\n" MAX_ROW "10000\n" WARN_ROW "7\n"));
+    WARD_CHECK(!exact(D(0, 0, 99999, 7, 3, 1), 1,
+                      LAST_ROW
+                      "password must be changed\n" END_ROW "password must be changed\n" GRACE_ROW
+                      "password must be changed\n" ACCOUNT_ROW "1970-01-02\n" MIN_ROW "0\n" MAX_ROW
+                      "99999\n" WARN_ROW "7\n"));
     WARD_CHECK(!exact(D(-1, INT64_MAX, INT64_MAX, INT64_MAX, INT64_MAX, 1), 1,
                       LAST_ROW "never\n" END_ROW "never\n" GRACE_ROW "never\n" ACCOUNT_ROW
                                "1970-01-02\n" MIN_ROW "9223372036854775807\n" MAX_ROW
@@ -107,6 +119,7 @@ static int failures(void)
     REJECT(D(1, INT64_MAX, -1, 7, -1, -1), 1, ACCT_LIMIT);
     REJECT(D(1, 0, INT64_MAX, 7, -1, -1), 1, ACCT_LIMIT);
     REJECT(D(1, 0, 365, 7, INT64_MAX, -1), 1, ACCT_LIMIT);
+    REJECT(D(1, 0, 10000, 7, INT64_MAX, -1), 1, ACCT_LIMIT);
     return 0;
 }
 

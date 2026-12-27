@@ -286,6 +286,14 @@ static acct_rc range_key(parsed *p, ac_span pair)
 
 static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t argc, size_t *i)
 {
+    /* Only these two exact, read-only spellings combine flags. They
+     * still use the normal conflict, target and authorization checks. */
+    if (p->cmd == AC_TOOL_CHAGE && (equals(token, "-il") || equals(token, "-li"))) {
+        if (p->opts[LIST].present || p->opts[ISO].present)
+            return ACCT_FORMAT;
+        p->opts[LIST].present = p->opts[ISO].present = 1;
+        return ACCT_OK;
+    }
     int long_form = token.data[1] == '-';
     size_t end = 2;
     if (long_form)
@@ -327,7 +335,7 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
             value = argv[++*i];
         }
     } else if (end < token.size) {
-        return ACCT_UNSUPPORTED; /* No short option clusters. */
+        return ACCT_UNSUPPORTED; /* No general short option clusters. */
     }
     if (k == RANGE_KEY)
         return range_key(p, value);

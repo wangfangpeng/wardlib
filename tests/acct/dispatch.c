@@ -133,6 +133,9 @@ static int inspection(void)
     f.actor.real_uid = f.actor.effective_uid = 1;
     WARD_CHECK(!RUN(0, S("chage"), S("-l"), S("a")) && out.days[0] == 10 && !out.iso8601);
     WARD_CHECK(out.age_size && out.age_size < sizeof(out.age_text) && strstr(out.age_text, "Jan"));
+    WARD_CHECK(!RUN(0, S("chage"), S("--list"), S("a")) && !out.iso8601);
+    WARD_CHECK(!RUN(0, S("chage"), S("-il"), S("a")) && out.iso8601 && out.age_size);
+    WARD_CHECK(RUN(0, S("chage"), S("-li"), S("root")) == ACCT_DENIED && !out.age_size);
     WARD_CHECK(RUN(0, S("chage"), S("-l"), S("root")) == ACCT_DENIED && !out.kind && !out.age_size);
     WARD_CHECK(RUN(0, S("pwck"), S("-r")) == ACCT_DENIED && !out.summary.accounts);
     WARD_CHECK(RUN(0, S("grpck"), S("-r")) == ACCT_DENIED && !out.summary.group_rows);
@@ -685,6 +688,67 @@ static int special_creation(void)
     WARD_CHECK(!acct_find(v, S("third"), &uid, &gid) && uid == 102 && gid == 39);
     acct_view_drop(&v);
     acct_close(&f.profile.domain);
+    return 0;
+}
+
+/* Replay raw empty fields and argv through the domain and dispatcher. The
+ * expected bytes come from the two matching LC_ALL=C guest captures. */
+static int date_observations(void)
+{
+    static const struct {
+        const char *id;
+        ac_span shadow;
+        int iso;
+        int64_t days[6];
+        const char *expected, *options[3];
+    } cases[] = {
+#define AGE_CASE(id, raw, iso, l, m, x, w, i, e, last, end, grace, account, min, max, warn, ...)   \
+    {id,                                                                                           \
+     {"root:!:::::::\nsample:!:" raw ":", sizeof("root:!:::::::\nsample:!:" raw ":") - 1},         \
+     iso,                                                                                          \
+     {l, m, x, w, i, e},                                                                           \
+     "Last password change\t\t\t\t\t: " last "\n"                                                  \
+     "Password expires\t\t\t\t\t: " end "\n"                                                       \
+     "Password inactive\t\t\t\t\t: " grace "\n"                                                    \
+     "Account expires\t\t\t\t\t\t: " account "\n"                                                  \
+     "Minimum number of days between password change\t\t: " min "\n"                               \
+     "Maximum number of days between password change\t\t: " max "\n"                               \
+     "Number of days of warning before password expires\t: " warn "\n",                            \
+     {__VA_ARGS__}},
+#include "age_vectors.inc"
+#undef AGE_CASE
+    };
+    _Static_assert(sizeof(cases) / sizeof(cases[0]) == 66, "frozen chage queries");
+    for (size_t j = 0; j < sizeof(cases) / sizeof(cases[0]); ++j) {
+        fixture f;
+        ac_dispatch_result out;
+        const ac_span data[AC_TABLES] = {
+            S("root:x:0:0::/root:/bin/sh\nsample:x:1001:1000::/home/sample:/bin/sh"),
+            cases[j].shadow, S("root:x:0:\nbase:x:1000:"), S("root:!::\nbase:!::")};
+        WARD_CHECK(!start_with(&f, data, 0, 0));
+        ac_span args[4] = {S("chage")};
+        size_t count = 1;
+        for (size_t k = 0; cases[j].options[k]; ++k) {
+            WARD_CHECK(k < 2);
+            const char *opt = cases[j].options[k];
+            args[count++] = (ac_span){opt, strlen(opt)};
+        }
+        args[count++] = S("sample");
+        acct_rc rc = ac_dispatch_run(&f.profile, args, count, 0, 500, &out);
+        if (rc || out.age_size != strlen(cases[j].expected) ||
+            memcmp(out.age_text, cases[j].expected, out.age_size)) {
+            fputs("chage mismatch in ", stderr);
+            fputs(cases[j].id, stderr);
+            fputc('\n', stderr);
+            acct_close(&f.profile.domain);
+            return 1;
+        }
+        WARD_CHECK(out.kind == AC_CMD_LIST_AGE && out.iso8601 == cases[j].iso &&
+                   !memcmp(out.days, cases[j].days, sizeof(out.days)));
+        WARD_CHECK(!out.id.request && !f.deliveries);
+        WARD_CHECK(!RUN(0, S("pwck"), S("-r")) && out.summary.epoch == 1);
+        acct_close(&f.profile.domain);
+    }
     return 0;
 }
 
@@ -1591,6 +1655,7 @@ int main(void)
     WARD_CHECK(!delivery_gates());
     WARD_CHECK(!creation_files());
     WARD_CHECK(!ordered());
+    WARD_CHECK(!date_observations());
     WARD_CHECK(!consistent_dates());
     WARD_CHECK(!ownership());
     WARD_CHECK(!home_write_boundary());

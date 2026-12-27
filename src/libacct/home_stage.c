@@ -18,15 +18,25 @@ typedef struct {
     ward_block_t data;
 } entry;
 
+static const char *const parents[AC_PARENT_GROUP] = {"projects", "group"};
+
+typedef struct {
+    int fd;
+    struct stat pinned;
+} component;
+
 struct ac_home_tree {
     ac_home_stage_plan plan;
     dev_t device;
-    ino_t parent;
+    ino_t root;
+    int stage_fd; /* Pin through the external move. Prevent inode reuse. */
+    size_t held;
+    component chain[AC_PARENT_GROUP];
     size_t count, bytes;
     entry nodes[AC_STAGE_ENTRIES + 1]; /* index zero is the root */
 };
 
-typedef enum { CAPTURE, CHECK_SOURCE, CHECK_STAGE } phase;
+typedef enum { CAPTURE, CHECK_SOURCE, CHECK_STAGE, CHECK_FINAL } phase;
 
 static ward_err_t io_failure(void)
 {
@@ -47,7 +57,7 @@ static int valid(const ac_home_stage_plan *p)
            p->subject.domain.ns && p->subject.domain.id == p->operation.domain &&
            p->subject.account && p->subject.serial && p->epoch && p->epoch != UINT64_MAX &&
            p->config && p->home_mode <= 0777 && p->max_entries <= AC_STAGE_ENTRIES &&
-           p->max_bytes <= AC_STAGE_BYTES;
+           p->max_bytes <= AC_STAGE_BYTES && (unsigned)p->location <= AC_PARENT_GROUP;
 }
 
 static int same_plan(const ac_home_stage_plan *a, const ac_home_stage_plan *b)
@@ -59,7 +69,8 @@ static int same_plan(const ac_home_stage_plan *a, const ac_home_stage_plan *b)
            a->subject.domain.id == b->subject.domain.id && a->subject.serial == b->subject.serial &&
            a->subject.account == b->subject.account && a->epoch == b->epoch &&
            a->config == b->config && a->home_mode == b->home_mode &&
-           a->max_entries == b->max_entries && a->max_bytes == b->max_bytes;
+           a->max_entries == b->max_entries && a->max_bytes == b->max_bytes &&
+           a->location == b->location;
 }
 
 void ac_home_stage_drop(ac_home_stage_result *r)
@@ -68,6 +79,10 @@ void ac_home_stage_drop(ac_home_stage_result *r)
         return;
     ac_home_tree *tree = r->evidence;
     if (tree) {
+        if (tree->stage_fd >= 0)
+            (void)close(tree->stage_fd);
+        while (tree->held)
+            (void)close(tree->chain[--tree->held].fd);
         for (size_t i = 1; i <= tree->count; ++i)
             (void)ward_free_zero(&tree->nodes[i].data);
         (void)ward_memzero(tree, sizeof(*tree));
@@ -88,8 +103,56 @@ static ward_err_t absent(int parent, const char *name, ac_home_stage_cause *caus
     return errno == ENOENT ? WARD_OK : io_failure();
 }
 
-static ward_err_t boundary(const ac_storage_guard *g, const ac_home_tree *tree,
-                           ac_home_stage_cause *cause)
+static int stage_parent(const ac_storage_guard *g, const ac_home_tree *tree)
+{
+    return tree->held ? tree->chain[tree->held - 1].fd : g->dir.fd;
+}
+
+/* Creating the private stage changes its parent's timestamps and link count.
+ * Compare identity and access metadata instead. The monitor fixes mounts and
+ * excludes other writers throughout, including between rechecks. */
+static int same_parent(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_mode == b->st_mode &&
+           a->st_uid == b->st_uid && a->st_gid == b->st_gid;
+}
+
+static ward_err_t reject_parent(ac_home_stage_result *out, size_t i, ac_home_stage_cause cause)
+{
+    out->cause = cause;
+    out->parent_level = i + 1;
+    return cause == AC_STAGE_PARENT_MISSING ? WARD_NOENT : WARD_TRUST;
+}
+
+static ward_err_t pin_parents(const ac_storage_guard *g, ac_home_tree *tree,
+                              ac_home_stage_result *out)
+{
+    for (size_t i = 0; i < (size_t)tree->plan.location; ++i) {
+        int parent = stage_parent(g, tree);
+        struct stat named;
+        if (fstatat(parent, parents[i], &named, AT_SYMLINK_NOFOLLOW))
+            return errno == ENOENT ? reject_parent(out, i, AC_STAGE_PARENT_MISSING) : io_failure();
+        if (S_ISLNK(named.st_mode))
+            return reject_parent(out, i, AC_STAGE_PARENT_LINK);
+        if (!S_ISDIR(named.st_mode))
+            return reject_parent(out, i, AC_STAGE_PARENT_TYPE);
+        if (named.st_dev != tree->device || named.st_uid != geteuid() ||
+            (named.st_mode & 07722) != 0700)
+            return reject_parent(out, i, AC_STAGE_PARENT_TRUST);
+        component *c = &tree->chain[i];
+        c->fd = openat(parent, parents[i], dir_flags);
+        if (c->fd < 0)
+            return io_failure();
+        ++tree->held;
+        if (fstat(c->fd, &c->pinned))
+            return io_failure();
+        if (!same_parent(&c->pinned, &named))
+            return WARD_CONCURRENT_MOD;
+    }
+    return WARD_OK;
+}
+
+static ward_err_t verify_parents(const ac_storage_guard *g, const ac_home_tree *tree)
 {
     /* verify_root also checks real/effective IDs, non-root ownership of
      * the guard and parent, and their binding under the fixture. */
@@ -99,9 +162,28 @@ static ward_err_t boundary(const ac_storage_guard *g, const ac_home_tree *tree,
     struct stat parent;
     if (fstat(g->dir.fd, &parent))
         return io_failure();
-    if (parent.st_dev != tree->device || parent.st_ino != tree->parent)
+    if (parent.st_dev != tree->device || parent.st_ino != tree->root)
         return WARD_TRUST;
-    return absent(g->dir.fd, destination, cause, AC_STAGE_OCCUPIED);
+    int fd = g->dir.fd;
+    for (size_t i = 0; i < tree->held; ++i) {
+        const component *c = &tree->chain[i];
+        struct stat named, actual;
+        if (fstatat(fd, parents[i], &named, AT_SYMLINK_NOFOLLOW))
+            return errno == ENOENT ? WARD_CONCURRENT_MOD : io_failure();
+        if (fstat(c->fd, &actual))
+            return io_failure();
+        if (!same_parent(&c->pinned, &named) || !same_parent(&c->pinned, &actual))
+            return WARD_CONCURRENT_MOD;
+        fd = c->fd;
+    }
+    return WARD_OK;
+}
+
+static ward_err_t boundary(const ac_storage_guard *g, const ac_home_tree *tree,
+                           ac_home_stage_cause *cause)
+{
+    ward_err_t rc = verify_parents(g, tree);
+    return rc ? rc : absent(stage_parent(g, tree), destination, cause, AC_STAGE_OCCUPIED);
 }
 
 static int allowed(const ac_home_tree *tree, const struct stat *st)
@@ -211,7 +293,10 @@ static ward_err_t inspect(ac_home_tree *tree, size_t idx, int parent, unsigned d
                           ac_home_stage_cause *root_cause)
 {
     entry *node = &tree->nodes[idx];
-    const char *name = idx ? node->name : step == CHECK_STAGE ? stage : source;
+    const char *name = idx                   ? node->name
+                       : step == CHECK_STAGE ? stage
+                       : step == CHECK_FINAL ? destination
+                                             : source;
     struct stat before;
     if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW)) {
         /* Only the initial root lookup receives a diagnostic destination.
@@ -229,8 +314,25 @@ static ward_err_t inspect(ac_home_tree *tree, size_t idx, int parent, unsigned d
             if (tree->nodes[i].original.st_ino == before.st_ino)
                 return WARD_TRUST;
         node->original = before;
+    } else if (!idx && step == CHECK_FINAL) {
+        /* The move may change root ctime. Allow this only at the root.
+         * Preserve the original mtime, identity and all other version checks.
+         * The full current version must remain stable during traversal. */
+        struct stat moved = node->copy;
+#ifdef __APPLE__
+        moved.st_ctimespec = before.st_ctimespec;
+#else
+        moved.st_ctim = before.st_ctim;
+#endif
+        if (moved.st_nlink != before.st_nlink || !ward_fs_same_version(&moved, &before))
+            return WARD_CONCURRENT_MOD;
     } else if (!ward_fs_same_version(&before, step == CHECK_SOURCE ? &node->original : &node->copy))
         return WARD_CONCURRENT_MOD;
+    if (!idx && (step == CHECK_STAGE || step == CHECK_FINAL)) {
+        struct stat held;
+        if (fstat(tree->stage_fd, &held) || !ward_fs_same_version(&held, &before))
+            return WARD_CONCURRENT_MOD;
+    }
     ward_err_t rc;
     if (S_ISREG(before.st_mode)) {
         rc = read_entry(tree, node, parent, &before, step);
@@ -306,6 +408,11 @@ static ward_err_t create_entry(const ac_storage_guard *g, ac_home_tree *tree, si
                 node->copy.st_ino != initial.st_ino ||
                 (!directory && node->copy.st_size != node->original.st_size)))
         rc = WARD_TRUST;
+    if (!rc && !idx) {
+        tree->stage_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+        if (tree->stage_fd < 0)
+            rc = io_failure();
+    }
     rc = finish(fd, rc);
     return rc ? rc : still_named(parent, name, &node->copy);
 }
@@ -316,12 +423,11 @@ static ward_err_t recheck(const ac_storage_guard *g, ac_home_tree *tree, ac_home
     if (!rc)
         rc = inspect(tree, 0, g->dir.fd, 0, CHECK_SOURCE, NULL);
     if (!rc)
-        rc = inspect(tree, 0, g->dir.fd, 0, CHECK_STAGE, NULL);
+        rc = inspect(tree, 0, stage_parent(g, tree), 0, CHECK_STAGE, NULL);
     return rc ? rc : boundary(g, tree, cause);
 }
 
-ward_err_t ac_home_stage_verify(const ac_storage_guard *g, const ac_home_stage_plan *plan,
-                                const ac_home_stage_result *expected)
+static ward_err_t check_plan(const ac_home_stage_plan *plan, const ac_home_stage_result *expected)
 {
     if (!valid(plan) || !expected || expected->state != AC_STAGE_READY || !expected->evidence)
         return WARD_INVALID;
@@ -329,7 +435,52 @@ ward_err_t ac_home_stage_verify(const ac_storage_guard *g, const ac_home_stage_p
     if (tree->count != expected->entries || tree->bytes != expected->bytes ||
         !same_plan(plan, &tree->plan))
         return WARD_CONCURRENT_MOD;
-    return recheck(g, tree, NULL);
+    return WARD_OK;
+}
+
+ward_err_t ac_home_stage_verify(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                const ac_home_stage_result *expected)
+{
+    ward_err_t rc = check_plan(plan, expected);
+    return rc ? rc : recheck(g, expected->evidence, NULL);
+}
+
+static ward_err_t after_move(const ac_storage_guard *g, ac_home_tree *tree, ac_tree_image image)
+{
+    ward_err_t rc = verify_parents(g, tree);
+    if (rc)
+        return rc;
+    int fd = stage_parent(g, tree);
+    rc = absent(fd, stage, NULL, AC_STAGE_UNCLASSIFIED);
+    if (rc)
+        return rc;
+    if (image == AC_TREE_INSTALLED)
+        rc = inspect(tree, 0, fd, 0, CHECK_FINAL, NULL);
+    else if (image == AC_TREE_ABSENT && !tree->count)
+        rc = absent(fd, destination, NULL, AC_STAGE_UNCLASSIFIED);
+    else
+        return WARD_INVALID;
+    if (!rc)
+        rc = verify_parents(g, tree);
+    if (!rc)
+        rc = absent(fd, stage, NULL, AC_STAGE_UNCLASSIFIED);
+    if (!rc && image == AC_TREE_ABSENT)
+        rc = absent(fd, destination, NULL, AC_STAGE_UNCLASSIFIED);
+    return rc;
+}
+
+ward_err_t ac_home_stage_verify_nodes(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                      const ac_home_stage_result *expected, uint64_t parent,
+                                      uint64_t inode, ac_tree_image image)
+{
+    ward_err_t rc = check_plan(plan, expected);
+    if (rc)
+        return rc;
+    ac_home_tree *tree = expected->evidence;
+    ino_t last = tree->held ? tree->chain[tree->held - 1].pinned.st_ino : tree->root;
+    if ((uint64_t)last != parent || (uint64_t)tree->nodes[0].copy.st_ino != inode)
+        return WARD_CONCURRENT_MOD;
+    return image == AC_TREE_STAGED ? recheck(g, tree, NULL) : after_move(g, tree, image);
 }
 
 ward_err_t ac_home_stage_prepare(const ac_storage_guard *g, const ac_home_stage_plan *plan,
@@ -343,38 +494,42 @@ ward_err_t ac_home_stage_prepare(const ac_storage_guard *g, const ac_home_stage_
     ward_err_t rc = ac_storage_revalidate(g, AC_STORAGE_A);
     if (rc)
         return rc;
-    rc = absent(g->dir.fd, stage, &out->cause, AC_STAGE_RESIDUE);
-    if (rc) {
-        out->state = AC_STAGE_REVIEW;
-        return rc;
-    }
     struct stat parent;
     if (fstat(g->dir.fd, &parent))
         return io_failure();
     ac_home_tree *tree = calloc(1, sizeof(*tree));
     if (!tree)
         return WARD_NOMEM;
+    tree->stage_fd = -1;
     tree->plan = *plan;
     tree->device = g->device;
-    tree->parent = parent.st_ino;
+    tree->root = parent.st_ino;
     ac_home_stage_result candidate = {.evidence = tree};
     ac_home_stage_cause *cause = &out->cause;
-    rc = boundary(g, tree, cause);
+    rc = pin_parents(g, tree, out);
+    int fd = stage_parent(g, tree);
+    if (!rc) {
+        rc = absent(fd, stage, cause, AC_STAGE_RESIDUE);
+        if (rc)
+            out->state = AC_STAGE_REVIEW;
+    }
+    if (!rc)
+        rc = boundary(g, tree, cause);
     if (!rc)
         rc = inspect(tree, 0, g->dir.fd, 0, CAPTURE, cause);
     if (!rc)
         rc = boundary(g, tree, cause);
     if (!rc) {
         out->state = AC_STAGE_REVIEW;
-        if (!mkdirat(g->dir.fd, stage, 0700))
-            rc = create_entry(g, tree, 0, g->dir.fd, cause);
+        if (!mkdirat(fd, stage, 0700))
+            rc = create_entry(g, tree, 0, fd, cause);
         else if (errno == EEXIST) {
             out->cause = AC_STAGE_RESIDUE;
             rc = WARD_BUSY;
         } else
             rc = io_failure();
     }
-    if (!rc && fsync(g->dir.fd))
+    if (!rc && fsync(fd))
         rc = io_failure();
     if (!rc)
         rc = recheck(g, tree, cause);

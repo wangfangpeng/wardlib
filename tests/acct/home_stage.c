@@ -77,12 +77,27 @@ static int check_leaf(int parent, const char *name, mode_t mode, const void *dat
     return 0;
 }
 
+static int verify_ids(const ac_storage_guard *g, const ac_home_stage_plan *p,
+                      const ac_home_stage_result *result, int fd, ward_err_t expected)
+{
+    struct stat parent, root;
+    WARD_CHECK(!fstat(fd, &parent) && !fstatat(fd, stage, &root, AT_SYMLINK_NOFOLLOW));
+    uint64_t last = (uint64_t)parent.st_ino, inode = (uint64_t)root.st_ino;
+    WARD_CHECK(ac_home_stage_verify_nodes(g, p, result, last, inode, AC_TREE_STAGED) == expected);
+    WARD_CHECK(ac_home_stage_verify_nodes(g, p, result, last + 1, inode, AC_TREE_STAGED) ==
+               WARD_CONCURRENT_MOD);
+    WARD_CHECK(ac_home_stage_verify_nodes(g, p, result, last, inode + 1, AC_TREE_STAGED) ==
+               WARD_CONCURRENT_MOD);
+    WARD_CHECK(ac_home_stage_verify_nodes(g, p, NULL, last, inode, AC_TREE_STAGED) == WARD_INVALID);
+    return 0;
+}
+
 static int ready(const ac_storage_guard *g, const ac_home_stage_plan *p, size_t entries,
                  size_t bytes, ac_home_stage_result *result)
 {
     WARD_CHECK(ac_home_stage_prepare(g, p, result) == WARD_OK);
     WARD_CHECK(result->state == AC_STAGE_READY && result->evidence);
-    WARD_CHECK(result->cause == AC_STAGE_UNCLASSIFIED);
+    WARD_CHECK(result->cause == AC_STAGE_UNCLASSIFIED && !result->parent_level);
     WARD_CHECK(result->entries == entries && result->bytes == bytes);
     int fd = openat(g->dir.fd, stage, directory);
     WARD_CHECK(!check_folder(fd, 0700) && !close(fd));
@@ -93,17 +108,23 @@ static int ready(const ac_storage_guard *g, const ac_home_stage_plan *p, size_t 
 }
 
 /* All these failures must precede creation. */
-static int rejected_for(const ac_storage_guard *g, const ac_home_stage_plan *p, ward_err_t expected,
-                        ac_home_stage_cause cause)
+static int rejected_at(const ac_storage_guard *g, const ac_home_stage_plan *p, ward_err_t expected,
+                       ac_home_stage_cause cause, unsigned level)
 {
-    ac_home_stage_result out = {.cause = AC_STAGE_RESIDUE};
+    ac_home_stage_result out = {.cause = AC_STAGE_RESIDUE, .parent_level = 3};
     ward_err_t status = ac_home_stage_prepare(g, p, &out);
-    WARD_CHECK(status == expected && out.cause == cause);
+    WARD_CHECK(status == expected && out.cause == cause && out.parent_level == level);
     WARD_CHECK(out.state == AC_STAGE_NONE && !out.evidence);
     WARD_CHECK(absent(g->dir.fd, stage));
     ac_home_stage_drop(&out);
-    WARD_CHECK(out.cause == AC_STAGE_UNCLASSIFIED);
+    WARD_CHECK(out.cause == AC_STAGE_UNCLASSIFIED && !out.parent_level);
     return 0;
+}
+
+static int rejected_for(const ac_storage_guard *g, const ac_home_stage_plan *p, ward_err_t expected,
+                        ac_home_stage_cause cause)
+{
+    return rejected_at(g, p, expected, cause, 0);
 }
 
 static int rejected(const ac_storage_guard *g, const ac_home_stage_plan *p, ward_err_t expected)
@@ -154,6 +175,9 @@ static int inputs(const ac_storage_guard *g)
     WARD_CHECK(!rejected(g, &p, WARD_INVALID));
     p = plan;
     p.epoch = UINT64_MAX;
+    WARD_CHECK(!rejected(g, &p, WARD_INVALID));
+    p = plan;
+    p.location = AC_PARENT_COUNT;
     WARD_CHECK(!rejected(g, &p, WARD_INVALID));
 
     /* A handle is tied to the entire trusted plan, even for an empty tree. */
@@ -222,6 +246,7 @@ static int occupied(const ac_storage_guard *g)
     empty.max_bytes = empty.max_entries = 0;
     empty.home_mode = 0;
     WARD_CHECK(!ready(g, &empty, 0, 0, &out));
+    WARD_CHECK(!verify_ids(g, &empty, &out, parent, WARD_OK));
     WARD_CHECK(!folder(parent, "home", 0700));
     WARD_CHECK(ac_home_stage_verify(g, &empty, &out) != WARD_OK);
     WARD_CHECK(out.cause == AC_STAGE_UNCLASSIFIED);
@@ -233,7 +258,7 @@ static int occupied(const ac_storage_guard *g)
         ac_home_stage_result retry = {0};
         WARD_CHECK(ac_home_stage_prepare(g, &plan, &retry) == WARD_BUSY);
         WARD_CHECK(retry.state == AC_STAGE_REVIEW && !retry.evidence);
-        WARD_CHECK(retry.cause == AC_STAGE_RESIDUE);
+        WARD_CHECK(retry.cause == AC_STAGE_RESIDUE && !retry.parent_level);
         WARD_CHECK(ac_home_stage_verify(g, &plan, &retry) != WARD_OK);
         WARD_CHECK(retry.cause == AC_STAGE_RESIDUE);
         WARD_CHECK(!check_leaf(fd, "leftover", 0600, binary, sizeof(binary)));
@@ -243,6 +268,139 @@ static int occupied(const ac_storage_guard *g)
     }
     WARD_CHECK(!unlinkat(fd, "leftover", 0) && !close(fd));
     WARD_CHECK(!unlinkat(parent, stage, AT_REMOVEDIR));
+    return 0;
+}
+
+/* The monitor provides both path components. A failed lookup must neither
+ * create the missing component nor repair an existing object in place. */
+static int bad_parent(const ac_storage_guard *g, int fd, const char *name, unsigned level)
+{
+    ac_home_stage_plan p = plan;
+    p.location = AC_PARENT_GROUP;
+    WARD_CHECK(!rejected_at(g, &p, WARD_NOENT, AC_STAGE_PARENT_MISSING, level));
+    WARD_CHECK(absent(fd, name));
+    WARD_CHECK(!leaf(fd, name, 0600, binary, sizeof(binary)));
+    WARD_CHECK(!rejected_at(g, &p, WARD_TRUST, AC_STAGE_PARENT_TYPE, level));
+    WARD_CHECK(!check_leaf(fd, name, 0600, binary, sizeof(binary)));
+    WARD_CHECK(!unlinkat(fd, name, 0));
+    WARD_CHECK(!symlinkat("other", fd, name));
+    for (int exists = 0; exists <= 1; ++exists) {
+        if (exists)
+            WARD_CHECK(!folder(fd, "other", 0700));
+        WARD_CHECK(!rejected_at(g, &p, WARD_TRUST, AC_STAGE_PARENT_LINK, level));
+        char target[6];
+        WARD_CHECK(readlinkat(fd, name, target, sizeof(target)) == 5 &&
+                   !memcmp(target, "other", 5));
+        if (exists)
+            WARD_CHECK(!unlinkat(fd, "other", AT_REMOVEDIR));
+        else
+            WARD_CHECK(absent(fd, "other"));
+    }
+    WARD_CHECK(!unlinkat(fd, name, 0));
+    const mode_t modes[] = {0300, 0500, 0600, 0775, 0702, 01700};
+    for (size_t i = 0; i < sizeof(modes) / sizeof(*modes); ++i) {
+        struct stat st;
+        WARD_CHECK(!folder(fd, name, modes[i]));
+        WARD_CHECK(!rejected_at(g, &p, WARD_TRUST, AC_STAGE_PARENT_TRUST, level));
+        WARD_CHECK(!fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW));
+        WARD_CHECK(S_ISDIR(st.st_mode) && (st.st_mode & 07777) == modes[i]);
+        WARD_CHECK(!unlinkat(fd, name, AT_REMOVEDIR));
+    }
+    WARD_CHECK(absent(fd, stage) && absent(fd, "home"));
+    return 0;
+}
+
+static int prebuilt(const ac_storage_guard *g, ac_home_parent location, int fd, mode_t mode)
+{
+    ac_home_stage_plan p = plan;
+    p.location = location;
+    ac_home_stage_result out = {0};
+    WARD_CHECK(!leaf(fd, "home", 0600, binary, sizeof(binary)));
+    WARD_CHECK(ac_home_stage_prepare(g, &p, &out) == WARD_BUSY);
+    WARD_CHECK(out.state == AC_STAGE_NONE && !out.evidence && out.cause == AC_STAGE_OCCUPIED);
+    WARD_CHECK(!out.parent_level && absent(fd, stage));
+    WARD_CHECK(!check_leaf(fd, "home", 0600, binary, sizeof(binary)));
+    ac_home_stage_drop(&out);
+    WARD_CHECK(!unlinkat(fd, "home", 0));
+
+    WARD_CHECK(ac_home_stage_prepare(g, &p, &out) == WARD_OK);
+    WARD_CHECK(out.state == AC_STAGE_READY && out.evidence && !out.parent_level);
+    WARD_CHECK(out.cause == AC_STAGE_UNCLASSIFIED && out.entries == 1 &&
+               out.bytes == sizeof(binary));
+    WARD_CHECK(!check_folder(fd, mode) && absent(fd, "home"));
+    int copy = openat(fd, stage, directory);
+    WARD_CHECK(!check_folder(copy, 0700));
+    WARD_CHECK(!check_leaf(copy, "item", 0600, binary, sizeof(binary)));
+    WARD_CHECK(ac_home_stage_verify(g, &p, &out) == WARD_OK);
+    WARD_CHECK(!verify_ids(g, &p, &out, fd, WARD_OK));
+    ac_home_stage_plan wrong = p;
+    wrong.location = location == AC_PARENT_GROUP ? AC_PARENT_PROJECTS : AC_PARENT_BASE;
+    WARD_CHECK(ac_home_stage_verify(g, &wrong, &out) != WARD_OK);
+    WARD_CHECK(ac_home_stage_verify(g, &p, &out) == WARD_OK);
+    WARD_CHECK(!fchmod(fd, 0775));
+    WARD_CHECK(ac_home_stage_verify(g, &p, &out) != WARD_OK);
+    ac_home_stage_drop(&out);
+    WARD_CHECK(!fchmod(fd, mode));
+    WARD_CHECK(ac_home_stage_prepare(g, &p, &out) == WARD_BUSY);
+    WARD_CHECK(out.state == AC_STAGE_REVIEW && !out.evidence && out.cause == AC_STAGE_RESIDUE);
+    WARD_CHECK(!out.parent_level && absent(fd, "home"));
+    ac_home_stage_drop(&out);
+    WARD_CHECK(!check_leaf(copy, "item", 0600, binary, sizeof(binary)));
+    WARD_CHECK(!unlinkat(copy, "item", 0) && !close(copy));
+    WARD_CHECK(!unlinkat(fd, stage, AT_REMOVEDIR));
+    return 0;
+}
+
+static int parent_chain(const ac_storage_guard *g, int source)
+{
+    int root = g->dir.fd;
+    ac_home_stage_plan p = plan;
+    p.location = AC_PARENT_PROJECTS;
+    WARD_CHECK(!rejected_at(g, &p, WARD_NOENT, AC_STAGE_PARENT_MISSING, 1));
+    WARD_CHECK(!bad_parent(g, root, "projects", 1));
+    WARD_CHECK(!folder(root, "projects", 0755));
+    int projects = openat(root, "projects", directory);
+    WARD_CHECK(projects >= 0 && !bad_parent(g, projects, "group", 2));
+    WARD_CHECK(!folder(projects, "group", 0700));
+    int group = openat(projects, "group", directory);
+    WARD_CHECK(group >= 0);
+    /* Only the template is selected at the fixture root. Neither of these
+     * unrelated names may block or be changed by nested staging. */
+    WARD_CHECK(!leaf(root, stage, 0600, binary, sizeof(binary)));
+    WARD_CHECK(!leaf(root, "home", 0600, binary, sizeof(binary)));
+    WARD_CHECK(!leaf(source, "item", 0600, binary, sizeof(binary)));
+    WARD_CHECK(!prebuilt(g, AC_PARENT_PROJECTS, projects, 0755));
+    WARD_CHECK(!prebuilt(g, AC_PARENT_GROUP, group, 0700));
+    WARD_CHECK(!check_leaf(source, "item", 0600, binary, sizeof(binary)));
+    WARD_CHECK(!unlinkat(source, "item", 0));
+
+    p.location = AC_PARENT_GROUP;
+    ac_home_stage_result out = {0};
+    WARD_CHECK(ac_home_stage_prepare(g, &p, &out) == WARD_OK);
+    WARD_CHECK(!fchmod(projects, 0702));
+    WARD_CHECK(ac_home_stage_verify(g, &p, &out) != WARD_OK);
+    ac_home_stage_drop(&out);
+    WARD_CHECK(!fchmod(projects, 0755) && !unlinkat(group, stage, AT_REMOVEDIR));
+
+    /* Move the same group and stage into a fresh projects directory. The
+     * terminal parent and stage identities alone cannot detect this change. */
+    WARD_CHECK(ac_home_stage_prepare(g, &p, &out) == WARD_OK);
+    WARD_CHECK(ac_home_stage_verify(g, &p, &out) == WARD_OK);
+    WARD_CHECK(!renameat(root, "projects", root, "prior"));
+    WARD_CHECK(!verify_ids(g, &p, &out, group, WARD_CONCURRENT_MOD));
+    WARD_CHECK(!folder(root, "projects", 0755));
+    int current = openat(root, "projects", directory);
+    WARD_CHECK(current >= 0 && !renameat(projects, "group", current, "group"));
+    WARD_CHECK(!verify_ids(g, &p, &out, group, WARD_CONCURRENT_MOD));
+    WARD_CHECK(ac_home_stage_verify(g, &p, &out) != WARD_OK);
+    ac_home_stage_drop(&out);
+    WARD_CHECK(absent(group, "home") && !unlinkat(group, stage, AT_REMOVEDIR));
+    WARD_CHECK(!close(group) && !unlinkat(current, "group", AT_REMOVEDIR));
+    WARD_CHECK(!close(current) && !unlinkat(root, "projects", AT_REMOVEDIR));
+    WARD_CHECK(!close(projects) && !unlinkat(root, "prior", AT_REMOVEDIR));
+    WARD_CHECK(!check_leaf(root, stage, 0600, binary, sizeof(binary)));
+    WARD_CHECK(!check_leaf(root, "home", 0600, binary, sizeof(binary)));
+    WARD_CHECK(!unlinkat(root, stage, 0) && !unlinkat(root, "home", 0));
     return 0;
 }
 
@@ -550,6 +708,7 @@ int main(void)
     int source = openat(g.dir.fd, "skel", directory);
     WARD_CHECK(source >= 0);
     WARD_CHECK(!inputs(&g) && !occupied(&g));
+    WARD_CHECK(!parent_chain(&g, source));
     WARD_CHECK(!nested(&g, source));
     for (enum change k = CONTENT; k < CHANGES; ++k) {
         WARD_CHECK(!altered(&g, source, 0, k));

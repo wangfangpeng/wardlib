@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { LAST, MINIMUM, MAXIMUM, WARNING, INACTIVE, EXPIRE, COLUMNS };
-enum { NEVER = -1, FORCE = -2, DATE_CAP = 13 };
+enum { NEVER = -1, FORCE = -2, DATE_CAP = 13, CHAGE_HIDE_MAX = 10000 };
 
 static unsigned leap_count(unsigned through)
 {
@@ -120,6 +120,10 @@ acct_rc ac_age_display(const int64_t days[6], int iso8601, char *destination, si
     acct_rc rc = dates(days, calendar);
     if (rc)
         return rc;
+    /* shadow 4.14.3 chage -l suppresses the two derived dates at
+     * 10000 days. Keep forced change, validation and the raw maximum. */
+    if (days[LAST] > 0 && days[MAXIMUM] >= CHAGE_HIDE_MAX)
+        calendar[1] = calendar[2] = NEVER;
     char dates_text[4][DATE_CAP], candidate[AC_AGE_TEXT_CAP];
     int n = snprintf(
         candidate, sizeof(candidate),

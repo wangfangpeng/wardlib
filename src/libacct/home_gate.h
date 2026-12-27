@@ -23,6 +23,7 @@ typedef struct ac_home_hold ac_home_hold;
 typedef struct {
     ac_home_stage_state state;
     ac_home_stage_cause cause; /* Preparation only. Independent of review state. */
+    size_t parent_level;
     ac_home_hold *hold;
 } ac_home_gate;
 
@@ -37,10 +38,10 @@ ward_err_t ac_home_gate_prepare(ac_journal *j, const ac_home_route *route, const
 ward_err_t ac_home_gate_check(ac_journal *j, const ac_home_route *route, const ac_home_plan *live,
                               const ac_home_gate *gate);
 
-/* Only initial dispatch and proven NO_EFFECT retries. The trusted provider
- * must independently authenticate the task, identities, seal, target binding,
- * hold and authorization, and compare the full sample at save. A post-install
- * report needs different evidence. This function never marks a task DONE.
+/* Dispatch, proven NO_EFFECT retry, and receipt-backed completion only.
+ * The trusted provider independently authenticates the task, attempt result,
+ * identities, seal, target binding, hold and authorization. It must compare
+ * the full sample at save. The gate never moves or removes a directory.
  * Single-generation fixture: any later account commit invalidates the
  * evidence. Re-admission across generations requires a separate design. */
 ac_home_rc ac_home_gate_step(ac_journal *j, const ac_home_gate *gate, const ac_home_store *store,

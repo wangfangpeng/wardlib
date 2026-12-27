@@ -82,11 +82,18 @@ static int image_matches(const ac_home_sample *s, int install, int applied)
            node_matches(&s->final, j, j->destination, install && applied);
 }
 
-ac_home_io ac_home_staged_sample(const ac_home_sample *s, const ac_home_grant *g)
+ac_home_io ac_home_check_sample(const ac_home_sample *s, const ac_home_grant *g)
 {
     if (!s || !g || g->access.use != AC_HOME_FINISH || !authorized(s, g))
         return AC_HOME_REVOKED;
-    return image_matches(s, 0, 0) ? AC_HOME_IO_OK : AC_HOME_REPLACED;
+    if (image_matches(s, 0, 0))
+        return AC_HOME_IO_OK;
+    if (s->task.phase != AC_HOME_IN_FLIGHT && s->task.phase != AC_HOME_DONE)
+        return AC_HOME_REPLACED;
+    int install = s->receipt.outcome == AC_TX_NEW;
+    if (!install && (s->receipt.outcome != AC_TX_OLD || s->task.job.entries))
+        return AC_HOME_REPLACED;
+    return image_matches(s, install, 1) ? AC_HOME_IO_OK : AC_HOME_REPLACED;
 }
 
 static int no_proof(const ac_home_proof *p)

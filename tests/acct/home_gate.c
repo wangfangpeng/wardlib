@@ -16,7 +16,7 @@ static ac_home_plan authorized, live;
 
 typedef struct {
     char name[48];
-    int root, dir;
+    int root, dir, parent;
     ac_journal journal;
     ac_home_route route;
     ac_home_gate gate;
@@ -44,7 +44,7 @@ static int start(fixture *f, int populated)
     WARD_CHECK(mkdtemp(f->name));
     f->root = open(f->name, directory);
     WARD_CHECK(f->root >= 0 && !mkdirat(f->root, child, 0700));
-    f->dir = openat(f->root, child, directory);
+    f->parent = f->dir = openat(f->root, child, directory);
     WARD_CHECK(f->dir >= 0 && !mkdirat(f->dir, "skel", 0700));
     if (populated) {
         int fd =
@@ -74,13 +74,26 @@ static int finish(fixture *f)
     ac_home_gate_drop(&f->gate);
     WARD_CHECK(!f->gate.hold && f->gate.state == AC_STAGE_NONE);
     WARD_CHECK(!ac_journal_close(&f->journal));
-    WARD_CHECK(absent(f->dir, "home"));
-    const char *files[] = {".domain",   ".mode",           ".alpha",
-                           "alpha.dat", "alpha.copy",      ".fixture-journal",
-                           "skel/note", ".home-stage/note"};
+    WARD_CHECK(absent(f->dir, "home") && absent(f->parent, "home"));
+    const char *files[] = {".domain",          ".mode",    ".alpha", "alpha.dat", "alpha.copy",
+                           ".fixture-journal", "skel/note"};
     for (size_t i = 0; i < COUNT(files); ++i)
         WARD_CHECK(!unlinkat(f->dir, files[i], 0) || errno == ENOENT);
-    WARD_CHECK(!unlinkat(f->dir, stage, AT_REMOVEDIR) && !unlinkat(f->dir, "skel", AT_REMOVEDIR));
+    if (!absent(f->parent, stage)) {
+        WARD_CHECK(!unlinkat(f->parent, ".home-stage/note", 0) || errno == ENOENT);
+        WARD_CHECK(!unlinkat(f->parent, stage, AT_REMOVEDIR));
+    }
+    if (f->parent != f->dir)
+        WARD_CHECK(!close(f->parent));
+    struct stat st;
+    if (!fstatat(f->dir, "projects", &st, AT_SYMLINK_NOFOLLOW)) {
+        if (S_ISDIR(st.st_mode)) {
+            WARD_CHECK(!unlinkat(f->dir, "projects/group", AT_REMOVEDIR) || errno == ENOENT);
+            WARD_CHECK(!unlinkat(f->dir, "projects", AT_REMOVEDIR));
+        } else
+            WARD_CHECK(S_ISREG(st.st_mode) && !unlinkat(f->dir, "projects", 0));
+    }
+    WARD_CHECK(!unlinkat(f->dir, "skel", AT_REMOVEDIR));
     WARD_CHECK(!close(f->dir) && !unlinkat(f->root, child, AT_REMOVEDIR));
     WARD_CHECK(!close(f->root) && !rmdir(f->name));
     return 0;
@@ -91,6 +104,153 @@ static int ready(fixture *f)
     WARD_CHECK(!ac_home_gate_prepare(&f->journal, &f->route, &live, &f->gate));
     WARD_CHECK(f->gate.state == AC_STAGE_READY && f->gate.hold);
     WARD_CHECK(!ac_home_gate_check(&f->journal, &f->route, &live, &f->gate));
+    return 0;
+}
+
+/* The monitor binds each frozen case to a fixed location. Neither argv nor
+ * the projected account path is ever passed to a filesystem operation. */
+static int parent_vectors(void)
+{
+    typedef struct {
+        const char *id, *create, *mask, *mode, *preset;
+        acct_rc expected;
+        unsigned bits;
+        const char *home, *skel, *args[AC_CMD_ARGS + 1];
+    } vector;
+#define HOME_CASE(id, create, mask, mode, preset, rc, bits, home, skel, ...)                       \
+    {id, create, mask, mode, preset, ACCT_##rc, bits, home, skel, {__VA_ARGS__}},
+    static const vector rows[] = {
+#include "home_parent_vectors.inc"
+    };
+#undef HOME_CASE
+    enum outcome { SKIP_GATE, STAGED, MISSING_FIRST, MISSING_SECOND, PARENT_FILE };
+    static const struct {
+        const char *id;
+        ac_home_parent location;
+        enum outcome result;
+    } cases[] = {
+        {"b01", AC_PARENT_PROJECTS, MISSING_FIRST},
+        {"b02", AC_PARENT_PROJECTS, MISSING_FIRST},
+        {"b03", AC_PARENT_GROUP, MISSING_FIRST},
+        {"b04", AC_PARENT_GROUP, MISSING_FIRST},
+        {"b05", AC_PARENT_GROUP, MISSING_SECOND},
+        {"b06", AC_PARENT_GROUP, STAGED},
+        {"b07", AC_PARENT_PROJECTS, MISSING_FIRST},
+        {"b08", AC_PARENT_PROJECTS, SKIP_GATE},
+        {"b09", AC_PARENT_GROUP, SKIP_GATE},
+        {"b10", AC_PARENT_PROJECTS, SKIP_GATE},
+        {"b11", AC_PARENT_PROJECTS, PARENT_FILE},
+        {"b12", AC_PARENT_PROJECTS, SKIP_GATE},
+        {"b13", AC_PARENT_PROJECTS, MISSING_FIRST},
+        {"b14", AC_PARENT_PROJECTS, STAGED},
+        {"b15", AC_PARENT_BASE, STAGED},
+        {"b16", AC_PARENT_BASE, STAGED},
+        {"b17", AC_PARENT_BASE, SKIP_GATE},
+        {"b18", AC_PARENT_BASE, SKIP_GATE},
+        {"b19", AC_PARENT_BASE, SKIP_GATE},
+        {"b20", AC_PARENT_BASE, SKIP_GATE},
+        {"b21", AC_PARENT_BASE, STAGED},
+        {"b22", AC_PARENT_BASE, STAGED},
+        {"b23", AC_PARENT_BASE, STAGED},
+        {"b24", AC_PARENT_BASE, STAGED},
+    };
+    _Static_assert(COUNT(rows) == 24 && COUNT(rows) == COUNT(cases), "frozen parent cases");
+    const ac_span files[AC_TABLES] = {
+        S("root:x:0:0::/root:/bin/sh"), S("root:!:::::::"), S("root:x:0:\nbase:x:1000:"), {0}};
+    ac_scratch index;
+    WARD_CHECK(!ac_index_files(files, 0, 0, &index).error);
+    for (size_t i = 0; i < COUNT(rows); ++i) {
+        const vector *v = &rows[i];
+        enum outcome want = cases[i].result;
+        WARD_CHECK(!strcmp(v->id, cases[i].id) && v->expected == ACCT_OK);
+        fixture f;
+        WARD_CHECK(!start(&f, 0));
+        int mode = strcmp(v->mode, "-") != 0;
+        char login[160];
+        int n = snprintf(login, sizeof(login),
+                         "UID_MIN 1000\nUID_MAX 1010\nGID_MIN 1000\nGID_MAX 1010\n"
+                         "CREATE_HOME %s\nUMASK %s\n%s%s\n",
+                         v->create, v->mask, mode ? "HOME_MODE " : "", mode ? v->mode : "");
+        WARD_CHECK(n > 0 && (size_t)n < sizeof(login));
+#define DEFAULTS "\nSHELL=/bin/sh\nGROUP=1000\nSKEL=/etc/skel\nCREATE_MAIL_SPOOL=no\n"
+        ac_home_config config = {.login = {login, (size_t)n},
+                                 .user = !strcmp(v->preset, "base")
+                                             ? S("HOME=/home/projects" DEFAULTS)
+                                             : S("HOME=/home" DEFAULTS),
+                                 .user_source = 7,
+                                 .login_source = 8,
+                                 .index = &index};
+#undef DEFAULTS
+        ac_span args[AC_CMD_ARGS];
+        size_t count = 0;
+        while (v->args[count]) {
+            WARD_CHECK(count < COUNT(args));
+            args[count] = (ac_span){v->args[count], strlen(v->args[count])};
+            ++count;
+        }
+        WARD_CHECK(!ac_home_preflight(&config, args, count, &authorized, NULL));
+        WARD_CHECK(!ac_home_preflight(&config, args, count, &live, NULL));
+        WARD_CHECK(live.create == (want != SKIP_GATE) && live.mode == v->bits);
+        WARD_CHECK(live.home_size == strlen(v->home) &&
+                   !memcmp(live.home, v->home, live.home_size));
+        WARD_CHECK(live.skel_size == strlen(v->skel) &&
+                   !memcmp(live.skel, v->skel, live.skel_size));
+        f.route.stage.location = cases[i].location;
+        f.route.stage.home_mode = authorized.mode;
+
+        int file = !strcmp(v->preset, "file"), nested = !strcmp(v->preset, "nested");
+        int parent = !strcmp(v->preset, "parent");
+        if (file) {
+            int fd = openat(f.dir, "projects", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC,
+                            0600);
+            WARD_CHECK(fd >= 0 && !close(fd));
+        } else if (parent || nested) {
+            WARD_CHECK(!mkdirat(f.dir, "projects", 0700) && !fchmodat(f.dir, "projects", 0711, 0));
+            if (nested)
+                WARD_CHECK(!mkdirat(f.dir, "projects/group", 0700) &&
+                           !fchmodat(f.dir, "projects/group", 0750, 0));
+        } else
+            WARD_CHECK(!strcmp(v->preset, "empty") || !strcmp(v->preset, "base"));
+
+        struct stat st;
+        if (want == STAGED) {
+            if (nested || parent)
+                f.parent = openat(f.dir, nested ? "projects/group" : "projects", directory);
+            WARD_CHECK(f.parent >= 0 && !ready(&f));
+            WARD_CHECK(!f.gate.parent_level && f.gate.cause == AC_STAGE_UNCLASSIFIED);
+            WARD_CHECK(!fstatat(f.parent, stage, &st, AT_SYMLINK_NOFOLLOW) && S_ISDIR(st.st_mode));
+            WARD_CHECK(f.parent == f.dir || absent(f.dir, stage));
+        } else {
+            if (want != SKIP_GATE) {
+                ward_err_t rc = ac_home_gate_prepare(&f.journal, &f.route, &live, &f.gate);
+                WARD_CHECK(rc == (want == PARENT_FILE ? WARD_TRUST : WARD_NOENT));
+                WARD_CHECK(f.gate.cause ==
+                           (want == PARENT_FILE ? AC_STAGE_PARENT_TYPE : AC_STAGE_PARENT_MISSING));
+                WARD_CHECK(f.gate.parent_level == (want == MISSING_SECOND ? 2u : 1u));
+            } else
+                WARD_CHECK(!f.gate.parent_level && f.gate.cause == AC_STAGE_UNCLASSIFIED);
+            WARD_CHECK(f.gate.state == AC_STAGE_NONE && !f.gate.hold && absent(f.dir, stage));
+        }
+        if (parent || nested)
+            WARD_CHECK(!fstatat(f.dir, "projects", &st, AT_SYMLINK_NOFOLLOW) &&
+                       S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0711);
+        if (nested)
+            WARD_CHECK(!fstat(f.parent, &st) && (st.st_mode & 07777) == 0750);
+        if (file)
+            WARD_CHECK(!fstatat(f.dir, "projects", &st, AT_SYMLINK_NOFOLLOW) &&
+                       S_ISREG(st.st_mode));
+        else if (parent) {
+            WARD_CHECK(absent(f.dir, "projects/group"));
+            if (want == MISSING_SECOND)
+                WARD_CHECK(absent(f.dir, "projects/.home-stage") && absent(f.dir, "projects/home"));
+        } else if (!nested)
+            WARD_CHECK(absent(f.dir, "projects"));
+        ac_tx_result r;
+        WARD_CHECK(!ac_tx_lookup(&f.journal.store, f.route.owner, f.route.stage.operation, &r));
+        WARD_CHECK(r.outcome == AC_TX_RESERVED && absent(f.parent, "home"));
+        WARD_CHECK(!finish(&f));
+    }
+    memset(&index, 0, sizeof(index));
     return 0;
 }
 
@@ -133,6 +293,10 @@ static int bindings(void)
         WARD_CHECK(!refused(&f, &r, WARD_OK, AC_STAGE_UNCLASSIFIED));                              \
     } while (0)
     REJECT(r.plan = NULL);
+    REJECT(r.stage.location = AC_PARENT_PROJECTS);
+    REJECT(r.stage.location = AC_PARENT_COUNT);
+    REJECT(r.plan = &live; live.home[1] = 'x');
+    REJECT(r.plan = &live; live.home_size = 5);
     REJECT(r.plan = &live; live.system = -1);
     REJECT(r.plan = &live; live.source = 0);
     REJECT(r.plan = &live; live.login_source = 0);
@@ -226,6 +390,7 @@ typedef struct {
     ac_home_grant grant;
     ac_home_sample sample;
     unsigned writes;
+    int lose_reply;
 } provider;
 
 static ac_home_io lookup(void *ctx, ac_tx_id op, ac_home_grant *out)
@@ -255,7 +420,7 @@ static ac_home_io save(void *ctx, const ac_home_sample *expected, const ac_home_
         return AC_HOME_REPLACED;
     p->sample.task = *next;
     ++p->writes;
-    return AC_HOME_IO_OK;
+    return p->lose_reply ? AC_HOME_UNAVAILABLE : AC_HOME_IO_OK;
 }
 
 static provider queued(ac_home_job job, ac_tx_result receipt)
@@ -285,7 +450,7 @@ static int step(fixture *f, provider *p, ac_home_action action)
     memset(&out, 0x55, sizeof(out));
     unsigned before = p->writes;
     ac_home_rc rc = ac_home_gate_step(&f->journal, &f->gate, &store, &out);
-    WARD_CHECK(out.action == action && absent(f->dir, "home"));
+    WARD_CHECK(out.action == action && absent(f->parent, "home"));
     if (action == AC_HOME_NONE) {
         WARD_CHECK(rc != AC_HOME_OK && p->writes == before);
     } else {
@@ -343,10 +508,10 @@ static int no_report(fixture *f, provider *p, ac_home_rc expected)
     unsigned before = p->writes;
     WARD_CHECK(ac_home_gate_step(&f->journal, &f->gate, &store, &out) == expected);
     struct stat tree;
-    WARD_CHECK(!fstatat(f->dir, stage, &tree, AT_SYMLINK_NOFOLLOW) && S_ISDIR(tree.st_mode) &&
+    WARD_CHECK(!fstatat(f->parent, stage, &tree, AT_SYMLINK_NOFOLLOW) && S_ISDIR(tree.st_mode) &&
                (uint64_t)tree.st_ino == p->sample.task.job.inode);
     WARD_CHECK(out.account == AC_TX_EMPTY && out.action == AC_HOME_NONE && !out.attempt &&
-               !out.pending && !out.restricted && p->writes == before && absent(f->dir, "home"));
+               !out.pending && !out.restricted && p->writes == before && absent(f->parent, "home"));
     return 0;
 }
 
@@ -360,13 +525,150 @@ static int review(fixture *f, provider p)
     return 0;
 }
 
-static int delivery(int commit, int populated, int wrong_ticket)
+/* The test monitor alone simulates the outside effect. A matching layout
+ * cannot replace the attempt receipt, even when the journal is settled. */
+static int observed(fixture *f, provider *p, ac_home_rc expected, unsigned writes, int complete)
+{
+    ac_home_store store = {p, lookup, read_slot, save};
+    ac_home_report report;
+    unsigned before = p->writes;
+    ac_home_rc rc = ac_home_gate_step(&f->journal, &f->gate, &store, &report);
+    WARD_CHECK(rc == expected && p->writes == before + writes && !report.action);
+    if (complete) {
+        WARD_CHECK(!report.pending && report.account == p->sample.receipt.outcome &&
+                   report.attempt == 2 && report.restricted == (report.account == AC_TX_NEW));
+    } else if (report.account == AC_TX_EMPTY) {
+        WARD_CHECK(expected == AC_HOME_CHANGED || expected == AC_HOME_DENIED);
+        WARD_CHECK(!report.pending && !report.restricted && !report.attempt);
+    } else {
+        WARD_CHECK(report.pending && report.restricted && report.attempt == 2);
+    }
+    return 0;
+}
+
+static int completion(fixture *f, provider after, int install, int populated, int lost)
+{
+    int fd = f->parent;
+    if (install) {
+        WARD_CHECK(!renameat(fd, stage, fd, "home"));
+        WARD_CHECK(!renameat(fd, "home", fd, "saved") && !mkdirat(fd, "home", 0700));
+        WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+        WARD_CHECK(!unlinkat(fd, "home", AT_REMOVEDIR) && !renameat(fd, "saved", fd, "home"));
+        WARD_CHECK(!fchmodat(fd, "home", 0755, 0));
+        WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+        WARD_CHECK(!fchmodat(fd, "home", 0700, 0));
+    } else {
+        WARD_CHECK(!populated && !unlinkat(fd, stage, AT_REMOVEDIR));
+        WARD_CHECK(!symlinkat("missing", fd, "home"));
+        WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+        WARD_CHECK(!unlinkat(fd, "home", 0));
+    }
+    WARD_CHECK(!symlinkat("home", fd, stage));
+    WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+    WARD_CHECK(!unlinkat(fd, stage, 0));
+    if (fd != f->dir) {
+        WARD_CHECK(!fchmodat(f->dir, "projects", 0750, 0));
+        WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+        WARD_CHECK(!fchmodat(f->dir, "projects", 0700, 0));
+    }
+
+    provider probe = after;
+    probe.sample.proof = (ac_home_proof){0};
+    WARD_CHECK(!observed(f, &probe, AC_HOME_UNKNOWN, 0, 0));
+    probe = after;
+    probe.sample.proof.outcome = AC_HOME_UNCERTAIN;
+    probe.sample.proof.marker = 0;
+    WARD_CHECK(!observed(f, &probe, AC_HOME_UNKNOWN, 0, 0));
+    probe.sample.proof.marker = 99;
+    WARD_CHECK(!observed(f, &probe, AC_HOME_REVIEW, 0, 0));
+#define CHANGED(change)                                                                            \
+    do {                                                                                           \
+        probe = after;                                                                             \
+        change;                                                                                    \
+        WARD_CHECK(!observed(f, &probe, AC_HOME_CHANGED, 0, 0));                                   \
+    } while (0)
+    CHANGED(--probe.sample.proof.attempt);
+    CHANGED(++probe.sample.proof.ticket);
+    CHANGED(probe.sample.proof.marker = 0);
+    CHANGED(probe.sample.proof.outcome = AC_HOME_NO_EFFECT);
+    CHANGED(probe.sample.proof.action = AC_HOME_NONE);
+    CHANGED(probe.sample.task.phase = AC_HOME_QUEUED);
+    CHANGED(++probe.sample.stage.parent_birth);
+    CHANGED(++probe.sample.final.inode);
+    CHANGED(++probe.sample.receipt.epoch);
+#undef CHANGED
+    probe = after;
+    probe.sample.now = probe.grant.expires;
+    WARD_CHECK(!observed(f, &probe, AC_HOME_DENIED, 0, 0));
+
+    after.lose_reply = lost;
+    WARD_CHECK(!observed(f, &after, lost ? AC_HOME_UNKNOWN : AC_HOME_OK, 1, !lost));
+    WARD_CHECK(after.sample.task.phase == AC_HOME_DONE &&
+               after.sample.task.completion == after.sample.proof.marker);
+    WARD_CHECK(!observed(f, &after, AC_HOME_OK, 0, 1));
+    probe = after;
+    probe.sample.proof.outcome = AC_HOME_NO_EFFECT;
+    WARD_CHECK(!observed(f, &probe, AC_HOME_REVIEW, 0, 0));
+    probe.sample.proof.outcome = AC_HOME_UNCERTAIN;
+    probe.sample.proof.marker = 0;
+    WARD_CHECK(!observed(f, &probe, AC_HOME_REVIEW, 0, 0));
+    probe = after;
+    ++probe.sample.task.completion;
+    WARD_CHECK(!observed(f, &probe, AC_HOME_REVIEW, 0, 0));
+    after.sample.proof = (ac_home_proof){0};
+    WARD_CHECK(!observed(f, &after, AC_HOME_OK, 0, 1));
+    WARD_CHECK(!mkdirat(fd, stage, 0700));
+    WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+    WARD_CHECK(!unlinkat(fd, stage, AT_REMOVEDIR));
+    if (install) {
+        if (populated) {
+            int file = openat(fd, "home/note", O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+            WARD_CHECK(file >= 0 && write(file, "y", 1) == 1 && !close(file));
+            WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+            WARD_CHECK(!unlinkat(fd, "home/note", 0));
+        }
+        WARD_CHECK(!unlinkat(fd, "home", AT_REMOVEDIR));
+        WARD_CHECK(!observed(f, &after, AC_HOME_CHANGED, 0, 0));
+    }
+    return 0;
+}
+
+static int nested_route(fixture *f)
+{
+    const ac_home_config config = {.user_source = 7,
+                                   .login_source = 8,
+                                   .login = S("HOME_MODE 0700"),
+                                   .mail_default = AC_UD_MAIL_NO};
+    const ac_span args[] = {S("useradd"), S("-m"), S("-b"), S("/home/projects/group"), S("sample")};
+    WARD_CHECK(!ac_home_preflight(&config, args, COUNT(args), &authorized, NULL));
+    WARD_CHECK(!ac_home_preflight(&config, args, COUNT(args), &live, NULL));
+    WARD_CHECK(!refused(f, &f->route, WARD_INVALID, AC_STAGE_UNCLASSIFIED));
+    f->route.stage.location = AC_PARENT_GROUP;
+    WARD_CHECK(!mkdirat(f->dir, "projects", 0700) && !mkdirat(f->dir, "projects/group", 0700));
+    f->parent = openat(f->dir, "projects/group", directory);
+    WARD_CHECK(f->parent >= 0);
+    return 0;
+}
+
+static int delivery(int commit, int populated, int wrong_ticket, int nested, int apply)
 {
     fixture f;
-    WARD_CHECK(!start(&f, populated) && !ready(&f));
+    WARD_CHECK(!start(&f, populated));
+    if (nested)
+        WARD_CHECK(!nested_route(&f));
+    WARD_CHECK(!ready(&f));
+    if (nested) {
+        WARD_CHECK(absent(f.dir, stage));
+        WARD_CHECK(!renameat(f.dir, "projects", f.dir, "prior"));
+        WARD_CHECK(ac_home_gate_check(&f.journal, &f.route, &live, &f.gate));
+        WARD_CHECK(!renameat(f.dir, "prior", f.dir, "projects"));
+        WARD_CHECK(!fchmod(f.parent, 0755));
+        WARD_CHECK(ac_home_gate_check(&f.journal, &f.route, &live, &f.gate));
+        WARD_CHECK(!fchmod(f.parent, 0700));
+    }
     struct stat parent, tree;
-    WARD_CHECK(!fstat(f.dir, &parent) && !fstatat(f.dir, stage, &tree, AT_SYMLINK_NOFOLLOW));
-    WARD_CHECK(S_ISDIR(tree.st_mode) && absent(f.dir, ".home-stage/note") == !populated);
+    WARD_CHECK(!fstat(f.parent, &parent) && !fstatat(f.parent, stage, &tree, AT_SYMLINK_NOFOLLOW));
+    WARD_CHECK(S_ISDIR(tree.st_mode) && absent(f.parent, ".home-stage/note") == !populated);
     ac_home_job job = {.request = f.route.owner,
                        .operation = f.route.stage.operation,
                        .subject = f.route.stage.subject,
@@ -386,11 +688,11 @@ static int delivery(int commit, int populated, int wrong_ticket)
     ac_tx_result r;
     WARD_CHECK(!ac_tx_lookup(store, job.request, job.operation, &r) && r.outcome == AC_TX_RESERVED);
     provider p = queued(job, r);
-    WARD_CHECK(ac_home_staged_sample(NULL, &p.grant) == AC_HOME_REVOKED);
-    WARD_CHECK(ac_home_staged_sample(&p.sample, NULL) == AC_HOME_REVOKED);
+    WARD_CHECK(ac_home_check_sample(NULL, &p.grant) == AC_HOME_REVOKED);
+    WARD_CHECK(ac_home_check_sample(&p.sample, NULL) == AC_HOME_REVOKED);
     ac_home_grant inspect = p.grant;
     inspect.access.use = AC_HOME_INSPECT;
-    WARD_CHECK(ac_home_staged_sample(&p.sample, &inspect) == AC_HOME_REVOKED);
+    WARD_CHECK(ac_home_check_sample(&p.sample, &inspect) == AC_HOME_REVOKED);
     ac_home_report out;
     ac_home_store callbacks = {&p, lookup, read_slot, save};
     WARD_CHECK(ac_home_gate_step(&f.journal, &f.gate, &callbacks, NULL) == AC_HOME_INVALID);
@@ -437,7 +739,7 @@ static int delivery(int commit, int populated, int wrong_ticket)
     }
     if (!commit && populated) {
         WARD_CHECK(!step(&f, &p, AC_HOME_NONE));
-        WARD_CHECK(!absent(f.dir, ".home-stage/note"));
+        WARD_CHECK(!absent(f.parent, ".home-stage/note"));
         return finish(&f);
     }
     if (commit)
@@ -449,14 +751,31 @@ static int delivery(int commit, int populated, int wrong_ticket)
     malformed.sample.proof.outcome = AC_HOME_APPLIED;
     WARD_CHECK(!review(&f, malformed));
     ac_home_action act = commit ? AC_HOME_INSTALL : AC_HOME_DISCARD_EMPTY;
+    if (nested) {
+        /* The same terminal directory and staged tree under a different
+         * ancestor are insufficient, even with a matching journal receipt. */
+        WARD_CHECK(!renameat(f.dir, "projects", f.dir, "prior"));
+        WARD_CHECK(!mkdirat(f.dir, "projects", 0700));
+        WARD_CHECK(!renameat(f.dir, "prior/group", f.dir, "projects/group"));
+        WARD_CHECK(!no_report(&f, &p, AC_HOME_CHANGED));
+        WARD_CHECK(!renameat(f.dir, "projects/group", f.dir, "prior/group"));
+        WARD_CHECK(!unlinkat(f.dir, "projects", AT_REMOVEDIR));
+        WARD_CHECK(!renameat(f.dir, "prior", f.dir, "projects"));
+    }
     WARD_CHECK(!step(&f, &p, act));
     WARD_CHECK(!step(&f, &p, AC_HOME_NONE)); /* no reply */
     p.sample.proof = (ac_home_proof){AC_HOME_NO_EFFECT, act, job.operation, job.ticket, 1, 77};
+    if (nested) {
+        WARD_CHECK(!fchmod(f.parent, 0750));
+        WARD_CHECK(!no_report(&f, &p, AC_HOME_CHANGED));
+        WARD_CHECK(!fchmod(f.parent, 0700));
+    }
     WARD_CHECK(!step(&f, &p, act));
     WARD_CHECK(!step(&f, &p, AC_HOME_NONE)); /* previous proof */
     p.sample.proof.attempt = 2;
     provider done = p;
     done.sample.proof.outcome = AC_HOME_APPLIED;
+    WARD_CHECK(!observed(&f, &done, AC_HOME_CHANGED, 0, 0));
     if (commit) {
         done.sample.final = done.sample.stage;
         done.sample.final.name = job.destination;
@@ -470,6 +789,10 @@ static int delivery(int commit, int populated, int wrong_ticket)
     provider uncertain = done;
     uncertain.sample.proof = (ac_home_proof){0};
     WARD_CHECK(!no_report(&f, &uncertain, AC_HOME_CHANGED));
+    if (apply) {
+        WARD_CHECK(!completion(&f, done, commit, populated, nested));
+        return finish(&f);
+    }
     done.sample.task.phase = AC_HOME_DONE;
     done.sample.task.completion = done.sample.proof.marker;
     done.sample.proof = (ac_home_proof){0};
@@ -491,9 +814,10 @@ static int delivery(int commit, int populated, int wrong_ticket)
         WARD_CHECK(!step(&f, &p, AC_HOME_NONE));
         return finish(&f);
     }
-    WARD_CHECK(!renameat(f.dir, stage, f.dir, "saved") && !mkdirat(f.dir, stage, 0700));
+    WARD_CHECK(!renameat(f.parent, stage, f.parent, "saved") && !mkdirat(f.parent, stage, 0700));
     WARD_CHECK(!step(&f, &p, AC_HOME_NONE));
-    WARD_CHECK(!unlinkat(f.dir, stage, AT_REMOVEDIR) && !renameat(f.dir, "saved", f.dir, stage));
+    WARD_CHECK(!unlinkat(f.parent, stage, AT_REMOVEDIR) &&
+               !renameat(f.parent, "saved", f.parent, stage));
     return finish(&f);
 }
 
@@ -502,8 +826,14 @@ int main(void)
     if (!geteuid() || getuid() != geteuid() || getgid() != getegid())
         return 77;
     WARD_CHECK(!bindings());
-    WARD_CHECK(!delivery(1, 0, 1));
-    WARD_CHECK(!delivery(1, 0, 0) && !delivery(1, 1, 0));
-    WARD_CHECK(!delivery(0, 0, 0) && !delivery(0, 1, 0));
+    WARD_CHECK(!parent_vectors());
+    for (int nested = 0; nested <= 1; ++nested) {
+        WARD_CHECK(!delivery(1, 0, 1, nested, 0) && !delivery(0, 1, 0, nested, 0));
+        for (int apply = 0; apply <= 1; ++apply) {
+            WARD_CHECK(!delivery(1, 0, 0, nested, apply));
+            WARD_CHECK(!delivery(1, 1, 0, nested, apply));
+            WARD_CHECK(!delivery(0, 0, 0, nested, apply));
+        }
+    }
     return 0;
 }

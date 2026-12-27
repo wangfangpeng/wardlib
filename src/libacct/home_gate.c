@@ -1,6 +1,5 @@
 #include "home_gate.h"
 
-#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,7 +45,17 @@ static int valid_route(const ac_home_route *r)
         !ac_account_path((ac_span){p->home, p->home_size}) ||
         !ac_account_path((ac_span){p->skel, p->skel_size}))
         return 0;
-    return p->mode == r->stage.home_mode && same_domain(r->owner.domain, r->stage.subject.domain);
+    /* Bind the authorized parent to an exact fixture selector. The leaf
+     * remains logical and is covered by the projection and ticket. */
+    static const char *const prefix[] = {"/home/", "/home/projects/", "/home/projects/group/"};
+    _Static_assert(sizeof(prefix) / sizeof(*prefix) == AC_PARENT_COUNT, "complete parent map");
+    unsigned location = (unsigned)r->stage.location;
+    if (location >= sizeof(prefix) / sizeof(*prefix))
+        return 0;
+    size_t n = strlen(prefix[location]);
+    return p->home_size > n && !memcmp(p->home, prefix[location], n) &&
+           !memchr(p->home + n, '/', p->home_size - n) && p->mode == r->stage.home_mode &&
+           same_domain(r->owner.domain, r->stage.subject.domain);
 }
 
 static int reserved(ac_journal *j, const ac_home_route *r)
@@ -91,6 +100,7 @@ ward_err_t ac_home_gate_prepare(ac_journal *j, const ac_home_route *route, const
     ward_err_t rc = ac_home_stage_prepare(&j->guard, &h->stage, &h->tree);
     out->state = h->tree.state;
     out->cause = h->tree.cause;
+    out->parent_level = h->tree.parent_level;
     if (rc) {
         ac_home_gate discarded = {.hold = h};
         ac_home_gate_drop(&discarded);
@@ -139,7 +149,7 @@ static ac_home_io grant(void *ctx, ac_tx_id id, ac_home_grant *out)
  * the independent journal receipt, including its current pending recipients. */
 static ac_home_io verify_sample(const delivery *d, const ac_home_sample *s)
 {
-    ac_home_io status = ac_home_staged_sample(s, &d->grant);
+    ac_home_io status = ac_home_check_sample(s, &d->grant);
     if (status != AC_HOME_IO_OK)
         return status;
     const ac_home_hold *h = d->hold;
@@ -168,15 +178,12 @@ static ac_home_io verify_sample(const delivery *d, const ac_home_sample *s)
         if (current.operation != p->operation.number || current.token != h->ticket)
             return AC_HOME_REPLACED;
     }
-    if (ac_home_stage_verify(&j->guard, p, &h->tree))
-        return AC_HOME_REPLACED;
-    struct stat parent, tree;
-    if (fstat(j->guard.dir.fd, &parent) ||
-        fstatat(j->guard.dir.fd, ".home-stage", &tree, AT_SYMLINK_NOFOLLOW))
-        return AC_HOME_UNAVAILABLE;
-    return job->parent == (uint64_t)parent.st_ino && job->inode == (uint64_t)tree.st_ino
-               ? AC_HOME_IO_OK
-               : AC_HOME_REPLACED;
+    ac_tree_image image = AC_TREE_STAGED;
+    if (s->stage.kind == AC_HOME_ABSENT)
+        image = r.outcome == AC_TX_NEW ? AC_TREE_INSTALLED : AC_TREE_ABSENT;
+    return ac_home_stage_verify_nodes(&j->guard, p, &h->tree, job->parent, job->inode, image)
+               ? AC_HOME_REPLACED
+               : AC_HOME_IO_OK;
 }
 
 static ac_home_io sample(void *ctx, ac_tx_id id, ac_home_sample *out)
@@ -189,7 +196,10 @@ static ac_home_io sample(void *ctx, ac_tx_id id, ac_home_sample *out)
 static ac_home_io publish(void *ctx, const ac_home_sample *expected, const ac_home_task *next)
 {
     delivery *d = ctx;
-    if (next->phase != AC_HOME_IN_FLIGHT)
+    if (next->phase == AC_HOME_DONE) {
+        if (expected->stage.kind != AC_HOME_ABSENT || expected->proof.outcome != AC_HOME_APPLIED)
+            return AC_HOME_REPLACED;
+    } else if (next->phase != AC_HOME_IN_FLIGHT || expected->stage.kind != AC_HOME_DIRECTORY)
         return AC_HOME_REPLACED;
     ac_home_io status = verify_sample(d, expected);
     if (status != AC_HOME_IO_OK)
