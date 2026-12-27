@@ -60,6 +60,7 @@ typedef struct {
     size_t size;
     char diagnostic[AC_HOME_NOTICE_CAP];
 } ac_home_notice;
+int ac_home_failure_notice(ac_home_notice *out);
 ac_home_rc ac_home_gate_inspect(ac_journal *journal, const ac_home_gate *gate,
                                 const ac_home_store *store, ac_home_notice *out);
 /* Release process-local evidence only. No implicit rollback or delivery. */

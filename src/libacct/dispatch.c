@@ -435,7 +435,7 @@ static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b
  * number. File-derived and membership-dependent edits are checked again
  * once the owner and all implicit effects can be resolved. */
 static acct_rc creation_inputs(const ac_dispatch_profile *p, const ac_cmd_binding *b,
-                               const ac_cmd_request *r)
+                               const ac_cmd_request *r, int creating_home)
 {
     const ac_creation_policy *cfg = p->creation;
     if (!cfg)
@@ -452,7 +452,7 @@ static acct_rc creation_inputs(const ac_dispatch_profile *p, const ac_cmd_bindin
         return ACCT_OK;
     if (cfg->mail_default > AC_UD_MAIL_YES)
         return ACCT_INVALID;
-    if (!b->no_home && !b->system && cfg->login.values[AC_DEF_CREATE_HOME].value)
+    if (!creating_home && !b->no_home && !b->system && cfg->login.values[AC_DEF_CREATE_HOME].value)
         return ACCT_UNSUPPORTED;
     uint32_t required = 0;
     if (b->own_group)
@@ -632,7 +632,7 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
 
 static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cmd_binding *binding,
                     ac_create_buffer *buffer, uint64_t request, uint64_t until,
-                    ac_dispatch_result *out)
+                    ac_dispatch_result *out, const ac_creation_hook *hook)
 {
     if (!request || !until)
         return ACCT_INVALID;
@@ -671,7 +671,7 @@ static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cm
     }
     acct_view_drop(&view);
     ac_tx_result result = {0};
-    rc = acct_apply(p->domain, &plan, &result);
+    rc = acct_apply_checked(p->domain, &plan, &result, hook);
     if (!rc && result.outcome == AC_TX_NEW) {
         out->receipt = result;
         return ACCT_OK;
@@ -745,6 +745,13 @@ static acct_rc inspect(const ac_dispatch_profile *p, const ac_cmd_request *r, ui
 acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv, size_t argc,
                         uint64_t request, uint64_t until, ac_dispatch_result *out)
 {
+    return ac_dispatch_checked(profile, argv, argc, request, until, out, NULL);
+}
+
+acct_rc ac_dispatch_checked(const ac_dispatch_profile *profile, const ac_span *argv, size_t argc,
+                            uint64_t request, uint64_t until, ac_dispatch_result *out,
+                            const ac_creation_hook *hook)
+{
     if (!out)
         return ACCT_INVALID;
     *out = (ac_dispatch_result){0};
@@ -757,7 +764,7 @@ acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv,
     if (!profile || !profile->domain)
         return ACCT_INVALID;
     ac_dispatch_profile p = *profile;
-    ac_creation_policy pinned;
+    ac_creation_policy pinned = {0};
     if (p.creation) {
         pinned = *p.creation;
         p.creation = &pinned;
@@ -767,8 +774,12 @@ acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv,
     ac_cmd_request r;
     ac_cmd_binding binding = {0};
     ac_cmd_list list;
-    acct_rc rc = ac_cmd_parse_dispatch(argv, argc, &r, p.creation ? &binding : NULL, &list,
-                                       &out->group_error);
+    acct_rc rc = hook ? ac_cmd_parse_creation(argv, argc, &r, &binding, &list)
+                      : ac_cmd_parse_dispatch(argv, argc, &r, p.creation ? &binding : NULL, &list,
+                                              &out->group_error);
+    /* The archive requires both raw configuration sources, even for -M. */
+    if (!rc && !hook && r.tool == AC_TOOL_USERADD && acct_archive_creation_required(p.domain))
+        return ACCT_UNSUPPORTED;
     if (!rc && p.creation && r.tool == AC_TOOL_USERADD && binding.default_group &&
         (binding.own_group ||
          (!binding.no_group && p.creation->login.values[AC_DEF_USER_GROUPS].value))) {
@@ -783,7 +794,7 @@ acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv,
     if (!rc && r.kind == AC_CMD_EDIT)
         rc = allow_edits(&p, &r);
     if (!rc && r.kind == AC_CMD_EDIT)
-        rc = creation_inputs(&p, &binding, &r);
+        rc = creation_inputs(&p, &binding, &r, !!hook);
     if (!rc && p.creation && (r.tool == AC_TOOL_USERADD || r.tool == AC_TOOL_GROUPADD))
         rc = creation_options(&pinned, &binding, &r);
     if (rc)
@@ -810,7 +821,7 @@ acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv,
             rc = ACCT_INVALID;
     }
     if (!rc)
-        rc = r.kind == AC_CMD_EDIT ? edit(&p, &r, &binding, buf, request, until, out)
+        rc = r.kind == AC_CMD_EDIT ? edit(&p, &r, &binding, buf, request, until, out, hook)
                                    : inspect(&p, &r, request, until, out);
     if (buf) {
         (void)ward_memzero(buf, sizeof(*buf));

@@ -240,9 +240,20 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
         op->event.epoch = op->audit.epoch = epoch;
         op->event.operation = op->audit.operation = r->id.number;
     }
-    NUMBER(op->event.changed_tables, unsigned, (ACCT_FAILURE_BIT << 1) - 1u);
+    NUMBER(op->event.changed_tables, unsigned, (ACCT_HOME_BIT << 1) - 1u);
     NUMBER(op->event.changes, size_t, ACCT_BATCH_MAX);
     NUMBER(op->audit.old_skipped, size_t, op->event.changes);
+    if (op->event.changed_tables & ACCT_HOME_BIT) {
+        U64(op->ticket);
+        U64(op->attempt);
+        U64(op->completion);
+        if (!op->ticket || (op->attempt && !committed) ||
+            (op->completion && op->completion != op->attempt) ||
+            (slot->owner.scope != ACCT_ACCOUNTS && slot->owner.scope != ACCT_MIXED) ||
+            !(op->event.changed_tables & (1u << AC_PASSWD)) ||
+            !(op->event.changed_tables & (1u << AC_SHADOW)))
+            return 0;
+    }
     int failure = slot->owner.scope == ACCT_FAILURES;
     if (!op->event.changes || (failure && (op->event.changed_tables != ACCT_FAILURE_BIT ||
                                            op->event.changes != 1 || op->audit.old_skipped)))
@@ -326,6 +337,12 @@ static int journal(wire *w, acct_domain *d, ac_tx_state *s, uint64_t *operation_
     for (size_t i = 0; i < AC_TX_SLOTS; i++)
         if (!reservation(w, &d->cfg, s, i, &d->ops[i]))
             return 0;
+    for (size_t i = 0; i < AC_TX_SLOTS; i++) {
+        const ac_tx_result *r = &s->slots[i].result;
+        if (r->outcome == AC_TX_NEW && (d->ops[i].event.changed_tables & ACCT_HOME_BIT) &&
+            (r->epoch != s->epoch || r->id.number != *operation_id))
+            return 0;
+    }
     if (s->log.area == AC_TX_IDLE &&
         (s->images[AC_TX_META].version != s->epoch || s->images[AC_TX_AUDIT].version != s->epoch ||
          (d->cfg.recipients && s->images[AC_TX_OUTBOX].version != s->epoch)))

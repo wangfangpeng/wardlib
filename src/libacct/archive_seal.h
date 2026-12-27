@@ -1,0 +1,26 @@
+#ifndef WARD_ACCT_ARCHIVE_SEAL_H
+#define WARD_ACCT_ARCHIVE_SEAL_H
+
+#include "archive_home.h"
+#include "domain_state.h"
+
+const ac_storage_guard *ac_archive_guard(const acct_domain *d);
+
+/* One creation ticket is selected by the transaction checkpoint. A pair
+ * of immutable fixture files contains the full bounded tree and projection.
+ * These copies detect accidental damage, not malicious replay or forgery. */
+typedef struct {
+    ac_home_stage_plan stage;
+    ac_home_job job;
+    ward_block_t data;
+    size_t offset, size;
+} ac_archive_seal;
+int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan *plan,
+                  const ac_home_stage_result *tree, uint64_t ticket, acct_id id, uint64_t actor);
+int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *seal);
+void ac_seal_drop(ac_archive_seal *seal);
+int ac_seal_selected(acct_domain *d, const ac_image *image, uint64_t id, uint64_t epoch);
+int ac_seal_validate(const ac_storage_guard *g, const ac_archive_seal *seal, int installed,
+                     int *parent);
+int ac_seal_route(ac_home_parent location, ac_span home);
+#endif

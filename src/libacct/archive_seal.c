@@ -1,0 +1,381 @@
+#include "archive_seal.h"
+#include "home_tree.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static const char *const names[] = {".archive-home-seal", ".archive-home-seal.copy"};
+static const uint64_t magic = UINT64_C(0x31454d4f48434341);
+
+/* Fixed-width LE header followed by the three counted logical names, then
+ * the parent chain and canonical tree. No persisted bytes become paths. */
+enum {
+    MAGIC,
+    LENGTH,
+    ROOT,
+    NS,
+    DOMAIN,
+    OP,
+    REQUEST,
+    ACTOR,
+    SCOPE,
+    BEFORE,
+    TICKET,
+    ACCOUNT,
+    SERIAL,
+    USER_ID,
+    GROUP_ID,
+    CONFIG,
+    VERSION,
+    SOURCE,
+    LOGIN_SOURCE,
+    SYSTEM,
+    MODE,
+    LOCATION,
+    MAX_ENTRIES,
+    MAX_BYTES,
+    COUNT,
+    BYTES,
+    DEVICE,
+    PARENT,
+    INODE,
+    NAME_SIZE,
+    HOME_SIZE,
+    SKEL_SIZE,
+    HEADER
+};
+enum {
+    NODE_WORDS = 13,
+    CHAIN_WORDS = 5,
+    SEAL_LIMIT = 8 * HEADER + AC_ID_NAME_MAX + 2 * AC_LINE_BYTES +
+        8 * CHAIN_WORDS * AC_PARENT_COUNT + (8 * NODE_WORDS + STAGE_NAME) * (AC_STAGE_ENTRIES + 1) +
+        AC_STAGE_BYTES
+};
+
+typedef struct {
+    unsigned char *bytes;
+    size_t pos, limit;
+    int verify;
+} cursor;
+
+static int consume(cursor *c, const void *src, size_t size)
+{
+    if (size > c->limit - c->pos)
+        return 0;
+    if (c->verify) {
+        if (memcmp(c->bytes + c->pos, src, size))
+            return 0;
+    } else {
+        memcpy(c->bytes + c->pos, src, size);
+    }
+    c->pos += size;
+    return 1;
+}
+
+static int words(cursor *c, const uint64_t *values, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        unsigned char data[8];
+        if (ward_store_le(data, sizeof(data), 0, 8, values[i]) || !consume(c, data, sizeof(data)))
+            return 0;
+    }
+    return 1;
+}
+
+static int directory(cursor *c, const struct stat *st)
+{
+    const uint64_t values[CHAIN_WORDS] = {(uint64_t)st->st_dev, st->st_ino, st->st_mode, st->st_uid,
+                                          st->st_gid};
+    return words(c, values, CHAIN_WORDS);
+}
+
+static const struct stat *identity(const entry *e, int captured)
+{
+    return captured ? &e->original : &e->copy;
+}
+
+/* A successful install changes root ctime and applies the requested root mode.
+ * The live mode is checked separately before comparing the original 0700 stamp. */
+static int node(cursor *c, const entry *e, uint64_t parent, int installed)
+{
+    const struct stat *st = identity(e, c->verify);
+#ifdef __APPLE__
+    struct timespec mt = st->st_mtimespec, ct = st->st_ctimespec;
+#else
+    struct timespec mt = st->st_mtim, ct = st->st_ctim;
+#endif
+    size_t length = strlen(e->name);
+    const uint64_t values[NODE_WORDS] = {parent,
+                                         st->st_ino,
+                                         installed ? (S_IFDIR | 0700) : st->st_mode,
+                                         st->st_uid,
+                                         st->st_gid,
+                                         st->st_nlink,
+                                         (uint64_t)st->st_size,
+                                         (uint64_t)mt.tv_sec,
+                                         (uint64_t)mt.tv_nsec,
+                                         length,
+                                         (uint64_t)st->st_dev,
+                                         (uint64_t)ct.tv_sec,
+                                         (uint64_t)ct.tv_nsec};
+    if (!words(c, values, installed ? NODE_WORDS - 2 : NODE_WORDS))
+        return 0;
+    if (installed) {
+        if (c->limit - c->pos < 16)
+            return 0;
+        c->pos += 16;
+    }
+    return consume(c, e->name, length) &&
+           (!S_ISREG(st->st_mode) || !st->st_size || consume(c, e->data.data, (size_t)st->st_size));
+}
+
+/* All inodes in this tree are unique on one device. Sorting by inode
+ * avoids assuming a stable readdir order across processes. */
+static int footprint(cursor *c, const ac_storage_guard *g, const ac_home_tree *tree, int installed)
+{
+    struct stat root;
+    if (fstat(g->dir.fd, &root) || !directory(c, &root))
+        return 0;
+    for (size_t i = 0; i < tree->held; ++i)
+        if (!directory(c, &tree->chain[i].pinned))
+            return 0;
+    if (!node(c, &tree->nodes[0], 0, installed))
+        return 0;
+    const entry *ordered[AC_STAGE_ENTRIES];
+    for (size_t i = 0; i < tree->count; i++) {
+        const entry *e = &tree->nodes[i + 1];
+        size_t j = i;
+        while (j && identity(ordered[j - 1], c->verify)->st_ino > identity(e, c->verify)->st_ino) {
+            ordered[j] = ordered[j - 1];
+            --j;
+        }
+        ordered[j] = e;
+    }
+    for (size_t i = 0; i < tree->count; ++i) {
+        const entry *e = ordered[i];
+        const entry *parent = &tree->nodes[e->parent];
+        if (!node(c, e, identity(parent, c->verify)->st_ino, 0))
+            return 0;
+    }
+    return 1;
+}
+
+int ac_seal_route(ac_home_parent location, ac_span home)
+{
+    static const char *const prefix[] = {"/home/", "/home/projects/", "/home/projects/group/"};
+    if ((unsigned)location >= AC_PARENT_COUNT || !ac_account_path(home))
+        return 0;
+    size_t n = strlen(prefix[location]);
+    return home.size > n && !memcmp(home.data, prefix[location], n) &&
+           !memchr(home.data + n, '/', home.size - n);
+}
+
+static int publish(const ac_storage_guard *g, const cursor *c)
+{
+    struct stat st;
+    for (size_t i = 0; i < 2; ++i)
+        if (!fstatat(g->dir.fd, names[i], &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+            return 0;
+    for (size_t i = 0; i < 2; ++i) {
+        ward_publish_result_t result;
+        ward_publish_t options = {.mode = 0600, .group = getegid()};
+        if (ward_fs_atomic_write(g->dir, (ward_leaf_t){names[i], strlen(names[i])}, c->bytes,
+                                 c->pos, options, &result) ||
+            result.state != WARD_DURABLE || result.cleanup_errno)
+            return 0;
+    }
+    return 1;
+}
+
+int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan *plan,
+                  const ac_home_stage_result *result, uint64_t ticket, acct_id id, uint64_t actor)
+{
+    const ac_storage_guard *g = ac_archive_guard(d);
+    const ac_home_tree *tree = result->evidence;
+    const ac_home_stage_plan *stage = &tree->plan;
+    ac_record row;
+    if (ac_image_find(candidate, AC_PASSWD, (ac_span){plan->name, plan->name_size}, &row, NULL))
+        return 0;
+    const uint64_t header[HEADER] = {magic,
+                                     0,
+                                     id.key.root,
+                                     id.key.ns,
+                                     id.key.id,
+                                     id.number.number,
+                                     id.request,
+                                     actor,
+                                     id.scope,
+                                     stage->epoch,
+                                     ticket,
+                                     stage->subject.account,
+                                     stage->subject.serial,
+                                     row.number[2],
+                                     row.number[3],
+                                     stage->config,
+                                     candidate->ids.version.epoch,
+                                     plan->source,
+                                     plan->login_source,
+                                     (uint64_t)plan->system,
+                                     plan->mode,
+                                     stage->location,
+                                     stage->max_entries,
+                                     stage->max_bytes,
+                                     tree->count,
+                                     tree->bytes,
+                                     (uint64_t)tree->device,
+                                     tree->held ? tree->chain[tree->held - 1].pinned.st_ino
+                                                : tree->root,
+                                     tree->nodes[0].copy.st_ino,
+                                     plan->name_size,
+                                     plan->home_size,
+                                     plan->skel_size};
+    ward_block_t storage = {malloc(SEAL_LIMIT), SEAL_LIMIT};
+    if (!storage.data)
+        return 0;
+    cursor c = {storage.data, 0, SEAL_LIMIT, 0};
+    int ok = words(&c, header, HEADER) && consume(&c, plan->name, plan->name_size) &&
+             consume(&c, plan->home, plan->home_size) && consume(&c, plan->skel, plan->skel_size) &&
+             footprint(&c, g, tree, 0) && !ward_store_le(c.bytes, c.pos, 8, 8, c.pos) &&
+             !ac_storage_revalidate(g, AC_STORAGE_A) && publish(g, &c);
+    return !ward_free_zero(&storage) && ok;
+}
+
+static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
+{
+    const operation *op = &d->ops[slot];
+    const ac_tx_slot *account = &d->tx.slots[slot];
+    const ac_storage_guard *g = ac_archive_guard(d);
+    uint64_t h[HEADER];
+    for (size_t i = 0; i < HEADER; i++)
+        if (ward_load_le(s->data.data, s->size, i * 8, 8, &h[i]))
+            return 0;
+    if (h[MAGIC] != magic || h[LENGTH] != s->size || h[ROOT] != d->cfg.key.root ||
+        h[NS] != d->cfg.key.ns || h[DOMAIN] != d->cfg.key.id ||
+        h[OP] != account->result.id.number || h[REQUEST] != account->owner.request ||
+        h[ACTOR] != account->owner.actor || h[SCOPE] != account->owner.scope ||
+        h[BEFORE] != op->event.epoch - 1 || h[TICKET] != op->ticket ||
+        h[CONFIG] != image->ids.version.config || h[VERSION] != image->ids.version.epoch ||
+        !h[SOURCE] || !h[LOGIN_SOURCE] || h[SYSTEM] > 1 || h[MODE] > 0777 ||
+        (h[MODE] & 07722u) != 0700u || h[LOCATION] >= AC_PARENT_COUNT ||
+        h[MAX_ENTRIES] > AC_STAGE_ENTRIES || h[MAX_BYTES] > AC_STAGE_BYTES ||
+        h[COUNT] > h[MAX_ENTRIES] || h[BYTES] > h[MAX_BYTES] || h[DEVICE] != (uint64_t)g->device ||
+        !h[PARENT] || !h[INODE] || h[PARENT] == h[INODE] || h[NAME_SIZE] > AC_ID_NAME_MAX ||
+        h[HOME_SIZE] > AC_LINE_BYTES || h[SKEL_SIZE] > AC_LINE_BYTES)
+        return 0;
+    s->offset = (size_t)(8 * HEADER + h[NAME_SIZE] + h[HOME_SIZE] + h[SKEL_SIZE]);
+    uint64_t minimum = s->offset + 8 * CHAIN_WORDS * (h[LOCATION] + 1) +
+                       8 * NODE_WORDS * (h[COUNT] + 1) + h[BYTES];
+    if (minimum > s->size || s->size > minimum + STAGE_NAME * h[COUNT])
+        return 0;
+    ac_span name = {(const char *)s->data.data + 8 * HEADER, (size_t)h[NAME_SIZE]};
+    ac_span home = {name.data + name.size, (size_t)h[HOME_SIZE]};
+    ac_span skel = {home.data + home.size, (size_t)h[SKEL_SIZE]};
+    ac_id_snapshot subject;
+    ac_record row;
+    if (!ac_seal_route((ac_home_parent)h[LOCATION], home) || !ac_account_path(skel) ||
+        ac_id_read(&image->ids, name, &subject) || subject.target.owner.account != h[ACCOUNT] ||
+        subject.target.owner.serial != h[SERIAL] || subject.target.uid != h[USER_ID] ||
+        ac_image_find(image, AC_PASSWD, name, &row, NULL) || row.number[3] != h[GROUP_ID] ||
+        row.fields[5].size != home.size || memcmp(home.data, row.fields[5].data, home.size))
+        return 0;
+    s->stage = (ac_home_stage_plan){account->result.id,
+                                    subject.target.owner,
+                                    h[BEFORE],
+                                    h[CONFIG],
+                                    (unsigned)h[MODE],
+                                    (size_t)h[MAX_ENTRIES],
+                                    (size_t)h[MAX_BYTES],
+                                    (ac_home_parent)h[LOCATION]};
+    /* The HOST monitor allocates a unique ticket for this single binding.
+     * It is only a reference. The actual evidence is compared on every use. */
+    s->job = (ac_home_job){account->owner,
+                           account->result.id,
+                           subject.target.owner,
+                           h[BEFORE],
+                           h[CONFIG],
+                           op->ticket,
+                           h[DEVICE],
+                           h[PARENT],
+                           op->ticket,
+                           1,
+                           2,
+                           h[INODE],
+                           op->ticket,
+                           op->ticket,
+                           h[COUNT]};
+    return 1;
+}
+
+void ac_seal_drop(ac_archive_seal *seal)
+{
+    (void)ward_free_zero(&seal->data);
+    *seal = (ac_archive_seal){0};
+}
+
+int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
+{
+    const ac_storage_guard *g = ac_archive_guard(d);
+    *s = (ac_archive_seal){0};
+    for (size_t i = 0; i < 2; i++) {
+        ward_blob_t data = {0};
+        ward_leaf_t leaf = {names[i], strlen(names[i])};
+        int ok = !ward_fs_read_file(g->dir, leaf, SEAL_LIMIT, &data) &&
+                 data.info.st_dev == g->device && (data.info.st_mode & 07777) == 0600 &&
+                 data.info.st_nlink == 1;
+        if (!i) {
+            s->data = data.block;
+            s->size = data.length;
+        } else {
+            ok = ok && data.length == s->size && !memcmp(data.block.data, s->data.data, s->size);
+            if (ward_free_zero(&data.block))
+                ok = 0;
+        }
+        if (!ok || (i && !decode(d, slot, image, s))) {
+            ac_seal_drop(s);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int ac_seal_selected(acct_domain *d, const ac_image *image, uint64_t id, uint64_t epoch)
+{
+    for (size_t k = 0; k < AC_TX_SLOTS; k++) {
+        const operation *op = &d->ops[k];
+        if (d->tx.slots[k].result.id.number != id || !(op->event.changed_tables & ACCT_HOME_BIT))
+            continue;
+        ac_archive_seal seal;
+        if (op->event.epoch != epoch || !ac_seal_read(d, k, image, &seal))
+            return 0;
+        ac_seal_drop(&seal);
+    }
+    return 1;
+}
+
+/* Borrow no directory names from the seal. Return a duplicate descriptor
+ * for the independently resolved and rechecked parent to the coordinator. */
+int ac_seal_validate(const ac_storage_guard *g, const ac_archive_seal *s, int installed,
+                     int *parent)
+{
+    ac_home_stage_result view = {0};
+    if (ac_home_tree_capture(g, &s->stage, installed, s->job.parent, s->job.inode, &view))
+        return 0;
+    const ac_home_tree *tree = view.evidence;
+    cursor c = {s->data.data, s->offset, s->size, 1};
+    int fd = tree->held ? tree->chain[tree->held - 1].fd : g->dir.fd;
+    struct stat st;
+    int ok =
+        (tree->nodes[0].original.st_mode & 07777u) == (installed ? s->stage.home_mode : 0700u) &&
+        tree->nodes[0].original.st_ino == s->job.inode && !fstat(fd, &st) &&
+        st.st_ino == s->job.parent && tree->count == s->job.entries &&
+        footprint(&c, g, tree, installed) && c.pos == c.limit;
+    if (ok) {
+        *parent = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+        ok = *parent >= 0;
+    }
+    ac_home_stage_drop(&view);
+    return ok;
+}

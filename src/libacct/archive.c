@@ -1,6 +1,7 @@
 #include "archive.h"
 #include "archive_codec.h"
 #include "archive_failcmd.h"
+#include "archive_seal.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -24,6 +25,11 @@ typedef struct acct_archive {
 } archive;
 static const char *const names[][2] = {{".archive-0", ".archive-0.copy"},
                                        {".archive-1", ".archive-1.copy"}};
+
+const ac_storage_guard *ac_archive_guard(const acct_domain *d)
+{
+    return &d->archive->guard;
+}
 
 static int validate(const archive *a)
 {
@@ -124,7 +130,7 @@ static int load_image(acct_domain *d, uint64_t epoch, uint64_t id, ac_image *ima
         ok = data[0].length == data[1].length &&
              ac_archive_decode(image, checkpoint, &d->cfg, epoch, id, book, data[0].block.data,
                                data[1].block.data, data[0].length) &&
-             ac_book_bound(book, d, epoch, id);
+             ac_book_bound(book, d, epoch, id) && ac_seal_selected(d, image, id, epoch);
     for (size_t i = 0; i < 2; i++)
         if (data[i].block.data && ward_free_zero(&data[i].block))
             ok = 0;
@@ -180,6 +186,9 @@ static int update(acct_domain *d, ac_tx_step step, const ac_tx_state *next)
     if (step == AC_TX_BEGIN &&
         (!d->staged || !stage(d, next, next->epoch + 1, next->log.id.number, d->staged) ||
          !check(d)))
+        return 0;
+    if (step == AC_TX_PUBLISH &&
+        !ac_seal_selected(d, d->staged, next->log.id.number, next->epoch + 1))
         return 0;
     if (step == AC_TX_SYNC && (fsync(a->file.fd) || fsync(a->guard.dir.fd)))
         return 0;

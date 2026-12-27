@@ -32,6 +32,7 @@ struct acct_plan {
     uint64_t epoch;
     size_t count, old_skipped;
     ac_image *candidate;
+    const ac_creation_hook *hook;
 };
 
 static void discard(void *data, size_t n)
@@ -100,6 +101,17 @@ static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx
     if (step == AC_TX_EPOCH &&
         (!d->staged || index >= AC_TX_SLOTS || next->epoch != d->tx.epoch + 1))
         return AC_TX_MAINTENANCE;
+    ac_tx_state publication;
+    if (step == AC_TX_PUBLISH && d->creation) {
+        if (index >= AC_TX_SLOTS || !d->creation->verify(d->creation->context, d))
+            return AC_TX_RESTRICT;
+        acct_execution who = d->ops[index].issuer;
+        if (acct_refresh(d, &who, (acct_deadline){d->store.now, d->tx.slots[index].until}))
+            return AC_TX_RESTRICT;
+        publication = *next;
+        publication.checkpoint = who.now;
+        next = &publication;
+    }
     if (step == AC_TX_RESERVE) {
         if (!d->issuing || index >= AC_TX_SLOTS)
             return AC_TX_MAINTENANCE;
@@ -165,6 +177,26 @@ static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
         return leave(d, ACCT_RECOVERY);
     d->store.now = now->now;
     return ACCT_OK;
+}
+
+int acct_held(const acct_domain *d)
+{
+    for (size_t i = 0; i < AC_TX_SLOTS; ++i)
+        if (d->tx.slots[i].result.outcome == AC_TX_NEW &&
+            (d->ops[i].event.changed_tables & ACCT_HOME_BIT))
+            return 1;
+    return 0;
+}
+
+acct_rc acct_locked(acct_domain *d, void *context, acct_maintenance run)
+{
+    acct_execution who;
+    acct_rc rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    if (!d->archive || !d->save || d->staged || !d->tx.page || d->tx.log.area != AC_TX_IDLE)
+        return leave(d, ACCT_RECOVERY);
+    return leave(d, run(d, &who, context));
 }
 
 acct_rc acct_domain_authorize(acct_domain *d)
@@ -278,6 +310,8 @@ static acct_rc locate(acct_domain *d, const acct_execution *who, acct_id id, siz
 static acct_rc issue_locked(acct_domain *d, const acct_execution *who, uint64_t request,
                             acct_scope scope, uint64_t until, acct_id *out)
 {
+    if (acct_held(d))
+        return ACCT_BUSY;
     if (until > who->expires || until <= who->now)
         return ACCT_DENIED;
     if (request <= d->tx.last_request)
@@ -420,11 +454,18 @@ acct_rc acct_audit_lookup(acct_domain *d, acct_id id, acct_audit_record *out)
 
 static acct_rc reserved(acct_domain *d, const acct_execution *who, acct_id id, size_t *k)
 {
+    if (acct_held(d))
+        return ACCT_BUSY;
     ac_tx_result result;
     acct_rc rc = locate(d, who, id, k, &result);
     if (!rc && result.outcome != AC_TX_RESERVED)
         rc = ACCT_CONFLICT;
     return rc;
+}
+
+int acct_archive_creation_required(const acct_domain *d)
+{
+    return d && d->archive;
 }
 
 int acct_failure_route(const acct_domain *d, ac_failure_handler handler)
@@ -926,6 +967,18 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
         return ACCT_RECOVERY;
     if (d->tx.epoch == UINT64_MAX)
         return ACCT_LIMIT;
+    uint64_t ticket = 0;
+    if (p->hook) {
+        if (!d->archive || !p->hook->prepare || !p->hook->verify)
+            return ACCT_DENIED;
+        rc = p->hook->prepare(p->hook->context, d, who, p->id, p->candidate, &ticket);
+        if (rc)
+            return rc;
+        acct_execution fresh = *who;
+        rc = acct_refresh(d, &fresh, (acct_deadline){.until = d->tx.slots[k].until});
+        if (rc)
+            return rc;
+    }
     ac_tx_plan tx = {.id = p->id.number,
                      .owner = binding(d, who, p->id),
                      .epoch = p->epoch,
@@ -957,6 +1010,10 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
         tx.items[tx.count++] =
             (ac_tx_item){(ac_tx_target)i, prior.mount, prior.version, tx.epoch + 1};
     }
+    if (ticket) {
+        d->ops[k].ticket = ticket;
+        mask |= ACCT_HOME_BIT;
+    }
     d->ops[k].event = (acct_event){.key = d->cfg.key,
                                    .epoch = tx.epoch + 1,
                                    .operation = tx.id.number,
@@ -971,7 +1028,9 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
                                                                    : ACCT_AUDIT_EDIT};
     d->staged = p->candidate;
     p->candidate = NULL;
+    d->creation = p->hook;
     rc = from_tx(ac_tx_apply(&d->store, tx.owner, tx.id, &tx, out));
+    d->creation = NULL;
     if (d->staged && d->tx.log.area == AC_TX_IDLE) {
         discard(d->staged, sizeof(*d->staged));
         d->staged = NULL;
@@ -981,11 +1040,18 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
 
 acct_rc acct_apply(acct_domain *d, acct_plan **plan, ac_tx_result *out)
 {
+    return acct_apply_checked(d, plan, out, NULL);
+}
+
+acct_rc acct_apply_checked(acct_domain *d, acct_plan **plan, ac_tx_result *out,
+                           const ac_creation_hook *hook)
+{
     if (out)
         *out = (ac_tx_result){0};
     if (!plan || !*plan)
         return ACCT_INVALID;
     acct_plan *p = *plan;
+    p->hook = hook;
     *plan = NULL;
     acct_rc rc = ACCT_INVALID;
     if (out && d && d == p->domain) {
@@ -1130,7 +1196,7 @@ static acct_rc check_projection(const ac_image *src, const ac_image *dst, uint64
     return ACCT_OK;
 }
 
-static acct_rc refresh(acct_domain *d, acct_execution *who, acct_deadline limits)
+acct_rc acct_refresh(acct_domain *d, acct_execution *who, acct_deadline limits)
 {
     acct_execution current = {0};
     acct_rc rc = d->cfg.current(d->cfg.context, &current);
@@ -1200,7 +1266,7 @@ acct_rc acct_checked_update(acct_domain *d, const acct_view *v, const ac_span *n
             (void)ward_memzero(&scratch, sizeof(scratch));
         }
         if (!rc && d->archive) {
-            rc = refresh(d, &who, limits ? *limits : (acct_deadline){0});
+            rc = acct_refresh(d, &who, limits ? *limits : (acct_deadline){0});
             if (!rc && who.now >= d->tx.slots[k].until)
                 rc = ACCT_DENIED;
         }
@@ -1251,6 +1317,8 @@ acct_rc acct_domain_visit(acct_domain *d, const acct_view *v, ac_span name, void
     acct_rc rc = enter(d, ACCT_ADMIN, &who);
     if (rc)
         return rc;
+    if (acct_held(d))
+        return leave(d, ACCT_BUSY);
     /* Archive domains must not resolve an unrelated in-memory ledger. */
     if (!same_actor(&v->who, &who) || !!effect != !!d->archive)
         return leave(d, ACCT_DENIED);
@@ -1267,7 +1335,7 @@ acct_rc acct_domain_visit(acct_domain *d, const acct_view *v, ac_span name, void
     if (!rc)
         rc = visit(ctx, &subject, &who, epoch);
     if (!rc && effect) {
-        rc = refresh(d, &who, (acct_deadline){.until = effect->until});
+        rc = acct_refresh(d, &who, (acct_deadline){.until = effect->until});
         if (!rc && effect->write)
             rc = commit_failure(d, &who, effect);
     }
@@ -1290,6 +1358,8 @@ static acct_rc migration(const acct_view *v, ac_domain key, ac_id_map *out)
     if (rc)
         return rc;
     uint64_t epoch = 0;
+    if (acct_held(d))
+        return leave(d, ACCT_BUSY);
     if (!same_actor(&v->who, &who) || !same_key(key, d->cfg.key))
         rc = ACCT_DENIED;
     else {

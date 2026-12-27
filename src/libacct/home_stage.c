@@ -1,4 +1,4 @@
-#include "home_stage.h"
+#include "home_tree.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -7,34 +7,10 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { STAGE_NAME = 255 };
 static const char source[] = "skel", stage[] = ".home-stage", destination[] = "home";
 static const int dir_flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 
-typedef struct {
-    size_t parent;
-    char name[STAGE_NAME + 1];
-    struct stat original, copy;
-    ward_block_t data;
-} entry;
-
 static const char *const parents[AC_PARENT_GROUP] = {"projects", "group"};
-
-typedef struct {
-    int fd;
-    struct stat pinned;
-} component;
-
-struct ac_home_tree {
-    ac_home_stage_plan plan;
-    dev_t device;
-    ino_t root;
-    int stage_fd; /* Pin through the external move. Prevent inode reuse. */
-    size_t held;
-    component chain[AC_PARENT_GROUP];
-    size_t count, bytes;
-    entry nodes[AC_STAGE_ENTRIES + 1]; /* index zero is the root */
-};
 
 typedef enum { CAPTURE, CHECK_SOURCE, CHECK_STAGE, CHECK_FINAL } phase;
 
@@ -296,6 +272,7 @@ static ward_err_t inspect(ac_home_tree *tree, size_t idx, int parent, unsigned d
     const char *name = idx                   ? node->name
                        : step == CHECK_STAGE ? stage
                        : step == CHECK_FINAL ? destination
+                       : tree->capture_root  ? tree->capture_root
                                              : source;
     struct stat before;
     if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW)) {
@@ -588,5 +565,49 @@ ward_err_t ac_home_stage_prepare(const ac_storage_guard *g, const ac_home_stage_
     candidate.bytes = tree->bytes;
     candidate.state = AC_STAGE_READY;
     *out = candidate;
+    return WARD_OK;
+}
+
+ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                int installed, uint64_t expected_parent, uint64_t expected_inode,
+                                ac_home_stage_result *out)
+{
+    if (!out || !valid(plan))
+        return WARD_INVALID;
+    *out = (ac_home_stage_result){0};
+    struct stat parent;
+    if (ac_storage_revalidate(g, AC_STORAGE_A) || fstat(g->dir.fd, &parent))
+        return WARD_TRUST;
+    ac_home_tree *tree = calloc(1, sizeof(*tree));
+    if (!tree)
+        return WARD_NOMEM;
+    tree->stage_fd = -1;
+    tree->plan = *plan;
+    tree->device = g->device;
+    tree->root = parent.st_ino;
+    tree->capture_root = installed ? destination : stage;
+    out->evidence = tree;
+    ward_err_t rc = pin_parents(g, tree, out);
+    int fd = stage_parent(g, tree);
+    struct stat candidate;
+    if (!rc && (fstat(fd, &parent) || parent.st_ino != expected_parent ||
+                fstatat(fd, tree->capture_root, &candidate, AT_SYMLINK_NOFOLLOW) ||
+                !S_ISDIR(candidate.st_mode) || candidate.st_dev != tree->device ||
+                candidate.st_ino != expected_inode ||
+                (candidate.st_mode & 07777u) != (installed ? plan->home_mode : 0700u)))
+        rc = WARD_CONCURRENT_MOD;
+    if (!rc)
+        rc = inspect(tree, 0, fd, 0, CAPTURE, NULL);
+    if (!rc)
+        rc = verify_parents(g, tree);
+    if (!rc)
+        rc = inspect(tree, 0, fd, 0, CHECK_SOURCE, NULL);
+    if (rc) {
+        ac_home_stage_drop(out);
+        return rc;
+    }
+    out->entries = tree->count;
+    out->bytes = tree->bytes;
+    out->state = AC_STAGE_READY;
     return WARD_OK;
 }

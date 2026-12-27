@@ -3,8 +3,23 @@
 
 #include "dispatch.h"
 
+/* Trusted HOST creation participant. Called on the resolved account
+ * candidate, under the domain lock, before any account decision. */
+typedef struct {
+    void *context;
+    acct_rc (*prepare)(void *context, acct_domain *d, const acct_execution *who, acct_id id,
+                       const ac_image *candidate, uint64_t *ticket);
+    int (*verify)(void *context, acct_domain *d);
+} ac_creation_hook;
+acct_rc acct_apply_checked(acct_domain *d, acct_plan **plan, ac_tx_result *out,
+                           const ac_creation_hook *hook);
+acct_rc ac_dispatch_checked(const ac_dispatch_profile *profile, const ac_span *argv, size_t argc,
+                            uint64_t request, uint64_t until, ac_dispatch_result *out,
+                            const ac_creation_hook *hook);
+
 /* The backend binds the archive failure route and supplies a captured
  * failure snapshot to the private batch policy adapter. */
+int acct_archive_creation_required(const acct_domain *d);
 int acct_failure_route(const acct_domain *d, ac_failure_handler handler);
 acct_rc acct_failure_state(const acct_view *v, size_t index, const ac_fail_state **out);
 

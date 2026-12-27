@@ -332,7 +332,7 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
             break;
         }
     }
-    /* These two keys are never recognized by an executable request.
+    /* Only the home planner and its dedicated archive path accept these keys.
      * A repeated -m is idempotent. Each -k must be valid before the
      * last value can replace it, regardless of option order. */
     if (p->planning && p->cmd == AC_TOOL_USERADD && k == OPTIONS) {
@@ -787,6 +787,15 @@ acct_rc ac_cmd_parse_dispatch(const ac_span *argv, size_t argc, ac_cmd_request *
                               ac_cmd_binding *binding, ac_cmd_list *list, ac_group_error *error)
 {
     return parse_request(argv, argc, out, binding, NULL, list, error);
+}
+
+acct_rc ac_cmd_parse_creation(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                              ac_cmd_binding *binding, ac_cmd_list *list)
+{
+    ac_home_intent intent;
+    if (!binding)
+        return ACCT_INVALID;
+    return parse_request(argv, argc, out, binding, &intent, list, NULL);
 }
 
 acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *out)

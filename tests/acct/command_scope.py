@@ -248,7 +248,9 @@ def check_option_observations(rows):
           "8747c71024ca98d6a725b0c68e235c1349a53ac2feaaa5a56db0cf67b293fc58",
           "review shadow 4.14.3 option observations")
     observations = list(csv.DictReader(data.decode("ascii").splitlines(), delimiter="\t"))
-    expected = {r["case_id"]: r for r in rows if r["status"] == "NOT_MAPPED"}
+    # Freeze the d8d873e IDs independently of which HOST routes exist today.
+    observed = {s["case_id"] for s in observations}
+    expected = {r["case_id"]: r for r in rows if r["case_id"] in observed}
     seen = set()
     check(len(expected) == 52 and len(observations) == 104, "option probes")
     for sample in observations:
@@ -270,7 +272,9 @@ def check_option_observations(rows):
             check(probe == "primary" or sample["target"] == "-", case)
         else:
             check(sample["target"] == "-", f"unexpected inner mutation at {case}")
-    return observations
+    check(all(s["exit"] != "0" and s["outer"] == s["target"] == "-"
+              for s in observations if s["probe"] == "alternate"), "alternate effects")
+    return observed
 
 
 def check_home_lifecycle():
@@ -296,11 +300,11 @@ def check_home_lifecycle():
                   and row["account_home"] != "/home/outer", key)
 
 
-def check_rejections(rows):
-    """Every unmapped spelling must have a corresponding C rejection case."""
+def check_rejections(rows, observed):
+    """Keep negative tests for all original calls lacking a dedicated route."""
     expected = {}
     for row in rows:
-        if row["status"] != "NOT_MAPPED":
+        if row["case_id"] not in observed:
             continue
         aliases = row["form"].split(", ")
         long_name, *value = aliases[-1].split()
@@ -601,10 +605,26 @@ def check_home_parents():
         check(vector == expected.encode("ascii"), f"review parent-directory plan {case}")
 
 
+def check_home_route(rows, observed):
+    """Dedicated, pinned home operations are separate from ordinary edits."""
+    required(source("command.c"), "ac_cmd_parse_creation(", "parse_request(argv, argc, out, binding, &intent, list, NULL)")
+    required(source("archive_home.c"), "ac_archive_useradd(", "ac_home_preflight(", "ac_dispatch_checked(")
+    required(source("archive_delivery.c"), "acct_archive_home_step(", "acct_archive_home_inspect(")
+    required(source("archive_codec.c"), "ACCT_HOME_BIT", "U64(op->ticket)")
+    replay = without_comments(Path(__file__).with_name("archive_home_vectors.c").read_text(encoding="utf-8"))
+    required(replay, '#include "home_vectors.inc"', "ac_archive_useradd(", "home_step(", "home_inspect(")
+    for key in ("useradd.12", "useradd.15"):
+        item = next(r for r in rows if r["case_id"] == key)
+        check(item["status"] == "NOT_MAPPED" and key in observed, f"duplicate route {key}")
+        item["status"] = "HOST_HOME"
+
+
 def table(rows):
-    groups = ("HOST_OPTION", "HOST_CREATION", "HOST_HELP", "HOST_DEFAULTS")
-    lines = ["| 命令 | 基础行 .00 | 常规选项编号 | 受信创建 | 帮助 | 默认值适配器 | 已映射 | 未映射 | 选项总数 |",
-             "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: |"]
+    labels = {"HOST_OPTION": "常规选项编号", "HOST_CREATION": "受信创建",
+              "HOST_HELP": "帮助", "HOST_DEFAULTS": "默认值适配器", "HOST_HOME": "目录任务"}
+    groups = tuple(labels)
+    lines = ["| 命令 | 基础行 .00 | " + " | ".join(labels.values()) + " | 已映射 | 未映射 | 选项总数 |",
+             "| " + "--- | " * (len(groups) + 2) + "---: | ---: | ---: |"]
     for cmd in CASES:
         subset = [r for r in rows if r["command"] == cmd]
         ids = [[r["case_id"].split(".")[1] for r in subset if r["status"] == s] for s in groups]
@@ -617,6 +637,7 @@ def table(rows):
     totals = Counter(r["status"] for r in rows)
     cells = " | ".join(str(totals[s]) for s in groups)
     mapped, missing = sum(totals[s] for s in groups), totals["NOT_MAPPED"]
+    check(mapped + missing == 123, "unclassified options")
     lines.append(f"| 合计 | {len(CASES)} 行 | {cells} | {mapped} | {missing} | {mapped+missing} |")
     return "\n".join(lines)
 
@@ -1028,8 +1049,8 @@ def audit(check_review=True):
     rows = catalog()
     classify(rows, parse_options(cmd, source("command.h"), source("chpasswd.c"),
                                  source("user_defaults.c"), source("usage.c")))
-    check_rejections(rows)
-    check_option_observations(rows)
+    observed = check_option_observations(rows)
+    check_rejections(rows, observed)
     check_home_lifecycle()
     check_group_paths(rows)
     check_group_numeric()
@@ -1042,12 +1063,14 @@ def audit(check_review=True):
           "review group edit vectors")
     check_group_help()
     check_home_observations(rows)
+    check_home_route(rows, observed)
     check_home_overrides()
     check_home_parents()
     check_age_observations()
     # Confirm the named paths exist. C tests own runtime and authorization assertions.
     required(source("dispatch.c"), "AC_CMD_LIST_AGE", "AC_CMD_CHECK_USERS", "AC_CMD_CHECK_GROUPS",
-             "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",
+             "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply_checked(",
+             "ac_dispatch_checked(", "ac_cmd_parse_creation(",
              "AC_CMD_HELP", "ac_usage(", "local.quiet = r->quiet;",
              "ac_age_display(", "acct_prepare_sort(", "p->sort_tools",
              "ac_cmd_parse_dispatch(", "ac_defaults_allocate(", "resolve_group(",

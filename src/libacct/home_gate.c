@@ -214,7 +214,7 @@ static ac_home_io verify_sample(const delivery *d, const ac_home_sample *s)
 
 /* Only the authenticated failure path can set 12. Never echo paths,
  * account names, authorization tokens or diagnostic text from a provider. */
-static int failure_notice(ac_home_notice *out)
+int ac_home_failure_notice(ac_home_notice *out)
 {
     int n = snprintf(out->diagnostic, sizeof(out->diagnostic),
                      "useradd: operation %" PRIu64 "/%" PRIu64
@@ -258,7 +258,7 @@ ac_home_rc ac_home_gate_inspect(ac_journal *j, const ac_home_gate *gate, const a
     if (progress == AC_HOME_COMPENSATE) {
         if (ac_home_stage_quarantined(&j->guard, &h->stage, &h->tree, s.task.job.parent,
                                       s.task.job.inode, s.final.inode) ||
-            !failure_notice(out))
+            !ac_home_failure_notice(out))
             return AC_HOME_OK;
     } else if (!matches_tree(j, h, &s))
         return AC_HOME_OK;

@@ -11,6 +11,7 @@ typedef struct {
     acct_execution issuer;
     acct_event event;
     acct_audit_record audit;
+    uint64_t ticket, attempt, completion; /* home reference in the account decision */
     int prepared, unchanged;
 } operation;
 
@@ -24,6 +25,7 @@ struct acct_domain {
     ac_image *current, *previous, *staged;
     ac_id_map checkpoint;
     const acct_execution *issuing;
+    const ac_creation_hook *creation;
     size_t unchanged_slot; /* 1-based, valid only during group cancellation */
     struct acct_archive *archive;
     ac_failure_handler failure;
@@ -33,6 +35,12 @@ struct acct_domain {
     ac_tx_rc (*save)(acct_domain *d, ac_tx_step step, const ac_tx_state *next);
     acct_rc (*detach)(acct_domain *d);
 };
+
+/* Serialized HOST maintenance on a fully recovered domain. */
+typedef acct_rc (*acct_maintenance)(acct_domain *d, acct_execution *who, void *context);
+acct_rc acct_locked(acct_domain *d, void *context, acct_maintenance run);
+acct_rc acct_refresh(acct_domain *d, acct_execution *who, acct_deadline limits);
+int acct_held(const acct_domain *d);
 
 /* The archive adapter stages only a disposable failure candidate. On
  * success, the domain reserves and commits while still under the same lock.
