@@ -87,6 +87,36 @@ typedef struct {
 acct_rc acct_domain_visit(acct_domain *d, const acct_view *v, ac_span name, void *ctx,
                           acct_subject_visit visit, ac_failure_effect *effect);
 
+/* Private marker operations never grant an ordinary write snapshot.
+ * Both helpers run exclusively under acct_locked after authorization. */
+static inline int acct_marker_scope(uint64_t scope)
+{
+    return scope >= ACCT_USER_LOCK && scope <= ACCT_GROUP_RESTRICT;
+}
+static inline int acct_group_marker(uint64_t scope)
+{
+    return scope == ACCT_GROUP_CLEAR || scope == ACCT_GROUP_RESTRICT;
+}
+static inline acct_audit_kind acct_marker_audit(uint64_t scope)
+{
+    switch (scope) {
+    case ACCT_USER_LOCK:
+        return ACCT_AUDIT_USER_LOCK;
+    case ACCT_USER_UNLOCK:
+        return ACCT_AUDIT_USER_UNLOCK;
+    case ACCT_GROUP_CLEAR:
+        return ACCT_AUDIT_GROUP_CLEAR;
+    case ACCT_GROUP_RESTRICT:
+        return ACCT_AUDIT_GROUP_RESTRICT;
+    default:
+        return ACCT_AUDIT_NONE;
+    }
+}
+acct_rc acct_reserve_marker(acct_domain *d, const acct_execution *who, uint64_t request,
+                            acct_scope scope, uint64_t until, acct_id *out);
+acct_rc acct_commit_marker(acct_domain *d, const acct_execution *who, acct_id id, uint64_t epoch,
+                           ac_image **candidate, ac_tx_result *out);
+
 /* Allocate an empty, unexposed domain for initialization or trusted restore. */
 acct_rc acct_domain_new(const acct_config *cfg, acct_domain **out);
 acct_rc acct_domain_authorize(acct_domain *d);

@@ -722,9 +722,47 @@ def check_policy(rows, observed):
                 register(rows, observed, key, status)
 
 
+ADMIN_FLAGS = ("usermod.10", "usermod.19", "gpasswd.05", "gpasswd.06")
+IMPORT_FLAGS = ("useradd.19", "usermod.13", "groupadd.06", "groupmod.06", "chpasswd.02")
+
+
+def field_probes(name, digest, keys):
+    raw = Path(__file__).with_name(name + "_fields.tsv").read_bytes()
+    check(hashlib.sha256(raw).hexdigest() == digest, f"review {name} fields")
+    records = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    fields = {(r["case_id"], r["probe"]): r for r in records}
+    check(len(records) == len(fields) and fields.keys() == keys, f"field probes for {name}")
+    return fields
+
+
+def check_admin(rows, observed):
+    fields = field_probes("adm", "2ab6f377046b2dce1a45398b2ea933608c9ade068697688a0224f66ef57f0da6",
+                          {(k, sample) for k in (*ADMIN_FLAGS, *IMPORT_FLAGS)
+                           for sample in ("primary", "alternate")})
+    replay = without_comments(Path(__file__).with_name("archive_admin_vectors.c").read_text(encoding="utf-8"))
+    required(replay, '#include "option_probes.h"', "ac_archive_admin_run(", "ac_dispatch_lookup(",
+             "acct_notify_next(", "acct_audit_lookup(", "fixture_ledger(", "AC_TX_PUBLISH")
+    required(source("archive_admin.c"), "ac_archive_admin_run(")
+    markers = {"FIXTURE": "unmarked", "!FIXTURE": "marked", "!": "blocked", "": "empty"}
+    pattern = (r'\{\s*"([a-z]+\.\d\d)",\s*ACCT_([A-Z_]+),\s*ACCT_AUDIT_([A-Z_]+),'
+               r'\s*"(!?(?:FIXTURE)?)",\s*"(!?(?:FIXTURE)?)"\s*\}')
+    modes = re.findall(pattern, replay)
+    check(len(modes) == len(ADMIN_FLAGS) and {v[0] for v in modes} == set(ADMIN_FLAGS), "admin modes")
+    for key, action, kind, before, after in modes:
+        check(action == kind and before != after, f"audit or marker drift at {key}")
+        user = key.startswith("usermod.")
+        for probe, value in (("primary", after), ("alternate", before)):
+            r = fields[key, probe]
+            check(r["passwd"] == "outer/uid-1000-gid-1000" and r["group"] == "aux/gid-1002" and
+                  r["shadow"] == "outer/" + (markers[value] if user else "marked") and
+                  r["gshadow"] == "aux/" + ("blocked" if user else markers[value]), key)
+        register(rows, observed, key, "HOST_ADMIN")
+
+
 def table(rows):
     labels = {"HOST_OPTION": "常规选项编号", "HOST_CREATION": "受信创建",
-              "HOST_HELP": "帮助", "HOST_DEFAULTS": "默认值适配器", "HOST_HOME": "目录任务"}
+              "HOST_HELP": "帮助", "HOST_DEFAULTS": "默认值适配器", "HOST_HOME": "目录任务",
+              "HOST_ADMIN": "管理操作"}
     limited = {"HOST_REFUSED": "策略拒绝", "HOST_DISABLED": "条件裁剪"}
     groups = (*labels, *limited)
     lines = ["| 命令 | 基础行 .00 | " + " | ".join([*labels.values(), *limited.values()])
@@ -1210,6 +1248,7 @@ def audit(check_review=True):
     check_home_observations(rows)
     check_home_route(rows, observed)
     check_policy(rows, observed)
+    check_admin(rows, observed)
     check_home_overrides()
     check_home_parents()
     check_age_observations()

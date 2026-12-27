@@ -102,8 +102,8 @@ static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx
         (!d->staged || index >= AC_TX_SLOTS || next->epoch != d->tx.epoch + 1))
         return AC_TX_MAINTENANCE;
     ac_tx_state publication;
-    if (step == AC_TX_PUBLISH && d->creation) {
-        if (index >= AC_TX_SLOTS || !d->creation->verify(d->creation->context, d))
+    if (step == AC_TX_PUBLISH && (d->creation || acct_marker_scope(next->log.owner.scope))) {
+        if (index >= AC_TX_SLOTS || (d->creation && !d->creation->verify(d->creation->context, d)))
             return AC_TX_RESTRICT;
         acct_execution who = d->ops[index].issuer;
         if (acct_refresh(d, &who, (acct_deadline){d->store.now, d->tx.slots[index].until}))
@@ -562,7 +562,7 @@ acct_rc acct_snapshot(acct_domain *d, const acct_id *id, acct_view **out)
     acct_view *v = calloc(1, sizeof(*v));
     if (!v)
         return ACCT_LIMIT;
-    if (id && (id->scope == ACCT_FAILURES || id->scope == ACCT_HOME_RELEASE)) {
+    if (id && (id->scope < ACCT_ACCOUNTS || id->scope > ACCT_MIXED)) {
         acct_view_drop(&v);
         return ACCT_DENIED;
     }
@@ -798,7 +798,8 @@ acct_rc acct_age_summary(const acct_view *v, ac_span name, int64_t days[6])
 
 static int scope_accepts(acct_scope scope, ac_change_kind k)
 {
-    return scope == ACCT_MIXED || ((scope == ACCT_GROUPS) == (k >= AC_GROUP_CREATE));
+    return scope == ACCT_MIXED || (scope == ACCT_ACCOUNTS && k < AC_GROUP_CREATE) ||
+           (scope == ACCT_GROUPS && k >= AC_GROUP_CREATE);
 }
 
 void acct_plan_drop(acct_plan **plan)
@@ -1053,10 +1054,11 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
                             .epoch = tx.epoch + 1,
                             .changes = p->count,
                             .old_skipped = p->old_skipped,
-                            .kind = p->id.scope == ACCT_HOME_RELEASE ? ACCT_AUDIT_HOME_RELEASE
-                                    : failure                        ? ACCT_AUDIT_FAILURE
-                                    : p->old_skipped                 ? ACCT_AUDIT_ADMIN_NO_OLD
-                                                                     : ACCT_AUDIT_EDIT};
+                            .kind = acct_marker_scope(p->id.scope) ? acct_marker_audit(p->id.scope)
+                                    : p->id.scope == ACCT_HOME_RELEASE ? ACCT_AUDIT_HOME_RELEASE
+                                    : failure                          ? ACCT_AUDIT_FAILURE
+                                    : p->old_skipped                   ? ACCT_AUDIT_ADMIN_NO_OLD
+                                                                       : ACCT_AUDIT_EDIT};
     d->staged = p->candidate;
     p->candidate = NULL;
     d->creation = p->hook;
@@ -1102,12 +1104,13 @@ acct_rc acct_recover(acct_domain *d)
     if (rc)
         return rc;
     rc = from_tx(ac_tx_recover(&d->store));
-    /* Private settlements and releases have no resumable caller-side plan.
+    /* Private settlements, releases and markers have no resumable caller-side plan.
      * A crash after its reservation but before BEGIN leaves no decision.
      * Resolve just those slots. Ordinary edit plans may still be in use. */
     for (size_t i = 0; !rc && i < AC_TX_SLOTS; ++i) {
         const ac_tx_slot *slot = &d->tx.slots[i];
-        if ((slot->owner.scope == ACCT_FAILURES || slot->owner.scope == ACCT_HOME_RELEASE) &&
+        if ((slot->owner.scope == ACCT_FAILURES || slot->owner.scope == ACCT_HOME_RELEASE ||
+             acct_marker_scope(slot->owner.scope)) &&
             slot->result.outcome == AC_TX_RESERVED) {
             ac_tx_result result;
             rc = from_tx(ac_tx_cancel(&d->store, slot->owner, slot->result.id, &result));
@@ -1311,6 +1314,35 @@ acct_rc acct_checked_update(acct_domain *d, const acct_view *v, const ac_span *n
         rc = leave(d, rc);
     }
     acct_plan_drop(&p);
+    return rc;
+}
+
+acct_rc acct_reserve_marker(acct_domain *d, const acct_execution *who, uint64_t request,
+                            acct_scope scope, uint64_t until, acct_id *out)
+{
+    if (!d->archive || !acct_marker_scope(scope) || !request)
+        return ACCT_INVALID;
+    return issue_locked(d, who, request, scope, until, out);
+}
+
+acct_rc acct_commit_marker(acct_domain *d, const acct_execution *who, acct_id id, uint64_t epoch,
+                           ac_image **candidate, ac_tx_result *out)
+{
+    if (!d->archive || !acct_marker_scope(id.scope) || !candidate || !*candidate)
+        return ACCT_INVALID;
+    size_t k;
+    acct_rc rc = reserved(d, who, id, &k);
+    if (rc)
+        return rc;
+    unsigned field = acct_group_marker(id.scope) ? AC_GSHADOW : AC_SHADOW;
+    if (epoch != d->tx.epoch || d->ops[k].prepared ||
+        changed(d->current, *candidate) != (1u << field))
+        return ACCT_CONFLICT;
+    acct_plan plan = {
+        .domain = d, .who = *who, .id = id, .epoch = epoch, .count = 1, .candidate = *candidate};
+    d->ops[k].prepared = 1;
+    rc = commit(d, &plan, who, out);
+    *candidate = plan.candidate;
     return rc;
 }
 

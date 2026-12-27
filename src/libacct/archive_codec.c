@@ -225,6 +225,7 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
     if (!issuer(w, &op->issuer) || op->issuer.grant != slot->owner.actor ||
         op->issuer.now > s->checkpoint || slot->owner.scope < ACCT_ACCOUNTS ||
         slot->owner.scope >= ACCT_SCOPE_END ||
+        (acct_group_marker(slot->owner.scope) && !cfg->gshadow) ||
         (r->outcome == AC_TX_RESERVED && slot->until > op->issuer.expires) ||
         (op->unchanged &&
          (op->prepared || r->outcome != AC_TX_OLD || slot->owner.scope != ACCT_GROUPS)))
@@ -243,7 +244,19 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
     }
     NUMBER(op->event.changed_tables, unsigned, ((AC_MOVE_COPY + 1u) << ACCT_HOME_SHIFT) - 1u);
     NUMBER(op->event.changes, size_t, ACCT_BATCH_MAX);
-    NUMBER(op->audit.old_skipped, size_t, op->event.changes);
+    /* Marker scopes never skipped a plaintext comparison. Bind the audit
+     * reason independently using this word, retaining the old page layout. */
+    int marker = acct_marker_scope(slot->owner.scope);
+    if (marker) {
+        unsigned field = acct_group_marker(slot->owner.scope) ? AC_GSHADOW : AC_SHADOW;
+        if (op->event.changes != 1 || op->event.changed_tables != (1u << field) ||
+            op->audit.old_skipped ||
+            (!w->reading && op->audit.kind != acct_marker_audit(slot->owner.scope)) ||
+            !constant(w, UINT64_C(0x31524b4d00000000) + slot->owner.scope))
+            return 0;
+    } else {
+        NUMBER(op->audit.old_skipped, size_t, op->event.changes);
+    }
     unsigned transfer = op->event.changed_tables >> ACCT_HOME_SHIFT;
     if (transfer && !(op->event.changed_tables & ACCT_HOME_BIT))
         return 0;
@@ -287,7 +300,8 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
         return 0;
     if (w->reading) {
         op->audit.changes = op->event.changes;
-        op->audit.kind = release                 ? ACCT_AUDIT_HOME_RELEASE
+        op->audit.kind = marker                  ? acct_marker_audit(slot->owner.scope)
+                         : release               ? ACCT_AUDIT_HOME_RELEASE
                          : failure               ? ACCT_AUDIT_FAILURE
                          : op->audit.old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD
                                                  : ACCT_AUDIT_EDIT;

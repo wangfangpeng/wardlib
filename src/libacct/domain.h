@@ -41,6 +41,10 @@ typedef enum {
     ACCT_MIXED,
     ACCT_FAILURES,
     ACCT_HOME_RELEASE,
+    ACCT_USER_LOCK,
+    ACCT_USER_UNLOCK,
+    ACCT_GROUP_CLEAR,
+    ACCT_GROUP_RESTRICT,
     ACCT_SCOPE_END
 } acct_scope;
 typedef enum { ACCT_INSPECT = 1, ACCT_ADMIN, ACCT_DELIVER, ACCT_MIGRATE } acct_role;
@@ -93,7 +97,11 @@ typedef enum {
     ACCT_AUDIT_EDIT,
     ACCT_AUDIT_ADMIN_NO_OLD,
     ACCT_AUDIT_FAILURE,
-    ACCT_AUDIT_HOME_RELEASE
+    ACCT_AUDIT_HOME_RELEASE,
+    ACCT_AUDIT_USER_LOCK,
+    ACCT_AUDIT_USER_UNLOCK,
+    ACCT_AUDIT_GROUP_CLEAR,
+    ACCT_AUDIT_GROUP_RESTRICT
 } acct_audit_kind;
 typedef struct {
     uint64_t epoch, operation;
