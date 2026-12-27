@@ -7,7 +7,39 @@
 #include <string.h>
 #include <unistd.h>
 
-static const char *const names[] = {".archive-home-seal", ".archive-home-seal.copy"};
+const char *ac_sidecar(size_t index, unsigned file)
+{
+#define FILES(base) {base "-seal", base "-seal.copy", base "-result"}
+    static const char *const names[][AC_SIDECARS] = {
+        FILES(".archive-home"),   FILES(".archive-home-1"), FILES(".archive-home-2"),
+        FILES(".archive-home-3"), FILES(".archive-home-4"), FILES(".archive-home-5"),
+        FILES(".archive-home-6"), FILES(".archive-home-7")};
+#undef FILES
+    _Static_assert(sizeof(names) / sizeof(names[0]) == AC_HOME_HISTORY, "bounded evidence paths");
+    return index < AC_HOME_HISTORY && file < AC_SIDECARS ? names[index][file] : NULL;
+}
+
+ac_home_leaf ac_transfer_leaf(ac_transfer transfer, int installed)
+{
+    if (transfer == AC_INSTALL)
+        return installed ? AC_LEAF_HOME : AC_LEAF_STAGE;
+    if (installed)
+        return transfer == AC_MOVE ? AC_LEAF_MOVED : AC_LEAF_RETIRED;
+    return transfer == AC_REMOVE_MOVED ? AC_LEAF_MOVED : AC_LEAF_HOME;
+}
+
+/* Unpublished evidence is not automatically reusable. It may document
+ * an abandoned attempt that still requires independent review. */
+int ac_seal_available(const ac_storage_guard *g, size_t index)
+{
+    struct stat st;
+    if (index >= AC_HOME_HISTORY)
+        return 0;
+    for (unsigned i = 0; i < AC_SIDECARS; i++)
+        if (!fstatat(g->dir.fd, ac_sidecar(index, i), &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+            return 0;
+    return 1;
+}
 static const uint64_t magic = UINT64_C(0x31454d4f48434341);
 
 /* Fixed-width LE header followed by the three counted logical names, then
@@ -110,7 +142,7 @@ static int node(cursor *c, const entry *e, uint64_t parent, int installed)
     size_t length = strlen(e->name);
     const uint64_t values[NODE_WORDS] = {parent,
                                          st->st_ino,
-                                         installed ? (S_IFDIR | 0700) : st->st_mode,
+                                         !parent ? (S_IFDIR | 0700) : st->st_mode,
                                          st->st_uid,
                                          st->st_gid,
                                          st->st_nlink,
@@ -173,17 +205,16 @@ int ac_seal_route(ac_home_parent location, ac_span home)
            !memchr(home.data + n, '/', home.size - n);
 }
 
-static int publish(const ac_storage_guard *g, const cursor *c)
+static int publish(const ac_storage_guard *g, const cursor *c, size_t index)
 {
-    struct stat st;
-    for (size_t i = 0; i < 2; ++i)
-        if (!fstatat(g->dir.fd, names[i], &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
-            return 0;
-    for (size_t i = 0; i < 2; ++i) {
+    if (!ac_seal_available(g, index))
+        return 0;
+    for (unsigned i = 0; i < 2; i++) {
+        const char *name = ac_sidecar(index, i);
         ward_publish_result_t result;
         ward_publish_t options = {.mode = 0600, .group = getegid()};
-        if (ward_fs_atomic_write(g->dir, (ward_leaf_t){names[i], strlen(names[i])}, c->bytes,
-                                 c->pos, options, &result) ||
+        if (ward_fs_atomic_write(g->dir, (ward_leaf_t){name, strlen(name)}, c->bytes, c->pos,
+                                 options, &result) ||
             result.state != WARD_DURABLE || result.cleanup_errno)
             return 0;
     }
@@ -191,15 +222,17 @@ static int publish(const ac_storage_guard *g, const cursor *c)
 }
 
 int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan *plan,
-                  const ac_home_stage_result *result, uint64_t ticket, acct_id id, uint64_t actor)
+                  const ac_home_stage_result *result, uint64_t ticket, acct_id id, uint64_t actor,
+                  ac_transfer transfer)
 {
     const ac_storage_guard *g = ac_archive_guard(d);
     const ac_home_tree *tree = result->evidence;
     const ac_home_stage_plan *stage = &tree->plan;
     ac_record row;
-    if (ac_image_find(candidate, AC_PASSWD, (ac_span){plan->name, plan->name_size}, &row, NULL))
+    if (ac_image_find(transfer >= AC_REMOVE_HOME ? d->current : candidate, AC_PASSWD,
+                      (ac_span){plan->name, plan->name_size}, &row, NULL))
         return 0;
-    const uint64_t header[HEADER] = {magic,
+    const uint64_t header[HEADER] = {magic + (uint64_t)transfer,
                                      0,
                                      id.key.root,
                                      id.key.ns,
@@ -239,31 +272,49 @@ int ac_seal_write(acct_domain *d, const ac_image *candidate, const ac_home_plan 
     int ok = words(&c, header, HEADER) && consume(&c, plan->name, plan->name_size) &&
              consume(&c, plan->home, plan->home_size) && consume(&c, plan->skel, plan->skel_size) &&
              footprint(&c, g, tree, 0) && !ward_store_le(c.bytes, c.pos, 8, 8, c.pos) &&
-             !ac_storage_revalidate(g, AC_STORAGE_A) && publish(g, &c);
+             !ac_storage_revalidate(g, AC_STORAGE_A) && publish(g, &c, acct_releases(d));
     return !ward_free_zero(&storage) && ok;
 }
 
 static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
 {
-    const operation *op = &d->ops[slot];
-    const ac_tx_slot *account = &d->tx.slots[slot];
+    int retired = slot == AC_TX_SLOTS;
+    const ac_release_record *previous = &d->released;
+    const operation prior = {.ticket = previous->ticket, .event = {.epoch = previous->epoch - 1}};
+    const ac_tx_slot saved = {
+        .result = {.id = previous->original.number},
+        .owner = {d->cfg.key, previous->original.request, 0, previous->original.scope}};
+    const operation *op = retired ? &prior : &d->ops[slot];
+    const ac_tx_slot *account = retired ? &saved : &d->tx.slots[slot];
+    s->transfer =
+        retired ? previous->transfer : (ac_transfer)(op->event.changed_tables >> ACCT_HOME_SHIFT);
     const ac_storage_guard *g = ac_archive_guard(d);
     uint64_t h[HEADER];
     for (size_t i = 0; i < HEADER; i++)
         if (ward_load_le(s->data.data, s->size, i * 8, 8, &h[i]))
             return 0;
-    if (h[MAGIC] != magic || h[LENGTH] != s->size || h[ROOT] != d->cfg.key.root ||
-        h[NS] != d->cfg.key.ns || h[DOMAIN] != d->cfg.key.id ||
+    if (h[MAGIC] != magic + (uint64_t)s->transfer || h[LENGTH] != s->size ||
+        h[ROOT] != d->cfg.key.root || h[NS] != d->cfg.key.ns || h[DOMAIN] != d->cfg.key.id ||
         h[OP] != account->result.id.number || h[REQUEST] != account->owner.request ||
-        h[ACTOR] != account->owner.actor || h[SCOPE] != account->owner.scope ||
+        (!retired && h[ACTOR] != account->owner.actor) || h[SCOPE] != account->owner.scope ||
         h[BEFORE] != op->event.epoch - 1 || h[TICKET] != op->ticket ||
-        h[CONFIG] != image->ids.version.config || h[VERSION] != image->ids.version.epoch ||
-        !h[SOURCE] || !h[LOGIN_SOURCE] || h[SYSTEM] > 1 || h[MODE] > 0777 ||
+        h[CONFIG] != image->ids.version.config ||
+        (retired ? h[VERSION] > image->ids.version.epoch
+                 : h[VERSION] != image->ids.version.epoch) ||
+        (!s->transfer && !h[SOURCE]) || !h[LOGIN_SOURCE] || h[SYSTEM] > 1 || h[MODE] > 0777 ||
         (h[MODE] & 07722u) != 0700u || h[LOCATION] >= AC_PARENT_COUNT ||
         h[MAX_ENTRIES] > AC_STAGE_ENTRIES || h[MAX_BYTES] > AC_STAGE_BYTES ||
         h[COUNT] > h[MAX_ENTRIES] || h[BYTES] > h[MAX_BYTES] || h[DEVICE] != (uint64_t)g->device ||
         !h[PARENT] || !h[INODE] || h[PARENT] == h[INODE] || h[NAME_SIZE] > AC_ID_NAME_MAX ||
         h[HOME_SIZE] > AC_LINE_BYTES || h[SKEL_SIZE] > AC_LINE_BYTES)
+        return 0;
+    if (s->transfer &&
+        (h[SOURCE] != (s->index ? acct_released(d, s->index - 1)->ticket : 0) ||
+         (!retired && h[SOURCE] != op->source.previous) || h[LOGIN_SOURCE] != h[CONFIG] ||
+         h[LOCATION] != AC_PARENT_BASE ||
+         (!retired && (h[SERIAL] != op->source.serial || h[ACCOUNT] != op->source.account ||
+                       h[USER_ID] != op->source.uid || h[GROUP_ID] != op->source.gid ||
+                       h[PARENT] != op->source.parent || h[INODE] != op->source.inode))))
         return 0;
     s->offset = (size_t)(8 * HEADER + h[NAME_SIZE] + h[HOME_SIZE] + h[SKEL_SIZE]);
     uint64_t minimum = s->offset + 8 * CHAIN_WORDS * (h[LOCATION] + 1) +
@@ -275,14 +326,30 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_a
     ac_span skel = {home.data + home.size, (size_t)h[SKEL_SIZE]};
     ac_id_snapshot subject;
     ac_record row;
-    if (!ac_seal_route((ac_home_parent)h[LOCATION], home) || !ac_account_path(skel) ||
-        ac_id_read(&image->ids, name, &subject) || subject.target.owner.account != h[ACCOUNT] ||
-        subject.target.owner.serial != h[SERIAL] || subject.target.uid != h[USER_ID] ||
-        ac_image_find(image, AC_PASSWD, name, &row, NULL) || row.number[3] != h[GROUP_ID] ||
-        row.fields[5].size != home.size || memcmp(home.data, row.fields[5].data, home.size))
+    if (!ac_seal_route((ac_home_parent)h[LOCATION], home) || !ac_account_path(skel))
+        return 0;
+    ac_owner owner = {d->cfg.key, h[SERIAL], h[ACCOUNT]};
+    if (s->transfer >= AC_REMOVE_HOME) {
+        if (!owner.account || !owner.serial || owner.serial > image->ids.version.epoch ||
+            owner.account > image->ids.version.issued || home.size != skel.size ||
+            memcmp(home.data, skel.data, home.size) ||
+            ac_id_read(&image->ids, name, &subject) != AC_ID_MISSING)
+            return 0;
+        for (size_t i = 0; i < image->ids.count; i++)
+            if (owner.account == image->ids.rows[i].owner.account &&
+                owner.serial == image->ids.rows[i].owner.serial)
+                return 0;
+    } else if (ac_id_read(&image->ids, name, &subject) ||
+               subject.target.owner.account != h[ACCOUNT] ||
+               subject.target.owner.serial != h[SERIAL] || subject.target.uid != h[USER_ID] ||
+               ac_image_find(image, AC_PASSWD, name, &row, NULL) || row.number[3] != h[GROUP_ID] ||
+               row.fields[5].size != home.size || memcmp(home.data, row.fields[5].data, home.size))
+        return 0;
+    if (retired &&
+        (owner.serial != previous->owner.serial || owner.account != previous->owner.account))
         return 0;
     s->stage = (ac_home_stage_plan){account->result.id,
-                                    subject.target.owner,
+                                    owner,
                                     h[BEFORE],
                                     h[CONFIG],
                                     (unsigned)h[MODE],
@@ -291,21 +358,10 @@ static int decode(const acct_domain *d, size_t slot, const ac_image *image, ac_a
                                     (ac_home_parent)h[LOCATION]};
     /* The HOST monitor allocates a unique ticket for this single binding.
      * It is only a reference. The actual evidence is compared on every use. */
-    s->job = (ac_home_job){account->owner,
-                           account->result.id,
-                           subject.target.owner,
-                           h[BEFORE],
-                           h[CONFIG],
-                           op->ticket,
-                           h[DEVICE],
-                           h[PARENT],
-                           op->ticket,
-                           1,
-                           2,
-                           h[INODE],
-                           op->ticket,
-                           op->ticket,
-                           h[COUNT]};
+    s->job = (ac_home_job){
+        account->owner, account->result.id, owner,      h[BEFORE], h[CONFIG], op->ticket,
+        h[DEVICE],      h[PARENT],          op->ticket, 1,         2,         h[INODE],
+        op->ticket,     op->ticket,         h[COUNT]};
     return 1;
 }
 
@@ -318,10 +374,19 @@ void ac_seal_drop(ac_archive_seal *seal)
 int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_archive_seal *s)
 {
     const ac_storage_guard *g = ac_archive_guard(d);
-    *s = (ac_archive_seal){0};
-    for (size_t i = 0; i < 2; i++) {
+    size_t count = acct_releases(d);
+    if (slot == AC_TX_SLOTS) {
+        if (!count)
+            return 0;
+        --count;
+    }
+    if (count >= AC_HOME_HISTORY)
+        return 0;
+    *s = (ac_archive_seal){.index = count};
+    for (unsigned i = 0; i < 2; i++) {
         ward_blob_t data = {0};
-        ward_leaf_t leaf = {names[i], strlen(names[i])};
+        const char *name = ac_sidecar(count, i);
+        ward_leaf_t leaf = {name, strlen(name)};
         int ok = !ward_fs_read_file(g->dir, leaf, SEAL_LIMIT, &data) &&
                  data.info.st_dev == g->device && (data.info.st_mode & 07777) == 0600 &&
                  data.info.st_nlink == 1;
@@ -341,6 +406,11 @@ int ac_seal_read(const acct_domain *d, size_t slot, const ac_image *image, ac_ar
     return 1;
 }
 
+int ac_seal_previous(const acct_domain *d, ac_archive_seal *seal)
+{
+    return ac_seal_read(d, AC_TX_SLOTS, d->current, seal);
+}
+
 int ac_seal_selected(acct_domain *d, const ac_image *image, uint64_t id, uint64_t epoch)
 {
     if (d->released.epoch && epoch <= d->released.epoch) {
@@ -348,13 +418,13 @@ int ac_seal_selected(acct_domain *d, const ac_image *image, uint64_t id, uint64_
         for (size_t i = 0; i < image->ids.count; i++) {
             const ac_owner *row = &image->ids.rows[i].owner;
             if (owner->serial == row->serial && owner->account == row->account)
-                return 1;
+                return d->released.transfer < AC_REMOVE_HOME;
         }
-        return 0;
+        return d->released.transfer >= AC_REMOVE_HOME;
     }
     for (size_t k = 0; k < AC_TX_SLOTS; k++) {
         const operation *op = &d->ops[k];
-        if (d->released.epoch || d->tx.slots[k].owner.scope == ACCT_HOME_RELEASE ||
+        if (d->tx.slots[k].owner.scope == ACCT_HOME_RELEASE ||
             d->tx.slots[k].result.id.number != id || !(op->event.changed_tables & ACCT_HOME_BIT))
             continue;
         ac_archive_seal seal;
@@ -371,17 +441,18 @@ int ac_seal_validate(const ac_storage_guard *g, const ac_archive_seal *s, int in
                      int *parent)
 {
     ac_home_stage_result view = {0};
-    if (ac_home_tree_capture(g, &s->stage, installed, s->job.parent, s->job.inode, &view))
+    ac_home_leaf leaf = ac_transfer_leaf(s->transfer, installed);
+    if (ac_home_tree_capture(g, &s->stage, leaf, s->job.parent, s->job.inode, &view))
         return 0;
     const ac_home_tree *tree = view.evidence;
     cursor c = {s->data.data, s->offset, s->size, 1};
     int fd = tree->held ? tree->chain[tree->held - 1].fd : g->dir.fd;
     struct stat st;
-    int ok =
-        (tree->nodes[0].original.st_mode & 07777u) == (installed ? s->stage.home_mode : 0700u) &&
-        tree->nodes[0].original.st_ino == s->job.inode && !fstat(fd, &st) &&
-        st.st_ino == s->job.parent && tree->count == s->job.entries &&
-        footprint(&c, g, tree, installed) && c.pos == c.limit;
+    int ok = (tree->nodes[0].original.st_mode & 07777u) ==
+                 (leaf != AC_LEAF_STAGE ? s->stage.home_mode : 0700u) &&
+             tree->nodes[0].original.st_ino == s->job.inode && !fstat(fd, &st) &&
+             st.st_ino == s->job.parent && tree->count == s->job.entries &&
+             footprint(&c, g, tree, installed) && c.pos == c.limit;
     if (ok) {
         *parent = fcntl(fd, F_DUPFD_CLOEXEC, 0);
         ok = *parent >= 0;

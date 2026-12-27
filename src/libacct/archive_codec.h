@@ -11,7 +11,11 @@ enum {
     AC_ROWS * (AC_ID_NAME_MAX + AC_HISTORY_BYTES + 128 + AC_LEDGER_BYTES + 8) +
     AC_BOOK_RECEIPTS * (AC_LEDGER_KEY + 24)
 };
-enum { AC_RELEASE_BYTES = 14 * 8, AC_ARCHIVE_IMAGE_LIMIT = AC_ARCHIVE_LIMIT + AC_RELEASE_BYTES };
+enum {
+    AC_RELEASE_BYTES = 14 * 8,
+    AC_RELEASE_LIMIT = 16 + AC_RELEASE_BYTES * AC_HOME_HISTORY,
+    AC_ARCHIVE_IMAGE_LIMIT = AC_ARCHIVE_LIMIT + AC_RELEASE_LIMIT
+};
 /* Bind the selected generation to its release history. When reading,
  * verify and consume both tails before the unextended v1 payload check. */
 int ac_archive_release_image(const acct_domain *d, uint64_t epoch, unsigned char *data,

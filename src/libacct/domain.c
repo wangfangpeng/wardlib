@@ -125,8 +125,11 @@ static ac_tx_rc record_state(void *p, ac_tx_step step, size_t index, const ac_tx
         if (rc)
             return rc;
     }
-    if (step == AC_TX_PUBLISH && d->releasing)
+    if (step == AC_TX_PUBLISH && d->releasing) {
+        if (d->released.epoch)
+            d->prior[d->retired++] = d->released;
         d->released = *d->releasing;
+    }
     if (step == AC_TX_EPOCH) {
         discard(d->previous, sizeof(*d->previous));
         d->previous = d->current;
@@ -181,13 +184,30 @@ static acct_rc enter(acct_domain *d, acct_role role, acct_execution *now)
     return ACCT_OK;
 }
 
+size_t acct_releases(const acct_domain *d)
+{
+    return d->retired + (d->released.epoch != 0);
+}
+
+const ac_release_record *acct_released(const acct_domain *d, size_t index)
+{
+    return index < d->retired ? &d->prior[index] : &d->released;
+}
+
+const ac_release_record *acct_by_ticket(const acct_domain *d, uint64_t ticket)
+{
+    for (size_t i = 0; i < acct_releases(d); i++)
+        if (acct_released(d, i)->ticket == ticket)
+            return acct_released(d, i);
+    return NULL;
+}
+
 int acct_held(const acct_domain *d)
 {
-    if (d->released.epoch && d->released.epoch <= d->tx.epoch)
-        return 0;
     for (size_t i = 0; i < AC_TX_SLOTS; ++i)
         if (d->tx.slots[i].result.outcome == AC_TX_NEW &&
-            (d->ops[i].event.changed_tables & ACCT_HOME_BIT))
+            (d->ops[i].event.changed_tables & ACCT_HOME_BIT) &&
+            !acct_by_ticket(d, d->ops[i].ticket))
             return 1;
     return 0;
 }
@@ -1017,7 +1037,11 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
     }
     if (ticket) {
         d->ops[k].ticket = ticket;
+        if (p->hook->source)
+            d->ops[k].source = *p->hook->source;
         mask |= ACCT_HOME_BIT;
+        if (p->id.scope != ACCT_HOME_RELEASE)
+            mask |= (unsigned)p->hook->transfer << ACCT_HOME_SHIFT;
     }
     d->ops[k].event = (acct_event){.key = d->cfg.key,
                                    .epoch = tx.epoch + 1,
@@ -1296,7 +1320,7 @@ acct_rc acct_checked_update(acct_domain *d, const acct_view *v, const ac_span *n
 acct_rc acct_commit_release(acct_domain *d, acct_execution *who, ac_release_record *release,
                             const ac_creation_hook *hook, uint64_t until, ac_tx_result *receipt)
 {
-    if (!acct_held(d) || d->released.epoch || !d->archive || !hook)
+    if (!acct_held(d) || acct_releases(d) >= AC_HOME_HISTORY || !d->archive || !hook)
         return ACCT_CONFLICT;
     if (d->tx.epoch == UINT64_MAX)
         return ACCT_LIMIT;

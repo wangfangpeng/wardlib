@@ -1,6 +1,7 @@
 #ifndef WARD_ACCT_ARCHIVE_HOME_FIXTURE_H
 #define WARD_ACCT_ARCHIVE_HOME_FIXTURE_H
 #include "archive_home.h"
+#include "archive_seal.h"
 #include "domain_state.h"
 #include "ward_test.h"
 
@@ -41,7 +42,7 @@ static acct_rc home_deliver(void *ctx, acct_id id)
     return ACCT_OK;
 }
 
-static int home_open(home_case *f, int root, int seed)
+static int home_open_from(home_case *f, int root, const ac_span seed[AC_TABLES])
 {
     *f = (home_case){
         .who = {.grant = 1,
@@ -81,7 +82,7 @@ static int home_open(home_case *f, int root, int seed)
         int item = openat(skel, "item", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
         WARD_CHECK(item >= 0 && write(item, "data", 4) == 4 && !close(item) && !close(skel));
     }
-    WARD_CHECK(!acct_archive_open(&f->cfg, root, seed ? home_seed : NULL, &f->d));
+    WARD_CHECK(!acct_archive_open(&f->cfg, root, seed, &f->d));
     f->profile = (ac_dispatch_profile){.domain = f->d,
                                        .context = f,
                                        .creation = &f->creation,
@@ -89,6 +90,11 @@ static int home_open(home_case *f, int root, int seed)
                                        .edit_mask = (1u << AC_EDIT_BOUND) - 2u,
                                        .deliver = home_deliver};
     return 0;
+}
+
+static int home_open(home_case *f, int root, int seed)
+{
+    return home_open_from(f, root, seed ? home_seed : NULL);
 }
 
 static int home_close(home_case *f)
@@ -155,6 +161,9 @@ static int home_suite(int (*run)(int root))
                                  ".archive-home-result"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
         WARD_CHECK(!unlinkat(dir, names[i], 0) || errno == ENOENT);
+    for (size_t k = 1; k < AC_HOME_HISTORY; k++)
+        for (unsigned file = 0; file < AC_SIDECARS; file++)
+            WARD_CHECK(!unlinkat(dir, ac_sidecar(k, file), 0) || errno == ENOENT);
     WARD_CHECK(!close(dir) && !unlinkat(root, "offline-fixture", AT_REMOVEDIR));
     WARD_CHECK(!close(root) && !rmdir(path));
     return 0;

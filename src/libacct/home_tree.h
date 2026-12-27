@@ -32,7 +32,9 @@ struct ac_home_tree {
     entry nodes[AC_STAGE_ENTRIES + 1]; /* index zero is the root */
 };
 
+typedef enum { AC_LEAF_STAGE, AC_LEAF_HOME, AC_LEAF_MOVED, AC_LEAF_RETIRED } ac_home_leaf;
+const char *ac_home_leaf_name(ac_home_leaf leaf);
 ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,
-                                int installed, uint64_t expected_parent, uint64_t expected_inode,
-                                ac_home_stage_result *out);
+                                ac_home_leaf leaf, uint64_t expected_parent,
+                                uint64_t expected_inode, ac_home_stage_result *out);
 #endif

@@ -22,7 +22,6 @@ typedef struct {
     ac_home_rc status;
 } delivery;
 
-static const char result_name[] = ".archive-home-result";
 enum {
     F_MAGIC,
     F_ROOT,
@@ -73,7 +72,8 @@ static int proof(delivery *a, receipt *r)
 {
     *r = (receipt){0};
     const ac_storage_guard *g = ac_archive_guard(a->d);
-    ward_leaf_t leaf = {result_name, sizeof(result_name) - 1};
+    const char *result_name = ac_sidecar(a->seal.index, AC_SIDECAR_RESULT);
+    ward_leaf_t leaf = {result_name, strlen(result_name)};
     ward_blob_t blob = {0};
     ward_err_t rc = ward_fs_read_file(g->dir, leaf, PROOF_SIZE, &blob);
     if (rc)
@@ -111,7 +111,8 @@ static int publish(delivery *a, ac_home_delivery outcome, uint64_t occupant)
                                                  prior.value.attempt != attempt - 1))
         return 0;
     unsigned char data[PROOF_SIZE];
-    ward_leaf_t leaf = {result_name, sizeof(result_name) - 1};
+    const char *result_name = ac_sidecar(a->seal.index, AC_SIDECAR_RESULT);
+    ward_leaf_t leaf = {result_name, strlen(result_name)};
     ward_publish_t options = {
         .mode = 0600, .group = getegid(), .expected = prior.value.attempt ? &prior.file : NULL};
     ward_publish_result_t result;
@@ -152,7 +153,8 @@ static int layout(delivery *a, ac_home_sample *s, int *pinned)
     if (installed && !ac_seal_validate(g, &a->seal, 1, &fd))
         return 0;
     struct stat st;
-    int other = fstatat(fd, installed ? ".home-stage" : "home", &st, AT_SYMLINK_NOFOLLOW);
+    const char *name = ac_home_leaf_name(ac_transfer_leaf(a->seal.transfer, !installed));
+    int other = fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW);
     if (other ? errno != ENOENT
               : installed || st.st_dev != g->device || st.st_ino == j->inode ||
                     st.st_ino == j->parent || !st.st_ino) {
@@ -267,14 +269,16 @@ static ac_home_io save(void *ctx, const ac_home_sample *expected, const ac_home_
     return persist(ctx, expected, next->attempt, next->completion);
 }
 
-static int install(int fd)
+static int install(int fd, const char *from, const char *to)
 {
 #ifdef __APPLE__
-    return renameatx_np(fd, ".home-stage", fd, "home", RENAME_EXCL);
+    return renameatx_np(fd, from, fd, to, RENAME_EXCL);
 #elif defined(__linux__)
-    return renameat2(fd, ".home-stage", fd, "home", RENAME_NOREPLACE);
+    return renameat2(fd, from, fd, to, RENAME_NOREPLACE);
 #else
     (void)fd;
+    (void)from;
+    (void)to;
     errno = ENOTSUP;
     return -1;
 #endif
@@ -296,12 +300,15 @@ static ac_home_rc attempt(delivery *a, uint64_t failure_only)
                 result = AC_HOME_FAILED;
         } else if (!failure_only) {
             struct stat st;
-            tree = openat(parent, ".home-stage", O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
+            const char *from = ac_home_leaf_name(ac_transfer_leaf(a->seal.transfer, 0));
+            const char *to = ac_home_leaf_name(ac_transfer_leaf(a->seal.transfer, 1));
+            tree = openat(parent, from, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
             if (tree >= 0 && !fstat(tree, &st) && st.st_ino == a->seal.job.inode &&
                 st.st_dev == ac_archive_guard(a->d)->device) {
-                if (!install(parent)) {
-                    if (!fchmod(tree, (mode_t)a->seal.stage.home_mode) && !fsync(tree) &&
-                        !fsync(parent))
+                if (!install(parent, from, to)) {
+                    if ((a->seal.transfer != AC_INSTALL ||
+                         !fchmod(tree, (mode_t)a->seal.stage.home_mode)) &&
+                        !fsync(tree) && !fsync(parent))
                         result = AC_HOME_APPLIED;
                 } else if (errno == EEXIST || errno == ENOTEMPTY) {
                     result = AC_HOME_FAILED;
@@ -366,7 +373,8 @@ static ac_home_rc inspect(delivery *a, const ac_home_store *store)
     n->operation = sample.receipt.id;
     n->restricted = 1;
     n->progress = progress;
-    if (progress == AC_HOME_COMPENSATE && !ac_home_failure_notice(n))
+    if (progress == AC_HOME_COMPENSATE && a->seal.transfer == AC_INSTALL &&
+        !ac_home_failure_notice(n))
         n->progress = AC_HOME_UNRESOLVED;
     return AC_HOME_OK;
 }
@@ -420,8 +428,8 @@ static acct_rc coordinate(acct_domain *d, acct_execution *who, void *ctx)
     const ac_archive_home_access *p = &a->access;
     if (!ac_home_authority(p, a->id, who, a->report ? AC_HOME_FINISH : AC_HOME_INSPECT))
         return ACCT_DENIED;
-    const ac_release_record *r = &d->released;
-    if (r->epoch) {
+    const ac_release_record *r = acct_by_ticket(d, p->ticket);
+    if (r) {
         int first = ac_home_same_id(a->id, r->original);
         if (a->report || (!first && !ac_home_same_id(a->id, r->id)) || p->ticket != r->ticket ||
             acct_refresh(d, who, (acct_deadline){p->issued, p->expires}))

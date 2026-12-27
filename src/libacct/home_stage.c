@@ -568,11 +568,17 @@ ward_err_t ac_home_stage_prepare(const ac_storage_guard *g, const ac_home_stage_
     return WARD_OK;
 }
 
-ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,
-                                int installed, uint64_t expected_parent, uint64_t expected_inode,
-                                ac_home_stage_result *out)
+const char *ac_home_leaf_name(ac_home_leaf leaf)
 {
-    if (!out || !valid(plan))
+    static const char *const names[] = {stage, destination, "moved", ".home-retired"};
+    return (unsigned)leaf <= AC_LEAF_RETIRED ? names[leaf] : NULL;
+}
+
+ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                ac_home_leaf leaf, uint64_t expected_parent,
+                                uint64_t expected_inode, ac_home_stage_result *out)
+{
+    if (!out || !valid(plan) || !ac_home_leaf_name(leaf))
         return WARD_INVALID;
     *out = (ac_home_stage_result){0};
     struct stat parent;
@@ -585,7 +591,7 @@ ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_p
     tree->plan = *plan;
     tree->device = g->device;
     tree->root = parent.st_ino;
-    tree->capture_root = installed ? destination : stage;
+    tree->capture_root = ac_home_leaf_name(leaf);
     out->evidence = tree;
     ward_err_t rc = pin_parents(g, tree, out);
     int fd = stage_parent(g, tree);
@@ -594,7 +600,7 @@ ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_p
                 fstatat(fd, tree->capture_root, &candidate, AT_SYMLINK_NOFOLLOW) ||
                 !S_ISDIR(candidate.st_mode) || candidate.st_dev != tree->device ||
                 candidate.st_ino != expected_inode ||
-                (candidate.st_mode & 07777u) != (installed ? plan->home_mode : 0700u)))
+                (candidate.st_mode & 07777u) != (leaf != AC_LEAF_STAGE ? plan->home_mode : 0700u)))
         rc = WARD_CONCURRENT_MOD;
     if (!rc)
         rc = inspect(tree, 0, fd, 0, CAPTURE, NULL);
@@ -606,6 +612,8 @@ ward_err_t ac_home_tree_capture(const ac_storage_guard *g, const ac_home_stage_p
         ac_home_stage_drop(out);
         return rc;
     }
+    for (size_t i = 0; i <= tree->count; i++)
+        tree->nodes[i].copy = tree->nodes[i].original;
     out->entries = tree->count;
     out->bytes = tree->bytes;
     out->state = AC_STAGE_READY;

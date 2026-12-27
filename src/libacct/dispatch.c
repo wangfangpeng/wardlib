@@ -774,9 +774,10 @@ acct_rc ac_dispatch_checked(const ac_dispatch_profile *profile, const ac_span *a
     ac_cmd_request r;
     ac_cmd_binding binding = {0};
     ac_cmd_list list;
-    acct_rc rc = hook ? ac_cmd_parse_creation(argv, argc, &r, &binding, &list)
-                      : ac_cmd_parse_dispatch(argv, argc, &r, p.creation ? &binding : NULL, &list,
-                                              &out->group_error);
+    acct_rc rc = hook && hook->transfer == AC_INSTALL
+                     ? ac_cmd_parse_creation(argv, argc, &r, &binding, &list)
+                     : ac_cmd_parse_dispatch(argv, argc, &r, p.creation ? &binding : NULL, &list,
+                                             &out->group_error);
     /* The archive requires both raw configuration sources, even for -M. */
     if (!rc && !hook && r.tool == AC_TOOL_USERADD && acct_archive_creation_required(p.domain))
         return ACCT_UNSUPPORTED;

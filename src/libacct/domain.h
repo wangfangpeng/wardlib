@@ -75,11 +75,16 @@ typedef struct {
     size_t accounts, group_rows;
 } acct_summary;
 
-enum { ACCT_FAILURE_BIT = 1u << (AC_TABLES + 1), ACCT_HOME_BIT = 1u << (AC_TABLES + 2) };
+enum {
+    ACCT_FAILURE_BIT = 1u << (AC_TABLES + 1),
+    ACCT_HOME_BIT = 1u << (AC_TABLES + 2),
+    ACCT_HOME_SHIFT = AC_TABLES + 3
+};
 typedef struct {
     ac_domain key;
     uint64_t epoch, operation, recipient;
-    unsigned changed_tables; /* table bits 0..3, history bit 4, failure bit 5, home bit 6 */
+    unsigned changed_tables; /* table bits 0..3, history bit 4, failure bit 5, home bit 6, transfer
+                                bits 7..8 */
     size_t changes;
 } acct_event;
 

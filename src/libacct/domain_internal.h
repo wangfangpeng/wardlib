@@ -3,6 +3,14 @@
 
 #include "dispatch.h"
 
+typedef enum { AC_INSTALL, AC_MOVE, AC_REMOVE_HOME, AC_REMOVE_MOVED } ac_transfer;
+
+/* Transfer source retained in the journal, including the deletion
+ * tombstone. No current account or directory name can substitute for it. */
+typedef struct {
+    uint64_t previous, serial, account, parent, inode, uid, gid;
+} ac_transfer_source;
+
 /* Trusted HOST creation participant. Called on the resolved account
  * candidate, under the domain lock, before any account decision. */
 typedef struct {
@@ -10,6 +18,8 @@ typedef struct {
     acct_rc (*prepare)(void *context, acct_domain *d, const acct_execution *who, acct_id id,
                        const ac_image *candidate, uint64_t *ticket);
     int (*verify)(void *context, acct_domain *d);
+    ac_transfer transfer;
+    const ac_transfer_source *source;
 } ac_creation_hook;
 acct_rc acct_apply_checked(acct_domain *d, acct_plan **plan, ac_tx_result *out,
                            const ac_creation_hook *hook);

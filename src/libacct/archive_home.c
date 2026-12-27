@@ -51,8 +51,11 @@ static acct_rc preflight(acct_domain *d, acct_execution *who, void *ctx)
         return ACCT_OK;
     /* This fixture has exactly one physical slot. Retirement and reuse
      * require a new, independently authenticated binding. */
-    if (d->released.epoch)
+    if (acct_releases(d) >= AC_HOME_HISTORY ||
+        (d->released.epoch && d->released.transfer < AC_REMOVE_HOME))
         return ACCT_LIMIT;
+    if (acct_by_ticket(d, s->ticket))
+        return ACCT_CONFLICT;
     if (!s->ticket || !matches(s->home, c->plan.home, c->plan.home_size) ||
         !matches(s->skel, c->plan.skel, c->plan.skel_size))
         return ACCT_DENIED;
@@ -61,19 +64,6 @@ static acct_rc preflight(acct_domain *d, acct_execution *who, void *ctx)
         (c->plan.mode & 07722u) != 0700u)
         return ACCT_UNSUPPORTED;
     return ACCT_OK;
-}
-
-/* A previous orphan is never reused, even when the logical destination
- * happens to match. Only the trusted fixture owner can retire residue. */
-static int available(const ac_storage_guard *g)
-{
-    const char *const files[] = {".archive-home-seal", ".archive-home-seal.copy",
-                                 ".archive-home-result"};
-    struct stat st;
-    for (size_t i = 0; i < sizeof(files) / sizeof(*files); i++)
-        if (!fstatat(g->dir.fd, files[i], &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
-            return 0;
-    return 1;
 }
 
 static acct_rc prepare(void *ctx, acct_domain *d, const acct_execution *who, acct_id id,
@@ -95,7 +85,7 @@ static acct_rc prepare(void *ctx, acct_domain *d, const acct_execution *who, acc
         id.number,    subject.target.owner, c->epoch,     subject.version.config,
         c->plan.mode, s->max_entries,       s->max_bytes, s->parent};
     const ac_storage_guard *g = ac_archive_guard(d);
-    if (!available(g)) {
+    if (!ac_seal_available(g, acct_releases(d))) {
         c->out->cause = AC_STAGE_RESIDUE;
         return ACCT_CONFLICT;
     }
@@ -104,7 +94,7 @@ static acct_rc prepare(void *ctx, acct_domain *d, const acct_execution *who, acc
     c->out->parent_level = c->tree.parent_level;
     if (rc)
         return rc == WARD_TOO_LARGE ? ACCT_LIMIT : ACCT_CONFLICT;
-    if (!ac_seal_write(d, candidate, &c->plan, &c->tree, s->ticket, id, who->grant))
+    if (!ac_seal_write(d, candidate, &c->plan, &c->tree, s->ticket, id, who->grant, AC_INSTALL))
         return ACCT_CONFLICT;
     *ticket = s->ticket;
     return ACCT_OK;
@@ -139,7 +129,7 @@ acct_rc ac_archive_useradd(const ac_dispatch_profile *profile, const ac_archive_
     if (!rc) {
         ac_dispatch_profile pinned = *profile;
         pinned.creation = &c->policy;
-        const ac_creation_hook participant = {c, prepare, verify};
+        const ac_creation_hook participant = {c, prepare, verify, AC_INSTALL, NULL};
         rc = ac_dispatch_checked(&pinned, argv, argc, request, until, &out->edit, &participant);
         if (out->edit.receipt.outcome == AC_TX_OLD &&
             (out->cause == AC_STAGE_OCCUPIED || out->cause == AC_STAGE_MISSING ||

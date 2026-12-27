@@ -240,6 +240,31 @@ def without_comments(data):
     return tokens.sub(lambda m: m[1] or (" " + "\n" * m[0].count("\n")), data)
 
 
+def probe_argv(args):
+    check(args and all(re.fullmatch(r"[a-zA-Z0-9_@=./+-]+", item) for item in args),
+          "review argv before generating HOST inputs")
+    return ", ".join(map(json.dumps, args))
+
+
+def paired_probes(data):
+    """Bind argv and observed status, independently of the candidate result."""
+    lines = []
+    for row in data:
+        args = row["command"].split()
+        columns = [json.dumps(row[k]) for k in ("case_id", "probe", "stdin", "outer", "target", "home")]
+        columns += [row[k] for k in ("exit", "stdout_bytes", "stderr_bytes")]
+        lines.append(f'PROBE({", ".join(columns)}, {probe_argv(args)})\n')
+    return "".join(lines).encode("ascii")
+
+
+def lifecycle_inputs(records):
+    lines = []
+    for row in records:
+        args = probe_argv(row["command"].split())
+        lines.append(f'LIFECYCLE("{row["sample"]}", "{row["preset"]}", {row["exit"]}, {args})\n')
+    return "".join(lines).encode("ascii")
+
+
 def check_option_observations(rows):
     """The original executable's output is evidence, never a HOST pass."""
     path = Path(__file__).with_name("option_observations.tsv")
@@ -274,6 +299,8 @@ def check_option_observations(rows):
             check(sample["target"] == "-", f"unexpected inner mutation at {case}")
     check(all(s["exit"] != "0" and s["outer"] == s["target"] == "-"
               for s in observations if s["probe"] == "alternate"), "alternate effects")
+    check(paired_probes(observations) == path.with_suffix(".inc").read_bytes(),
+          "review measured argument replay")
     return observed
 
 
@@ -286,6 +313,8 @@ def check_home_lifecycle():
     records = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t", strict=True))
     check([s["sample"] for s in records] == [f"{tool}{n:02}" for tool, size in
           (("mv", 12), ("rm", 6)) for n in range(1, size + 1)], "home lifecycle IDs")
+    check(lifecycle_inputs(records) == path.with_suffix(".inc").read_bytes(),
+          "review lifecycle arguments")
     for row in records:
         key = row["sample"]
         move = key.startswith("mv")
@@ -613,7 +642,14 @@ def check_home_route(rows, observed):
     required(source("archive_codec.c"), "ACCT_HOME_BIT", "U64(op->ticket)")
     replay = without_comments(Path(__file__).with_name("archive_home_vectors.c").read_text(encoding="utf-8"))
     required(replay, '#include "home_vectors.inc"', "ac_archive_useradd(", "home_step(", "home_inspect(")
-    for key in ("useradd.12", "useradd.15"):
+    required(source("archive_lifecycle.c"), "ac_archive_lifecycle(")
+    vectors = without_comments(Path(__file__).with_name("archive_lifecycle_vectors.c").read_text(encoding="utf-8"))
+    required(vectors, '#include "home_lifecycle.inc"', '#include "option_probes.h"',
+             "ac_archive_lifecycle(", "ac_archive_useradd(", "home_step(", "home_release(",
+             "useradd.12", "useradd.15", "userdel.03", "usermod.11")
+    required(Path(__file__).with_name("option_probes.h").read_text(encoding="utf-8"),
+             '#include "option_observations.inc"')
+    for key in ("useradd.12", "useradd.15", "userdel.03", "usermod.11"):
         item = next(r for r in rows if r["case_id"] == key)
         check(item["status"] == "NOT_MAPPED" and key in observed, f"duplicate route {key}")
         item["status"] = "HOST_HOME"
@@ -1092,15 +1128,35 @@ def audit(check_review=True):
     return rows
 
 
+def selected_probes(rows):
+    """List original observations beside reviewed routing, never infer parity."""
+    headings = ("case_id", "form", "status", "primary_exit", "alternate_exit", "primary_changes",
+                "primary_home")
+    print("\t".join(headings))
+    with Path(__file__).with_name("option_observations.tsv").open(encoding="ascii", newline="") as f:
+        records = {(r["case_id"], r["probe"]): r for r in csv.DictReader(f, delimiter="\t")}
+    for row in rows:
+        key = row["case_id"]
+        if (key, "primary") in records:
+            a, b = records[key, "primary"], records[key, "alternate"]
+            changes = f'target={a["target"]}' if a["target"] != "-" else a["outer"]
+            print("\t".join((key, row["form"], row["status"], a["exit"], b["exit"], changes,
+                             a["home"])))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--list", action="store_true", help="show each catalog ID and its status")
+    group.add_argument("--probes", action="store_true", help="show routing and original exits for 52 IDs")
     group.add_argument("--table", action="store_true", help="print the review table")
     args = parser.parse_args()
     rows = audit(check_review=not args.table)
     if args.table:
         print(table(rows))
+        return
+    if args.probes:
+        selected_probes(rows)
         return
     if args.list:
         print("case_id\tcommand\tstatus\tform\tcondition")

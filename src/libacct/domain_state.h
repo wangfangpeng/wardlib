@@ -12,16 +12,18 @@ typedef struct {
     acct_event event;
     acct_audit_record audit;
     uint64_t ticket, attempt, completion; /* home reference in the account decision */
+    ac_transfer_source source;
     int prepared, unchanged;
 } operation;
 
-/* One private physical binding per synthetic fixture. The retained
- * confirmation survives both ordinary transaction slots. */
+/* Retained confirmations survive ordinary slot recycling. */
+enum { AC_HOME_HISTORY = 8 };
 typedef struct {
     acct_id original, id;
     ac_owner owner;
     uint64_t ticket, completion, epoch;
     uint64_t actor, session, service;
+    ac_transfer transfer;
 } ac_release_record;
 
 struct acct_domain {
@@ -36,6 +38,8 @@ struct acct_domain {
     const acct_execution *issuing;
     const ac_creation_hook *creation;
     ac_release_record released;
+    ac_release_record prior[AC_HOME_HISTORY - 1];
+    size_t retired;
     const ac_release_record *releasing;
     size_t unchanged_slot; /* 1-based, valid only during group cancellation */
     struct acct_archive *archive;
@@ -52,6 +56,9 @@ typedef acct_rc (*acct_maintenance)(acct_domain *d, acct_execution *who, void *c
 acct_rc acct_locked(acct_domain *d, void *context, acct_maintenance run);
 acct_rc acct_refresh(acct_domain *d, acct_execution *who, acct_deadline limits);
 int acct_held(const acct_domain *d);
+size_t acct_releases(const acct_domain *d);
+const ac_release_record *acct_released(const acct_domain *d, size_t index);
+const ac_release_record *acct_by_ticket(const acct_domain *d, uint64_t ticket);
 acct_rc acct_commit_release(acct_domain *d, acct_execution *who, ac_release_record *release,
                             const ac_creation_hook *hook, uint64_t until, ac_tx_result *receipt);
 
