@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import json
 import re
 from collections import Counter
 from pathlib import Path
@@ -359,20 +360,67 @@ def check_home_overrides():
     records = list(csv.DictReader(text.splitlines(), delimiter="\t", strict=True))
     check([r["sample"] for r in records] == [f"c{i:02}" for i in range(1, 17)],
           "incomplete duplicate-setting observations")
+    path = Path(__file__).with_name("home_override_vectors.inc")
+    vectors = path.read_bytes().splitlines(keepends=True)
+    check(len(vectors) == len(records), "review duplicate-setting vector count")
     repeated = set()
-    for r in records:
+    for r, vector in zip(records, vectors):
         check(r["exit"] == r["stdout_bytes"] == r["stderr_bytes"] == "0",
               f"unexpected duplicate-setting diagnostic {r['sample']}")
-        for source in ("useradd", "login_defs"):
-            initial = {p.split("=")[0] for p in r["initial_" + source].split(";")}
-            if r["append_" + source] == "-":
-                continue
-            for item in r["append_" + source].split(";"):
-                key = item.split("=")[0]
-                check(key in initial, "expected repeat within a single source")
+        # The TSV normalizes both formats to KEY=value. Keep order and every
+        # occurrence so the parser gets the original one-based line numbers.
+        fields = [r["sample"]]
+        for name, separator in (("login_defs", " "), ("useradd", "=")):
+            initial = r["initial_" + name].split(";")
+            extra = r["append_" + name]
+            appended = [] if extra == "-" else extra.split(";")
+            initial_keys = {item.partition("=")[0] for item in initial}
+            for item in appended:
+                key = item.partition("=")[0]
+                check(key in initial_keys, "expected repeat within a single source")
                 repeated.add(key)
+            fields.append("".join(item.replace("=", separator, 1) + "\n"
+                                  for item in initial + appended))
+        check(r["command"].startswith("./tools/useradd "), "review useradd command prefix")
+        fields.extend(r["command"].removeprefix("./tools/").split(" "))
+        expected = "HOME_OVERRIDE(" + ", ".join(map(json.dumps, fields)) + ")\n"
+        check(vector == expected.encode("ascii"), f"review duplicate-setting inputs {r['sample']}")
     check(repeated == {"SKEL", "HOME", "HOME_MODE", "UMASK", "CREATE_HOME"},
           "review duplicate-setting scope")
+
+
+def check_home_parents():
+    """Bind the parent-directory captures to logical plans, including b11's failed mkdir."""
+    data = Path(__file__).with_name("home_parents.tsv").read_bytes()
+    digest = "f7bb9f2455a44c905eef55913ef1c229391c16c872aa8193d3305919c2a57aeb"
+    check(hashlib.sha256(data).hexdigest() == digest, "review parent-directory captures")
+    rows = list(csv.DictReader(data.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    path = Path(__file__).with_name("home_parent_vectors.inc")
+    vectors = path.read_bytes().splitlines(keepends=True)
+    check(len(vectors) == len(rows) == 24, "parent-directory vector count")
+    for i, (r, vector) in enumerate(zip(rows, vectors), 1):
+        case = f"b{i:02}"
+        home = r["account_home"]
+        check(r["sample"] == case and r["command"].startswith("./tools/useradd ") and
+              home.startswith("/home/") and (i < 15 or home == "/home/other"),
+              f"parent-directory account path {case}")
+        check(r["exit"] == ("12" if i == 11 else "0") and r["stdout_bytes"] == "0" and
+              r["stderr_bytes"] == ("55" if i == 11 else "0"), f"parent-directory output {case}")
+        # The account field is observable even when a regular file blocks the parent.
+        create = i not in (8, 9, 10, 12, 17, 18, 19, 20)
+        mode = (int(r["home_mode"], 8) if r["home_mode"] != "-" else 0o777 & ~int(r["umask"], 8))
+        skel = "/etc/alt" if i in (13, 24) else "/etc/skel"
+        nodes = r["nodes_path_type_uid_gid_mode"].split(";")
+        check((f"{home[6:]}:d:1001:1000:{mode:04o}" in nodes) == (create and i != 11),
+              f"parent-directory creation {case}")
+        check(("projects:f:0:0:0644" in nodes) == (r["preset"] == "file"),
+              f"parent file changed {case}")
+        fields = [r[k] for k in ("sample", "create_home", "umask", "home_mode", "preset")]
+        argv = r["command"].removeprefix("./tools/").split(" ")
+        args = [*map(json.dumps, fields), "OK", f"{mode:04o}" if create else "0",
+                *map(json.dumps, [home, skel if create else "", *argv])]
+        expected = "HOME_CASE(" + ", ".join(args) + ")\n"
+        check(vector == expected.encode("ascii"), f"review parent-directory plan {case}")
 
 
 def table(rows):
@@ -404,6 +452,7 @@ def audit(check_review=True):
     check_group_paths(rows)
     check_home_observations(rows)
     check_home_overrides()
+    check_home_parents()
     # Confirm the named paths exist. C tests own runtime and authorization assertions.
     required(source("dispatch.c"), "AC_CMD_LIST_AGE", "AC_CMD_CHECK_USERS", "AC_CMD_CHECK_GROUPS",
              "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",

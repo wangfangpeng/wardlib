@@ -22,6 +22,7 @@ typedef struct {
 typedef struct ac_home_hold ac_home_hold;
 typedef struct {
     ac_home_stage_state state;
+    ac_home_stage_cause cause; /* Preparation only. Independent of review state. */
     ac_home_hold *hold;
 } ac_home_gate;
 

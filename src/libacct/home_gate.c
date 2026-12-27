@@ -90,6 +90,7 @@ ward_err_t ac_home_gate_prepare(ac_journal *j, const ac_home_route *route, const
     h->plan = *live;
     ward_err_t rc = ac_home_stage_prepare(&j->guard, &h->stage, &h->tree);
     out->state = h->tree.state;
+    out->cause = h->tree.cause;
     if (rc) {
         ac_home_gate discarded = {.hold = h};
         ac_home_gate_drop(&discarded);

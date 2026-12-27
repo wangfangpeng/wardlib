@@ -82,6 +82,7 @@ static int ready(const ac_storage_guard *g, const ac_home_stage_plan *p, size_t 
 {
     WARD_CHECK(ac_home_stage_prepare(g, p, result) == WARD_OK);
     WARD_CHECK(result->state == AC_STAGE_READY && result->evidence);
+    WARD_CHECK(result->cause == AC_STAGE_UNCLASSIFIED);
     WARD_CHECK(result->entries == entries && result->bytes == bytes);
     int fd = openat(g->dir.fd, stage, directory);
     WARD_CHECK(!check_folder(fd, 0700) && !close(fd));
@@ -92,22 +93,30 @@ static int ready(const ac_storage_guard *g, const ac_home_stage_plan *p, size_t 
 }
 
 /* All these failures must precede creation. */
-static int rejected(const ac_storage_guard *g, const ac_home_stage_plan *p, ward_err_t expected)
+static int rejected_for(const ac_storage_guard *g, const ac_home_stage_plan *p, ward_err_t expected,
+                        ac_home_stage_cause cause)
 {
-    ac_home_stage_result out = {0};
+    ac_home_stage_result out = {.cause = AC_STAGE_RESIDUE};
     ward_err_t status = ac_home_stage_prepare(g, p, &out);
-    WARD_CHECK(status == expected);
+    WARD_CHECK(status == expected && out.cause == cause);
     WARD_CHECK(out.state == AC_STAGE_NONE && !out.evidence);
     WARD_CHECK(absent(g->dir.fd, stage));
     ac_home_stage_drop(&out);
+    WARD_CHECK(out.cause == AC_STAGE_UNCLASSIFIED);
     return 0;
+}
+
+static int rejected(const ac_storage_guard *g, const ac_home_stage_plan *p, ward_err_t expected)
+{
+    return rejected_for(g, p, expected, AC_STAGE_UNCLASSIFIED);
 }
 
 static int inputs(const ac_storage_guard *g)
 {
-    ac_home_stage_result out = {0};
+    ac_home_stage_result out = {.cause = AC_STAGE_OCCUPIED};
     WARD_CHECK(ac_home_stage_prepare(NULL, &plan, &out) != WARD_OK);
     WARD_CHECK(!out.evidence && out.state == AC_STAGE_NONE);
+    WARD_CHECK(out.cause == AC_STAGE_UNCLASSIFIED);
     WARD_CHECK(!rejected(g, NULL, WARD_INVALID));
     WARD_CHECK(ac_home_stage_prepare(g, &plan, NULL) == WARD_INVALID);
     WARD_CHECK(ac_home_stage_verify(g, &plan, NULL) != WARD_OK);
@@ -186,10 +195,10 @@ static int occupied(const ac_storage_guard *g)
 {
     int parent = g->dir.fd;
     WARD_CHECK(!folder(parent, "home", 0700));
-    WARD_CHECK(!rejected(g, &plan, WARD_BUSY));
+    WARD_CHECK(!rejected_for(g, &plan, WARD_BUSY, AC_STAGE_OCCUPIED));
     WARD_CHECK(!unlinkat(parent, "home", AT_REMOVEDIR));
     WARD_CHECK(!leaf(parent, "home", 0600, binary, sizeof(binary)));
-    WARD_CHECK(!rejected(g, &plan, WARD_BUSY));
+    WARD_CHECK(!rejected_for(g, &plan, WARD_BUSY, AC_STAGE_OCCUPIED));
     WARD_CHECK(!check_leaf(parent, "home", 0600, binary, sizeof(binary)));
     WARD_CHECK(!unlinkat(parent, "home", 0));
     /* Treat the name itself as occupied, including when the link dangles.
@@ -198,7 +207,7 @@ static int occupied(const ac_storage_guard *g)
     for (int exists = 0; exists <= 1; ++exists) {
         if (exists)
             WARD_CHECK(!folder(parent, "prior", 0700));
-        WARD_CHECK(!rejected(g, &plan, WARD_BUSY));
+        WARD_CHECK(!rejected_for(g, &plan, WARD_BUSY, AC_STAGE_OCCUPIED));
         char target[6] = {0};
         WARD_CHECK(readlinkat(parent, "home", target, sizeof(target)) == 5 &&
                    !memcmp(target, "prior", 5));
@@ -215,6 +224,7 @@ static int occupied(const ac_storage_guard *g)
     WARD_CHECK(!ready(g, &empty, 0, 0, &out));
     WARD_CHECK(!folder(parent, "home", 0700));
     WARD_CHECK(ac_home_stage_verify(g, &empty, &out) != WARD_OK);
+    WARD_CHECK(out.cause == AC_STAGE_UNCLASSIFIED);
     ac_home_stage_drop(&out);
     /* Evidence release must neither claim delivery nor remove the stage. */
     int fd = openat(parent, stage, directory);
@@ -223,7 +233,9 @@ static int occupied(const ac_storage_guard *g)
         ac_home_stage_result retry = {0};
         WARD_CHECK(ac_home_stage_prepare(g, &plan, &retry) == WARD_BUSY);
         WARD_CHECK(retry.state == AC_STAGE_REVIEW && !retry.evidence);
+        WARD_CHECK(retry.cause == AC_STAGE_RESIDUE);
         WARD_CHECK(ac_home_stage_verify(g, &plan, &retry) != WARD_OK);
+        WARD_CHECK(retry.cause == AC_STAGE_RESIDUE);
         WARD_CHECK(!check_leaf(fd, "leftover", 0600, binary, sizeof(binary)));
         ac_home_stage_drop(&retry);
         if (!pass)
@@ -523,7 +535,7 @@ int main(void)
     WARD_CHECK(root >= 0 && !folder(root, "offline-fixture", 0700));
     ac_storage_guard g;
     WARD_CHECK(ac_storage_acquire(root, 1u << AC_STORAGE_A, &g) == WARD_OK);
-    WARD_CHECK(!rejected(&g, &plan, WARD_NOENT));
+    WARD_CHECK(!rejected_for(&g, &plan, WARD_NOENT, AC_STAGE_MISSING));
     WARD_CHECK(!leaf(g.dir.fd, "skel", 0600, NULL, 0));
     WARD_CHECK(!rejected(&g, &plan, WARD_TRUST) && !unlinkat(g.dir.fd, "skel", 0));
     WARD_CHECK(!symlinkat(".", g.dir.fd, "skel"));

@@ -30,11 +30,12 @@ static int absent(int dir, const char *name)
 
 static int resolve(ac_home_plan *out, int create)
 {
-    ac_defaults login;
-    WARD_CHECK(!ac_defaults_parse(S("HOME_MODE 0700"), 8, &login, NULL));
-    ac_user_source src = {.source = 7, .login = &login, .mail_default = AC_UD_MAIL_NO};
+    ac_home_config config = {.user_source = 7,
+                             .login_source = 8,
+                             .login = S("HOME_MODE 0700"),
+                             .mail_default = AC_UD_MAIL_NO};
     const ac_span args[] = {S("useradd"), create ? S("-m") : S("-M"), S("sample")};
-    return ac_home_resolve(&src, args, COUNT(args), out) != ACCT_OK;
+    return ac_home_preflight(&config, args, COUNT(args), out, NULL) != ACCT_OK;
 }
 
 static int start(fixture *f, int populated)
@@ -94,12 +95,14 @@ static int ready(fixture *f)
 }
 
 /* No rejected projection may implicitly cancel or consume the reservation. */
-static int refused(fixture *f, const ac_home_route *route, ward_err_t expected)
+static int refused(fixture *f, const ac_home_route *route, ward_err_t expected,
+                   ac_home_stage_cause cause)
 {
-    ac_home_gate gate = {0};
+    ac_home_gate gate = {.cause = AC_STAGE_RESIDUE};
     ward_err_t rc = ac_home_gate_prepare(&f->journal, route, &live, &gate);
     WARD_CHECK(rc && (!expected || rc == expected));
     WARD_CHECK(!gate.hold && gate.state == AC_STAGE_NONE && absent(f->dir, stage));
+    WARD_CHECK(gate.cause == cause);
     ac_tx_result r;
     WARD_CHECK(!ac_tx_lookup(&f->journal.store, f->route.owner, f->route.stage.operation, &r));
     WARD_CHECK(r.outcome == AC_TX_RESERVED);
@@ -111,17 +114,23 @@ static int bindings(void)
     fixture f;
     WARD_CHECK(!start(&f, 0));
     WARD_CHECK(!mkdirat(f.dir, "home", 0700));
-    WARD_CHECK(!refused(&f, &f.route, WARD_BUSY));
+    WARD_CHECK(!refused(&f, &f.route, WARD_BUSY, AC_STAGE_OCCUPIED));
     WARD_CHECK(!unlinkat(f.dir, "home", AT_REMOVEDIR) && !unlinkat(f.dir, "skel", AT_REMOVEDIR));
-    WARD_CHECK(!refused(&f, &f.route, WARD_NOENT));
+    WARD_CHECK(!refused(&f, &f.route, WARD_NOENT, AC_STAGE_MISSING));
     WARD_CHECK(!mkdirat(f.dir, "skel", 0700));
+    WARD_CHECK(!mkdirat(f.dir, stage, 0700));
+    ac_home_gate prior = {0};
+    WARD_CHECK(ac_home_gate_prepare(&f.journal, &f.route, &live, &prior) == WARD_BUSY);
+    WARD_CHECK(!prior.hold && prior.state == AC_STAGE_REVIEW && prior.cause == AC_STAGE_RESIDUE);
+    ac_home_gate_drop(&prior);
+    WARD_CHECK(!prior.cause && !unlinkat(f.dir, stage, AT_REMOVEDIR));
     ac_home_route r;
 #define REJECT(change)                                                                             \
     do {                                                                                           \
         r = f.route;                                                                               \
         live = authorized;                                                                         \
         change;                                                                                    \
-        WARD_CHECK(!refused(&f, &r, WARD_OK));                                                     \
+        WARD_CHECK(!refused(&f, &r, WARD_OK, AC_STAGE_UNCLASSIFIED));                              \
     } while (0)
     REJECT(r.plan = NULL);
     REJECT(r.plan = &live; live.system = -1);
@@ -163,7 +172,7 @@ static int bindings(void)
     WARD_CHECK(!resolve(&authorized, 0) && !resolve(&live, 0));
     r = f.route;
     r.stage.home_mode = authorized.mode;
-    WARD_CHECK(!refused(&f, &r, WARD_OK));
+    WARD_CHECK(!refused(&f, &r, WARD_OK, AC_STAGE_UNCLASSIFIED));
     WARD_CHECK(!resolve(&authorized, 1) && !resolve(&live, 1));
     ac_home_gate invalid = {0};
     WARD_CHECK(ac_home_gate_prepare(NULL, &f.route, &live, &invalid) == WARD_INVALID &&

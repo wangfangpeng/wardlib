@@ -34,6 +34,8 @@
 
 ### useradd 家目录对照
 
+先查建号参数，分别核实 `-b` 和 `-d` 的路径语法。两者同现时仅使用 `-d`，不再拼接账号名。`useradd -D` 的基目录编辑规则保持独立。`-b`、配置 HOME 或显式 `-d` 选定路径后，只有在请求创建时才涉及父目录准备。原版在缺少上级目录时会主动补建。按 [AH-05 方案 A](../../architecture_decisions.md)，父目录由部署预建。创建前逐级核验，缺失、非目录或不可信链接均退出 12，不建号，不修改父路径。对照 b01～05、b07、b13 的补建行为及 b11 的账号表副作用，见[差异登记](../../development/compatibility.md)。
+
 按 [AH-04 方案 A](../../architecture_decisions.md)，建号时先校验两个配置来源。HOME、SKEL 在 useradd 默认文件中重复，或 CREATE_HOME、UMASK、HOME_MODE 在 login.defs 中重复，均须报告来源、键和两个行号并停止。相同值、显式覆盖或不创建目录也适用。原版接受的 [c01～16](../../../tests/acct/home_overrides.tsv) 逐项登记为迁移差异。配置整理后独立检查目录和模板。
 
 [AH-01、AH-02 均选 A](../../architecture_decisions.md)。要求创建时，遇目标存在或模板缺失，提交前拒绝，退出 12，账号和目标保持原状。与[原版观测](../../development/reviews/acct-home.md)比较，h14、h15、h24～26 核对占用，h12、h21、h22 核对模板缺失。h13 原版采用末项，HOST 在读取配置时已因重复 SKEL 拒绝，单列 AH-04。h26 退出码相同但原版写入了账号行，仍是差异。h23 的模板存在且为空，允许准备。其余场景按 [AH-03](../../development/compatibility.md) 实测。按操作号区分拒绝、已提交待补偿和未知，不得直接依据退出码重发请求。

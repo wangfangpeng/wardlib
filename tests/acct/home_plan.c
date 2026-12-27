@@ -22,6 +22,10 @@ typedef struct {
 static const sample cases[] = {
 #include "home_vectors.inc"
 };
+static const sample parents[] = {
+#include "home_parent_vectors.inc"
+};
+_Static_assert(COUNT(parents) == 24, "frozen parent cases");
 #undef HOME_CASE
 _Static_assert(COUNT(cases) == 30, "frozen useradd command count");
 
@@ -53,25 +57,37 @@ static int matches(const char *name, const char *home, const char *skel)
            plan.create == (*skel != 0);
 }
 
-static int observations(void)
+static int observations(const sample *rows, size_t count, const ac_scratch *index)
 {
-    for (size_t i = 0; i < COUNT(cases); ++i) {
-        const sample *s = &cases[i];
-        WARD_CHECK(!i || strcmp(cases[i - 1].id, s->id) < 0);
-        char file[96];
+    for (size_t i = 0; i < count; ++i) {
+        const sample *s = &rows[i];
+        WARD_CHECK(!i || strcmp(rows[i - 1].id, s->id) < 0);
+        char file[160];
         int set = strcmp(s->mode, "-") != 0;
-        int n = snprintf(file, sizeof(file), "CREATE_HOME %s\nUMASK %s\n%s%s\n", s->create_home,
-                         s->mask, set ? "HOME_MODE " : "", set ? s->mode : "");
+        int n = snprintf(file, sizeof(file),
+                         "UID_MIN 1000\nUID_MAX 1010\nGID_MIN 1000\nGID_MAX 1010\n"
+                         "CREATE_HOME %s\nUMASK %s\n%s%s%s",
+                         s->create_home, s->mask, set ? "HOME_MODE " : "", set ? s->mode : "",
+                         set ? "\n" : "");
         WARD_CHECK(n > 0 && (size_t)n < sizeof(file));
         ac_defaults login;
         WARD_CHECK(!ac_defaults_parse((ac_span){file, (size_t)n}, i + 1, &login, NULL));
-        ac_user_source src = {.source = i + 51, .login = &login, .mail_default = AC_UD_MAIL_NO};
-        if (!strcmp(s->preset, "missing"))
-            src.file = S("SKEL=/etc/skel\nSKEL=/etc/absent\n");
-        else if (!strcmp(s->preset, "configured"))
-            src.file = S("SKEL=/etc/absent\n");
-        else if (strcmp(s->preset, "implicit"))
-            src.file = S("SKEL=/etc/skel\n");
+        char user[160];
+        int size = snprintf(user, sizeof(user),
+                            "HOME=%s\nSHELL=/bin/sh\nGROUP=1000\n%sCREATE_MAIL_SPOOL=no\n%s",
+                            !strcmp(s->preset, "base") ? "/home/projects" : "/home",
+                            !strcmp(s->preset, "implicit")     ? ""
+                            : !strcmp(s->preset, "configured") ? "SKEL=/etc/absent\n"
+                                                               : "SKEL=/etc/skel\n",
+                            !strcmp(s->preset, "missing") ? "SKEL=/etc/absent\n" : "");
+        WARD_CHECK(size > 0 && (size_t)size < sizeof(user));
+        ac_user_source src = {
+            .source = i + 51, .login = &login, .index = index, .file = {user, (size_t)size}};
+        ac_home_config config = {.login = {file, (size_t)n},
+                                 .user = src.file,
+                                 .login_source = login.source,
+                                 .user_source = src.source,
+                                 .index = index};
         ac_span argv[AC_CMD_ARGS];
         size_t argc = 0;
         while (s->argv[argc]) {
@@ -82,12 +98,26 @@ static int observations(void)
         WARD_CHECK(!check(s->expected, &src, argv, argc));
         WARD_CHECK(!plan.system && plan.mode == s->bits);
         WARD_CHECK(matches(s->expected == ACCT_OK ? "sample" : "", s->home, s->skel));
+        ac_home_issue issue;
+        WARD_CHECK(ac_home_preflight(&config, argv, argc, &plan, &issue) == s->expected);
+        if (!strcmp(s->id, "h13")) {
+            WARD_CHECK(issue.origin == AC_HOME_USER_FILE && issue.reason == AC_DEF_DUPLICATE &&
+                       issue.user.key == AC_UD_SKEL && issue.user.previous == 4 &&
+                       issue.user.line == 6);
+        } else if (s->expected)
+            WARD_CHECK(issue.origin == AC_HOME_OPTIONS && !issue.source);
+        else
+            WARD_CHECK(!issue.origin && plan.mode == s->bits && plan.source == src.source &&
+                       plan.login_source == login.source);
+        WARD_CHECK(matches(s->expected == ACCT_OK ? "sample" : "", s->home, s->skel));
     }
     return 0;
 }
 
 static int precedence(ac_user_source src)
 {
+    WARD_CHECK(!check(ACCT_OK, &src, ADD(S("-b/a"), S("-d/b"), S("x"))));
+    WARD_CHECK(matches("x", "/b", ""));
     WARD_CHECK(!check(ACCT_OK, &src, ADD(S("-c"), S("-m"), S("x"))));
     WARD_CHECK(matches("x", "/home/x", ""));
     ac_defaults login;
@@ -117,7 +147,11 @@ static int errors(ac_user_source src)
         for (size_t j = 0; j < COUNT(paths); ++j)
             WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-m"), flags[i], paths[j], S("x"))));
     WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-m"), S("-kbad"), S("-k/ok"), S("x"))));
-    WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-b/a"), S("-d/b"), S("x"))));
+    WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-b.."), S("-d/b"), S("x"))));
+    WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-d/b"), S("-b.."), S("x"))));
+    WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-d.."), S("-b/a"), S("x"))));
+    WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-b/a"), S("-d/b"), S("-b/c"), S("x"))));
+    WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-b/a"), S("-d/b"), S("-d/c"), S("x"))));
     WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-m"), S("x"), S("--skel"))));
     WARD_CHECK(!check(ACCT_FORMAT, &src, ADD(S("-m"), S("../x"))));
     WARD_CHECK(!check(ACCT_UNSUPPORTED, &src, ADD(S("--create-home=yes"), S("x"))));
@@ -161,6 +195,14 @@ static int bounds(ac_user_source src)
                !memcmp(plan.home, file + 5, AC_LINE_BYTES - 5) &&
                !memcmp(plan.home + AC_LINE_BYTES - 5, "/abcd", 5));
     WARD_CHECK(!check(ACCT_LIMIT, &src, ADD(S("abcde"))));
+    ac_home_config config = {.user = src.file,
+                             .user_source = src.source,
+                             .login_source = src.login->source,
+                             .mail_default = src.mail_default};
+    ac_home_issue issue;
+    WARD_CHECK(ac_home_preflight(&config, ADD(S("abcde")), &plan, &issue) == ACCT_LIMIT);
+    WARD_CHECK(issue.origin == AC_HOME_PROJECTION && !issue.reason && !issue.source &&
+               !plan.source && !plan.home_size && !plan.create);
     WARD_CHECK(!check(ACCT_OK, &src, ADD(S("-d/x"), S("abcde"))) && matches("abcde", "/x", ""));
     ++src.file.size;
     WARD_CHECK(!check(ACCT_LIMIT, &src, ADD(S("x"))));
@@ -248,15 +290,209 @@ static int duplicate_settings(void)
     return 0;
 }
 
+typedef struct {
+    const char *id, *login, *user, *args[AC_CMD_ARGS + 1];
+} override_case;
+
+#define HOME_OVERRIDE(id, login, user, ...) {id, login, user, {__VA_ARGS__}},
+static const override_case overrides[] = {
+#include "home_override_vectors.inc"
+};
+#undef HOME_OVERRIDE
+_Static_assert(COUNT(overrides) == 16, "frozen configuration cases");
+
+static ac_span text(const char *str)
+{
+    return (ac_span){str, strlen(str)};
+}
+
+static int precheck(acct_rc expected, ac_home_issue *issue, const ac_home_config *config,
+                    const ac_span *args, size_t count)
+{
+    static const unsigned char zero[sizeof(plan)];
+    memset(&plan, 0x55, sizeof(plan));
+    if (issue)
+        memset(issue, 0x55, sizeof(*issue));
+    WARD_CHECK(ac_home_preflight(config, args, count, &plan, issue) == expected);
+    if (expected != ACCT_OK)
+        WARD_CHECK(!memcmp(&plan, zero, sizeof(plan)));
+    else {
+        WARD_CHECK(plan.login_source == config->login_source && plan.source == config->user_source);
+        WARD_CHECK(!issue || (!issue->origin && !issue->reason && !issue->source &&
+                              !issue->user.line && !issue->login.line));
+    }
+    return 0;
+}
+
+static int replay_config(const ac_scratch *index)
+{
+    const struct {
+        const char *id, *key;
+        ac_home_origin origin;
+        size_t first, repeat;
+    } expected[] = {
+        {"c01", "SKEL", AC_HOME_USER_FILE, 4, 6},
+        {"c02", "SKEL", AC_HOME_USER_FILE, 4, 6},
+        {"c03", "SKEL", AC_HOME_USER_FILE, 4, 6},
+        {"c04", "SKEL", AC_HOME_USER_FILE, 4, 6},
+        {"c05", "SKEL", AC_HOME_USER_FILE, 4, 6},
+        {"c06", "SKEL", AC_HOME_USER_FILE, 4, 6},
+        {"c07", "HOME", AC_HOME_USER_FILE, 1, 6},
+        {"c08", "HOME", AC_HOME_USER_FILE, 1, 6},
+        {"c09", "UMASK", AC_HOME_LOGIN_FILE, 6, 7},
+        {"c10", "HOME_MODE", AC_HOME_LOGIN_FILE, 7, 8},
+        {"c11", "CREATE_HOME", AC_HOME_LOGIN_FILE, 5, 7},
+        {"c12", "CREATE_HOME", AC_HOME_LOGIN_FILE, 5, 7},
+        {"c13", "UMASK", AC_HOME_LOGIN_FILE, 6, 7},
+        {"c14", "CREATE_HOME", AC_HOME_LOGIN_FILE, 5, 7},
+        {"c15", "CREATE_HOME", AC_HOME_LOGIN_FILE, 5, 7},
+        {"c16", "SKEL", AC_HOME_USER_FILE, 4, 6},
+    };
+    _Static_assert(COUNT(expected) == COUNT(overrides), "missing expected rejection");
+    for (size_t i = 0; i < COUNT(overrides); ++i) {
+        const override_case *v = &overrides[i];
+        WARD_CHECK(!strcmp(v->id, expected[i].id));
+        ac_home_config config = {.login = text(v->login),
+                                 .user = text(v->user),
+                                 .login_source = 301 + i,
+                                 .user_source = 401 + i,
+                                 .index = index};
+        ac_span args[AC_CMD_ARGS];
+        size_t n = 0;
+        while (v->args[n]) {
+            WARD_CHECK(n < COUNT(args));
+            args[n] = text(v->args[n]);
+            ++n;
+        }
+        ac_home_issue issue;
+        WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, args, n));
+        WARD_CHECK(issue.origin == expected[i].origin && issue.reason == AC_DEF_DUPLICATE);
+        const char *key = ac_home_duplicate_key(&issue);
+        WARD_CHECK(key && !strcmp(key, expected[i].key));
+        if (issue.origin == AC_HOME_LOGIN_FILE)
+            WARD_CHECK(issue.source == config.login_source && !issue.user.line &&
+                       issue.login.line == expected[i].repeat &&
+                       issue.login.other_line == expected[i].first);
+        else
+            WARD_CHECK(issue.source == config.user_source && !issue.login.line &&
+                       issue.user.line == expected[i].repeat &&
+                       issue.user.previous == expected[i].first);
+    }
+    return 0;
+}
+
+static int corrected(const ac_scratch *index)
+{
+    /* c13, three conflicts in two sources. Supply new snapshots after each
+     * independent correction. No automatic choice is made by the library. */
+    ac_home_config config = {.login = S("UID_MIN 1000\nUID_MAX 1010\nGID_MIN 1000\nGID_MAX 1010\n"
+                                        "CREATE_HOME no\nUMASK 077\nCREATE_HOME yes\n"),
+                             .user = text(overrides[12].user),
+                             .login_source = 11,
+                             .user_source = 12,
+                             .index = index};
+    ac_home_issue issue;
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("sample"))));
+    WARD_CHECK(issue.origin == AC_HOME_LOGIN_FILE && issue.login.key == AC_DEF_CREATE_HOME &&
+               issue.login.other_line == 5 && issue.login.line == 7);
+    config.login = S("UID_MIN 1000\nUID_MAX 1010\nGID_MIN 1000\nGID_MAX 1010\n"
+                     "CREATE_HOME yes\nUMASK 077\n");
+    config.login_source = 13;
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("sample"))));
+    WARD_CHECK(issue.origin == AC_HOME_USER_FILE && issue.user.key == AC_UD_SKEL &&
+               issue.user.previous == 4 && issue.user.line == 6);
+    config.user = S("HOME=/home\nSHELL=/bin/sh\nGROUP=1000\nSKEL=/etc/alt\nCREATE_MAIL_SPOOL=no\n");
+    config.user_source = 14;
+    WARD_CHECK(!precheck(ACCT_OK, &issue, &config, ADD(S("sample"))));
+    WARD_CHECK(plan.mode == 0700 && matches("sample", "/home/sample", "/etc/alt"));
+    WARD_CHECK(!precheck(ACCT_OK, NULL, &config, ADD(S("-M"), S("sample"))));
+    WARD_CHECK(matches("sample", "/home/sample", ""));
+    return 0;
+}
+
+static int reporting(const ac_scratch *index)
+{
+    ac_home_config config = {.login = S("# one\r\nUMASK 022\r\n\r\nUMASK 022"),
+                             .user = S("\nHOME=/a\n# comment\nHOME=/b\nHOME=/c"),
+                             .login_source = 9,
+                             .user_source = 8,
+                             .index = index,
+                             .mail_default = AC_UD_MAIL_NO};
+    ac_home_issue issue;
+    WARD_CHECK(!ac_home_duplicate_key(NULL));
+    WARD_CHECK(ac_home_preflight(&config, ADD(S("x")), NULL, &issue) == ACCT_INVALID);
+    WARD_CHECK(!issue.origin && !ac_home_duplicate_key(&issue));
+    WARD_CHECK(!precheck(ACCT_INVALID, &issue, NULL, ADD(S("x"))) && !issue.origin);
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("-M"), S("-m"), S("x"))));
+    WARD_CHECK(issue.origin == AC_HOME_OPTIONS && !issue.source && !issue.reason);
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("-M"), S("x"))));
+    WARD_CHECK(issue.login.other_line == 2 && issue.login.line == 4 &&
+               issue.login.key == AC_DEF_UMASK && ac_home_duplicate_key(&issue));
+    ac_home_issue bad = issue;
+    ++bad.source;
+    WARD_CHECK(!ac_home_duplicate_key(&bad));
+    bad = issue;
+    bad.login.other_line = bad.login.line;
+    WARD_CHECK(!ac_home_duplicate_key(&bad));
+    bad = issue;
+    bad.login.other = AC_DEF_HOME_MODE;
+    WARD_CHECK(!ac_home_duplicate_key(&bad));
+    bad = issue;
+    bad.login.other_line = 0;
+    WARD_CHECK(!ac_home_duplicate_key(&bad));
+    bad.origin = AC_HOME_OPTIONS;
+    WARD_CHECK(!ac_home_duplicate_key(&bad));
+    config.login = S("UID_MIN 2000\nUID_MIN 2000");
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("x"))));
+    WARD_CHECK(issue.reason == AC_DEF_DUPLICATE && !ac_home_duplicate_key(&issue));
+    config.login = S("UMASK 022");
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("x"))));
+    WARD_CHECK(issue.user.previous == 2 && issue.user.line == 4 && ac_home_duplicate_key(&issue));
+    issue.user.previous = issue.user.line;
+    WARD_CHECK(!ac_home_duplicate_key(&issue));
+    config.user = S("GROUPS=base,base");
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("x"))));
+    WARD_CHECK(issue.reason == AC_DEF_DUPLICATE && issue.user.key == AC_UD_GROUPS &&
+               !issue.user.previous && !ac_home_duplicate_key(&issue));
+    config.user = S("SHELL=/bin/sh\nSHELL=/bin/sh");
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("x"))));
+    WARD_CHECK(issue.reason == AC_DEF_DUPLICATE && !ac_home_duplicate_key(&issue));
+    config.user = S("HOME=/ok\nSKEL=bad");
+    WARD_CHECK(!precheck(ACCT_FORMAT, &issue, &config, ADD(S("x"))));
+    WARD_CHECK(issue.reason == AC_DEF_FORMAT && !ac_home_duplicate_key(&issue));
+    config.user = S("GROUP=1000");
+    config.index = NULL;
+    WARD_CHECK(!precheck(ACCT_UNSUPPORTED, &issue, &config, ADD(S("x"))));
+    WARD_CHECK(issue.reason == AC_DEF_MISSING && issue.user.key == AC_UD_GROUP);
+    config.user = S("");
+    config.login_source = 0;
+    WARD_CHECK(!precheck(ACCT_INVALID, &issue, &config, ADD(S("x"))));
+    WARD_CHECK(issue.origin == AC_HOME_LOGIN_FILE && issue.reason == AC_DEF_ARGUMENT);
+    return 0;
+}
+
+static int preflight_tests(void)
+{
+    const ac_span files[AC_TABLES] = {
+        S("root:x:0:0::/root:/bin/sh"), S("root:!:::::::"), S("root:x:0:\nbase:x:1000:"), {0}};
+    ac_scratch index;
+    WARD_CHECK(!ac_index_files(files, 0, 0, &index).error);
+    WARD_CHECK(!observations(cases, COUNT(cases), &index));
+    WARD_CHECK(!observations(parents, COUNT(parents), &index));
+    WARD_CHECK(!replay_config(&index) && !corrected(&index) && !reporting(&index));
+    memset(&index, 0, sizeof(index));
+    return 0;
+}
+
 int main(void)
 {
     ac_defaults login;
     WARD_CHECK(!ac_defaults_parse(S(""), 9, &login, NULL));
     ac_user_source src = {.source = 8, .login = &login, .mail_default = AC_UD_MAIL_NO};
-    WARD_CHECK(!observations());
     WARD_CHECK(!precedence(src));
     WARD_CHECK(!errors(src));
     WARD_CHECK(!bounds(src));
     WARD_CHECK(!duplicate_settings());
+    WARD_CHECK(!preflight_tests());
     return 0;
 }

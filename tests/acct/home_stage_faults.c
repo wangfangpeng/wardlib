@@ -16,6 +16,10 @@ typedef enum {
     WRITE_ERROR,
     PARTIAL_FULL,
     CHILD_ERROR,
+    STAGE_COLLISION,
+    STAGE_DENIED,
+    LATE_TARGET,
+    BUSY_FILE,
     CLOSE_ERROR,
     MODE_ERROR,
     SYNC_ERROR,
@@ -26,6 +30,7 @@ typedef enum {
     SKIP_CHILD,
     REPEAT_CHILD,
     EXTRA_CHILD,
+    MISSING_FILE,
     WRONG_SIZE,
     OVER_LIMIT,
     WRONG_VERSION,
@@ -38,7 +43,7 @@ typedef struct {
     DIR *selected;
     struct dirent *repeat;
     int fired, writer;
-    struct stat synced[BARRIERS], failed_mode;
+    struct stat synced[BARRIERS], failed_mode, late;
 } injection;
 static injection io;
 static const unsigned char note[] = {0x54, 0, 0xff, 0x0a, 0x1a, 0x00, 0x39};
@@ -54,6 +59,12 @@ static int inject_error(int error)
 /* Only change the observed result. The underlying fixture is untouched. */
 ward_err_t test_stage_read(ward_dir_t dir, ward_leaf_t name, size_t limit, ward_blob_t *out)
 {
+    if ((io.fault == MISSING_FILE || io.fault == BUSY_FILE) && io.traversals == io.target &&
+        !io.fired) {
+        *out = (ward_blob_t){0};
+        io.fired = 1;
+        return io.fault == BUSY_FILE ? WARD_BUSY : WARD_NOENT;
+    }
     ward_err_t rc = ward_fs_read_file(dir, name, limit, out);
     if (rc || io.traversals != io.target || io.fired || !out->length)
         return rc;
@@ -181,6 +192,23 @@ int test_stage_sync(int fd)
 
 int test_stage_mkdir(int fd, const char *name, mode_t mode)
 {
+    if (!io.fired && !strcmp(name, ".home-stage")) {
+        if (io.fault == LATE_TARGET) {
+            if (mkdirat(fd, name, mode) || mkdirat(fd, "home", 0700) ||
+                fstatat(fd, "home", &io.late, AT_SYMLINK_NOFOLLOW))
+                return -1;
+            io.fired = 1;
+            return 0;
+        }
+        if (io.fault == STAGE_DENIED)
+            return inject_error(EACCES);
+        if (io.fault == STAGE_COLLISION) {
+            /* A second creator took the name after the negative lookup. */
+            if (mkdirat(fd, name, mode))
+                return -1;
+            return inject_error(EEXIST);
+        }
+    }
     if (io.fault == CHILD_ERROR && !io.fired && !strcmp(name, "sub"))
         return inject_error(ENOSPC);
     return mkdirat(fd, name, mode);
@@ -239,10 +267,12 @@ static int refuse_residue(int root, int dir, ac_home_stage_plan plan, const stru
     io = (injection){0};
     for (unsigned i = 0; i < 2; ++i) {
         ac_home_stage_result retry = {0};
-        WARD_CHECK(ac_home_stage_prepare(&guard, &plan, &retry) != WARD_OK);
+        WARD_CHECK(ac_home_stage_prepare(&guard, &plan, &retry) == WARD_BUSY);
+        WARD_CHECK(retry.cause == AC_STAGE_RESIDUE);
         WARD_CHECK(retry.state == AC_STAGE_REVIEW && !retry.evidence && !retry.entries &&
                    !retry.bytes);
         WARD_CHECK(ac_home_stage_verify(&guard, &plan, &retry) != WARD_OK);
+        WARD_CHECK(retry.cause == AC_STAGE_RESIDUE);
         ac_home_stage_drop(&retry);
         struct stat after;
         WARD_CHECK(!fstatat(dir, ".home-stage", &after, AT_SYMLINK_NOFOLLOW) &&
@@ -265,16 +295,37 @@ static int exercise(int root, int dir, int source, scenario fault, size_t target
                                      .max_bytes = AC_STAGE_BYTES};
     ac_storage_guard guard;
     WARD_CHECK(!ac_storage_acquire(root, 1u << AC_STORAGE_A, &guard));
-    ac_home_stage_result result = {0};
+    ac_home_stage_result result = {.cause = AC_STAGE_MISSING};
     io = (injection){.fault = fault, .target = target};
     ward_err_t rc = ac_home_stage_prepare(&guard, &plan, &result);
     WARD_CHECK(io.fired == (fault != NORMAL) && io.syncs <= BARRIERS);
+    WARD_CHECK(result.cause == (fault == STAGE_COLLISION ? AC_STAGE_RESIDUE
+                                : fault == LATE_TARGET   ? AC_STAGE_OCCUPIED
+                                                         : AC_STAGE_UNCLASSIFIED));
+    if (fault == LATE_TARGET) {
+        struct stat present;
+        WARD_CHECK(rc == WARD_BUSY && result.state == AC_STAGE_REVIEW);
+        WARD_CHECK(!fstatat(dir, "home", &present, AT_SYMLINK_NOFOLLOW) &&
+                   same(&io.late, &present) && !io.writes && !io.syncs);
+        WARD_CHECK(!unlinkat(dir, "home", AT_REMOVEDIR));
+    }
+    if (fault == BUSY_FILE)
+        WARD_CHECK(rc == WARD_BUSY);
+    /* A missing descendant or a read error does not prove the skel root is missing. */
+    if (fault == MISSING_FILE || (fault == EXTRA_CHILD && target == 2))
+        WARD_CHECK(rc == WARD_NOENT);
+    if (fault == STAGE_COLLISION)
+        WARD_CHECK(rc == WARD_BUSY && !io.modes && !io.syncs);
     int ready =
         fault == NORMAL || (fault == INTERRUPT && target <= RETRIES) || fault == SHORT_WRITE;
-    if (fault >= OPEN_STREAM && target <= 2) {
+    if (fault == STAGE_DENIED || fault == BUSY_FILE || (fault >= OPEN_STREAM && target <= 2)) {
         struct stat original;
-        WARD_CHECK(rc != WARD_OK && result.state == AC_STAGE_NONE && !result.evidence &&
-                   !result.entries && !result.bytes && !io.syncs && !io.writes && !io.modes);
+        if (fault == STAGE_DENIED)
+            WARD_CHECK(rc == WARD_PERM && result.state == AC_STAGE_REVIEW);
+        else
+            WARD_CHECK(rc != WARD_OK && result.state == AC_STAGE_NONE);
+        WARD_CHECK(!result.evidence && !result.entries && !result.bytes && !io.syncs &&
+                   !io.writes && !io.modes);
         WARD_CHECK(absent(dir, ".home-stage") && absent(dir, "home") &&
                    !read_note(source, sizeof(note), &original));
         WARD_CHECK(!ac_storage_release(&guard));
@@ -305,7 +356,7 @@ static int exercise(int root, int dir, int source, scenario fault, size_t target
     WARD_CHECK((levels[2].st_mode & 07777) == 0700 && levels[2].st_uid == geteuid());
     WARD_CHECK(!read_note(source, sizeof(note), &original) && absent(dir, "home"));
     int sub = -1;
-    if (fault == CHILD_ERROR) {
+    if (fault == CHILD_ERROR || fault == STAGE_COLLISION || fault == LATE_TARGET) {
         WARD_CHECK(absent(stage, "sub") && !io.writes);
     } else {
         sub = openat(stage, "sub", directory);
@@ -325,6 +376,7 @@ static int exercise(int root, int dir, int source, scenario fault, size_t target
     }
     WARD_CHECK((ac_home_stage_verify(&guard, &plan, &result) == WARD_OK) == ready);
     ac_home_stage_drop(&result);
+    WARD_CHECK(result.cause == AC_STAGE_UNCLASSIFIED);
     WARD_CHECK(!result.evidence && !ac_storage_revalidate(&guard, AC_STORAGE_A));
     WARD_CHECK(!ac_storage_release(&guard));
     if (!ready)
@@ -360,10 +412,12 @@ int main(void)
     int fd = openat(source, "note", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     WARD_CHECK(fd >= 0 && write(fd, note, sizeof(note)) == (ssize_t)sizeof(note) && !close(fd));
 
-    const scenario cases[] = {NORMAL,       SHORT_WRITE, STALL,      WRITE_ERROR,
-                              PARTIAL_FULL, CHILD_ERROR, CLOSE_ERROR};
+    const scenario cases[] = {NORMAL,      SHORT_WRITE, STALL,           WRITE_ERROR, PARTIAL_FULL,
+                              CHILD_ERROR, CLOSE_ERROR, STAGE_COLLISION, STAGE_DENIED};
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
         WARD_CHECK(!exercise(root, dir, source, cases[i], 0));
+    WARD_CHECK(!exercise(root, dir, source, LATE_TARGET, 0));
+    WARD_CHECK(!exercise(root, dir, source, BUSY_FILE, 2));
     WARD_CHECK(!exercise(root, dir, source, SHORT_COPY, 0));
     WARD_CHECK(!exercise(root, dir, source, SHORT_COPY, 1));
     WARD_CHECK(!exercise(root, dir, source, SHORT_COPY, sizeof(note) - 1));
@@ -375,10 +429,11 @@ int main(void)
     for (size_t i = 1; i <= BARRIERS; ++i)
         WARD_CHECK(!exercise(root, dir, source, SYNC_ERROR, i));
 
-    const scenario scans[] = {OPEN_STREAM, READ_STREAM, CLOSE_STREAM, SKIP_CHILD,    REPEAT_CHILD,
-                              EXTRA_CHILD, WRONG_SIZE,  OVER_LIMIT,   WRONG_VERSION, WRONG_BYTES};
+    const scenario scans[] = {OPEN_STREAM,  READ_STREAM,   CLOSE_STREAM, SKIP_CHILD,
+                              REPEAT_CHILD, EXTRA_CHILD,   MISSING_FILE, WRONG_SIZE,
+                              OVER_LIMIT,   WRONG_VERSION, WRONG_BYTES};
     for (size_t i = 0; i < sizeof(scans) / sizeof(*scans); ++i) {
-        if (scans[i] <= CLOSE_STREAM || (scans[i] >= WRONG_SIZE && scans[i] <= WRONG_VERSION))
+        if (scans[i] <= CLOSE_STREAM || (scans[i] >= EXTRA_CHILD && scans[i] <= WRONG_VERSION))
             WARD_CHECK(!exercise(root, dir, source, scans[i], 2));
         WARD_CHECK(!exercise(root, dir, source, scans[i], 4));
         WARD_CHECK(!exercise(root, dir, source, scans[i], 6));

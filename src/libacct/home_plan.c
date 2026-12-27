@@ -17,22 +17,20 @@ static acct_rc configuration(ac_def_rc rc)
     }
 }
 
-acct_rc ac_home_resolve(const ac_user_source *src, const ac_span *argv, size_t argc,
-                        ac_home_plan *out)
+static acct_rc project(const ac_user_source *src, ac_home_intent intent, ac_home_plan *out,
+                       ac_home_issue *issue)
 {
-    if (!out)
-        return ACCT_INVALID;
-    memset(out, 0, sizeof(*out));
-    if (!src)
-        return ACCT_INVALID;
-    ac_home_intent intent;
-    acct_rc rc = ac_cmd_home_options(argv, argc, &intent);
-    if (rc)
-        return rc;
     ac_user_defaults defaults;
-    ac_def_rc parsed_defaults = ac_user_defaults_read(src, &defaults, NULL);
-    if (parsed_defaults)
+    ac_user_issue where = {0};
+    ac_def_rc parsed_defaults = ac_user_defaults_read(src, &defaults, &where);
+    if (parsed_defaults) {
+        *issue = (ac_home_issue){.origin = AC_HOME_USER_FILE,
+                                 .source = src->source,
+                                 .reason = parsed_defaults,
+                                 .user = where};
         return configuration(parsed_defaults);
+    }
+    issue->origin = AC_HOME_PROJECTION;
     ac_def_value policy = src->login->values[AC_DEF_CREATE_HOME];
     if (policy.value > 1 || (policy.value && !policy.origin))
         return ACCT_INVALID;
@@ -67,5 +65,88 @@ acct_rc ac_home_resolve(const ac_user_source *src, const ac_span *argv, size_t a
         out->skel_size = skel.size;
         memcpy(out->skel, skel.data, skel.size);
     }
+    issue->origin = AC_HOME_NO_ISSUE;
     return ACCT_OK;
+}
+
+acct_rc ac_home_resolve(const ac_user_source *src, const ac_span *argv, size_t argc,
+                        ac_home_plan *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    memset(out, 0, sizeof(*out));
+    if (!src)
+        return ACCT_INVALID;
+    ac_home_intent intent;
+    acct_rc rc = ac_cmd_home_options(argv, argc, &intent);
+    ac_home_issue ignored = {0};
+    return rc ? rc : project(src, intent, out, &ignored);
+}
+
+acct_rc ac_home_preflight(const ac_home_config *config, const ac_span *argv, size_t argc,
+                          ac_home_plan *out, ac_home_issue *issue)
+{
+    ac_home_issue ignored;
+    if (!issue)
+        issue = &ignored;
+    *issue = (ac_home_issue){0};
+    if (!out)
+        return ACCT_INVALID;
+    memset(out, 0, sizeof(*out));
+    if (!config)
+        return ACCT_INVALID;
+    ac_home_intent intent;
+    acct_rc rc = ac_cmd_home_options(argv, argc, &intent);
+    if (rc) {
+        issue->origin = AC_HOME_OPTIONS;
+        return rc;
+    }
+    ac_defaults login;
+    ac_def_issue where = {0};
+    ac_def_rc reason = ac_defaults_parse(config->login, config->login_source, &login, &where);
+    if (reason) {
+        *issue = (ac_home_issue){.origin = AC_HOME_LOGIN_FILE,
+                                 .reason = reason,
+                                 .source = config->login_source,
+                                 .login = where};
+        return configuration(reason);
+    }
+    ac_user_source src = {.file = config->user,
+                          .source = config->user_source,
+                          .login = &login,
+                          .index = config->index,
+                          .mail_default = config->mail_default};
+    return project(&src, intent, out, issue);
+}
+
+const char *ac_home_duplicate_key(const ac_home_issue *issue)
+{
+    if (!issue || !issue->source || issue->reason != AC_DEF_DUPLICATE)
+        return NULL;
+    if (issue->origin == AC_HOME_LOGIN_FILE) {
+        const ac_def_issue *d = &issue->login;
+        if (d->source != issue->source || !d->other_line || d->other_line >= d->line ||
+            d->other != d->key)
+            return NULL;
+        switch (d->key) {
+        case AC_DEF_CREATE_HOME:
+            return "CREATE_HOME";
+        case AC_DEF_HOME_MODE:
+            return "HOME_MODE";
+        case AC_DEF_UMASK:
+            return "UMASK";
+        default:
+            return NULL;
+        }
+    }
+    if (issue->origin == AC_HOME_USER_FILE) {
+        const ac_user_issue *u = &issue->user;
+        if (!u->previous || u->previous >= u->line)
+            return NULL;
+        if (u->key == AC_UD_SKEL)
+            return "SKEL";
+        if (u->key == AC_UD_HOME)
+            return "HOME";
+    }
+    return NULL;
 }

@@ -21,10 +21,21 @@ typedef struct {
     size_t max_entries, max_bytes;
 } ac_home_stage_plan;
 
+/* Positive evidence observed during prepare only. A generic error code
+ * cannot distinguish the requested leaf from the private stage or a child.
+ * UNCLASSIFIED also applies on success. Always inspect state separately. */
+typedef enum {
+    AC_STAGE_UNCLASSIFIED,
+    AC_STAGE_OCCUPIED, /* An entry exists at the final leaf. */
+    AC_STAGE_MISSING,  /* The selected template root was initially absent. */
+    AC_STAGE_RESIDUE   /* The staging name was already in use. */
+} ac_home_stage_cause;
+
 typedef struct ac_home_tree ac_home_tree;
 typedef enum { AC_STAGE_NONE, AC_STAGE_REVIEW, AC_STAGE_READY } ac_home_stage_state;
 typedef struct {
     ac_home_stage_state state;
+    ac_home_stage_cause cause;
     size_t entries, bytes;
     ac_home_tree *evidence; /* private in-memory snapshot, never a durable seal */
 } ac_home_stage_result;

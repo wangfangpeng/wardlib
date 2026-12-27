@@ -499,13 +499,14 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
         opt[NO_HOME].present || opt[OWN_GROUP].present || opt[NO_GROUP].present) {
         if (!p->binding)
             return ACCT_UNSUPPORTED;
-        if ((opt[BASE_DIR].present &&
-             (opt[HOME_PATH].present || !ac_account_path(opt[BASE_DIR].value))) ||
+        if ((opt[BASE_DIR].present && !ac_account_path(opt[BASE_DIR].value)) ||
             (opt[OWN_GROUP].present && (opt[NO_GROUP].present || opt[GID].present)) ||
             (opt[SYSTEM].present && (opt[INACTIVE].present || opt[EXPIRE].present)))
             return ACCT_FORMAT;
         p->binding->no_log_init = opt[NO_LOG_INIT].present;
-        p->binding->base = opt[BASE_DIR].present;
+        /* Validate both paths, but never append the account name to an
+         * explicit home or emit a second edit for the unused base. */
+        p->binding->base = opt[BASE_DIR].present && !opt[HOME_PATH].present;
         p->binding->system = opt[SYSTEM].present;
         p->binding->no_home = opt[NO_HOME].present;
         p->binding->no_group = opt[NO_GROUP].present;
@@ -541,7 +542,7 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
         if (rc)
             return rc;
     }
-    if (opt[BASE_DIR].present) {
+    if (p->binding && p->binding->base) {
         rc = append(r, (ac_change){.kind = AC_USER_HOME, .value = opt[BASE_DIR].value});
         if (rc)
             return rc;
@@ -684,7 +685,7 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
     } else if (home) {
         *home = (ac_home_intent){.name = p.target,
                                  .directory = p.opts[HOME_PATH].value,
-                                 .base = p.opts[BASE_DIR].value,
+                                 .base = binding->base ? p.opts[BASE_DIR].value : (ac_span){0},
                                  .skel = p.opts[SKEL].value,
                                  .make_home = p.opts[MAKE_HOME].present,
                                  .no_home = binding->no_home,

@@ -576,6 +576,67 @@ static int home_write_boundary(void)
     return 0;
 }
 
+/* Explicit -d wins in either order. An unused -b must still be valid.
+ * Only the effective path enters the edit batch. A trusted profile is required. */
+static int explicit_home(void)
+{
+    const ac_span forms[][2] = {{S("-b/home/projects"), S("-d/home/other")},
+                                {S("--home-dir=/home/other"), S("--base-dir=/home/projects")}};
+    for (size_t variant = 0; variant < 4; ++variant) {
+        size_t i = variant % 2;
+        int suppress = variant >= 2;
+        fixture f;
+        WARD_CHECK(!start(&f));
+        ac_creation_policy cfg = {.grant = f.actor.grant,
+                                  .default_group = 10,
+                                  .ceiling = 1000,
+                                  .row_limit = 20,
+                                  .probe_limit = 20};
+        ac_span settings = suppress ? S("UID_MIN 100\nUID_MAX 105\nCREATE_HOME yes\n")
+                                    : S("UID_MIN 100\nUID_MAX 105\nCREATE_HOME no\n");
+        WARD_CHECK(!ac_defaults_parse(settings, 7, &cfg.login, NULL));
+        f.profile.creation = &cfg;
+        ac_span argv[] = {S("useradd"), S("-u100"),  S("-g10"), forms[i][0],
+                          forms[i][1],  S("sample"), {0}};
+        size_t argc = 6;
+        if (suppress) {
+            argv[5] = S("-M");
+            argv[argc++] = S("sample");
+        }
+        ac_cmd_request r;
+        ac_cmd_binding b;
+        WARD_CHECK(ac_cmd_parse(argv, argc, &r) == ACCT_UNSUPPORTED);
+        /* With explicit IDs and no -M, the unused -b alone still needs a
+         * trusted profile. Plain -d remains available without that profile. */
+        const ac_span direct[] = {S("useradd"), S("-u100"), S("-g10"), S("-d/home/other"),
+                                  S("sample")};
+        WARD_CHECK(!ac_cmd_parse(direct, sizeof(direct) / sizeof(*direct), &r));
+        WARD_CHECK(!ac_cmd_parse_bound(argv, argc, &r, &b) && !b.base && b.no_home == suppress);
+        unsigned homes = 0;
+        for (size_t k = 0; k < r.count; ++k) {
+            if (r.changes[k].kind != AC_USER_HOME)
+                continue;
+            ac_span path = r.changes[k].value;
+            WARD_CHECK(path.size == sizeof("/home/other") - 1 &&
+                       !memcmp(path.data, "/home/other", path.size));
+            ++homes;
+        }
+        WARD_CHECK(homes == 1);
+        ac_dispatch_result out;
+        f.profile.side_effect_mask = BIT(AC_USER_HOME);
+        WARD_CHECK(ac_dispatch_run(&f.profile, argv, argc, 1, 500, &out) == ACCT_UNSUPPORTED);
+        f.profile.side_effect_mask = 0;
+        WARD_CHECK(RUN(1, S("useradd"), i ? S("-d/ok") : S("-b.."), i ? S("-b..") : S("-d/ok"),
+                       S("sample")) == ACCT_FORMAT);
+        WARD_CHECK(!f.deliveries && !out.id.request);
+        WARD_CHECK(!ac_dispatch_run(&f.profile, argv, argc, 1, 500, &out));
+        WARD_CHECK(out.id.number.number == 1 && out.receipt.outcome == AC_TX_NEW &&
+                   f.deliveries == 1);
+        acct_close(&f.profile.domain);
+    }
+    return 0;
+}
+
 static int special_creation(void)
 {
     fixture f;
@@ -592,7 +653,7 @@ static int special_creation(void)
     f.profile.creation = &cfg;
     WARD_CHECK(RUN(1, S("useradd"), S("-N"), S("-U"), S("foo")) == ACCT_FORMAT);
     WARD_CHECK(RUN(1, S("useradd"), S("-U"), S("-gusers"), S("foo")) == ACCT_FORMAT);
-    WARD_CHECK(RUN(1, S("useradd"), S("-b/home"), S("-d/opt/abc"), S("foo")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("useradd"), S("-b/home"), S("-d/opt/abc"), S("foo")) == ACCT_UNSUPPORTED);
     WARD_CHECK(RUN(1, S("useradd"), S("-b.."), S("foo")) == ACCT_FORMAT);
     WARD_CHECK(RUN(1, S("useradd"), S("-r"), S("-f3"), S("foo")) == ACCT_FORMAT);
     WARD_CHECK(RUN(1, S("useradd"), S("-r"), S("-e3"), S("foo")) == ACCT_FORMAT);
@@ -1533,6 +1594,7 @@ int main(void)
     WARD_CHECK(!consistent_dates());
     WARD_CHECK(!ownership());
     WARD_CHECK(!home_write_boundary());
+    WARD_CHECK(!explicit_home());
     WARD_CHECK(!special_creation());
     ac_dispatch_result out;
     WARD_CHECK(!ac_dispatch_run(NULL, (ac_span[]){S("useradd"), S("--help")}, 2, 0, 0, &out));

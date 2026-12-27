@@ -37,6 +37,7 @@ static int help_pages(void)
             const char *first = strstr(a.data, "-b, --base-dir");
             const char *defaults = strstr(a.data, "Separate defaults adapter");
             WARD_CHECK(first && defaults && first < defaults && strstr(defaults, "-b, --base-dir"));
+            WARD_CHECK(strstr(first, "unless -d specifies the full home path"));
             WARD_CHECK(strstr(a.data, "trusted creation profile") &&
                        strstr(a.data, "-M, --no-create-home") &&
                        strstr(a.data, "-U, --user-group") &&

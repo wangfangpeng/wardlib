@@ -24,7 +24,7 @@ static const struct {
      "  -e, --expiredate DATE     Set the account expiration date.\n"
      "  -f, --inactive DAYS       Set the inactive period.\n"
      "Options requiring a trusted creation profile\n"
-     "  -b, --base-dir PATH       Use PATH/NAME as the home field. Conflicts with -d.\n"
+     "  -b, --base-dir PATH       Use PATH/NAME unless -d specifies the full home path.\n"
      "  -K, --key PAIR            Narrow UID_MIN or UID_MAX with KEY=VALUE. No -r.\n"
      "  -l, --no-log-init         Skip optional login record initialization.\n"
      "  Both require separate permission. Use -K once per key.\n"
