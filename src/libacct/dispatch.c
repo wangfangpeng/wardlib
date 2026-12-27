@@ -107,7 +107,7 @@ acct_rc ac_dispatch_lookup(const ac_dispatch_profile *p, acct_id id, ac_dispatch
     if (!p || !p->domain || !id.number.number || !id.request)
         return ACCT_INVALID;
     ac_tx_result result = {0};
-    acct_rc rc = acct_lookup(p->domain, id, &result);
+    acct_rc rc = acct_lookup_edit(p->domain, id, &result, &out->unchanged);
     if (rc)
         return rc;
     out->kind = AC_CMD_EDIT;
@@ -193,7 +193,18 @@ static acct_rc allocate_id(const ac_creation_policy *cfg, const ac_scratch *inde
                              .row_limit = cfg->row_limit,
                              .probe_limit = cfg->probe_limit};
     uint32_t id;
-    switch (ac_defaults_allocate(&cfg->login, index, &spec, &id)) {
+    ac_def_rc status = ac_defaults_allocate(&cfg->login, index, &spec, &id);
+    /* Only a collision with a live group cancels the explicit choice.
+     * An excluded ID or exhausted budget must not open another range. */
+    if (status == AC_DEF_IN_USE && binding->group_force && spec.mode == AC_ALLOC_EXACT) {
+        if (spec.probe_limit <= 1)
+            return ACCT_LIMIT;
+        --spec.probe_limit;
+        spec.mode = AC_ALLOC_NEXT;
+        spec.candidate = 0;
+        status = ac_defaults_allocate(&cfg->login, index, &spec, &id);
+    }
+    switch (status) {
     case AC_DEF_OK:
         change->id = id;
         return ACCT_OK;
@@ -264,11 +275,35 @@ static int specified(const ac_cmd_request *r, ac_change_kind kind, unsigned fiel
     return 0;
 }
 
+static acct_rc managed_gid(const ac_creation_policy *cfg, uint64_t gid)
+{
+    if (!gid || gid < cfg->login.values[AC_DEF_GID_MIN].value ||
+        gid > cfg->login.values[AC_DEF_GID_MAX].value)
+        return ACCT_DENIED;
+    for (size_t i = 0; i < cfg->gid_count; ++i)
+        if (cfg->gids[i] == gid)
+            return ACCT_CONFLICT;
+    return ACCT_OK;
+}
+
 /* Work exclusively on the per-call copy. Retain the original profile and
  * the independent range used for an implicit group. */
 static acct_rc creation_options(ac_creation_policy *cfg, const ac_cmd_binding *b,
                                 const ac_cmd_request *r)
 {
+    if (b->group_force) {
+        if (cfg->allow_group_force != 1)
+            return ACCT_DENIED;
+        const ac_def_value *limits = &cfg->login.values[AC_DEF_GID_MIN];
+        if (limits[0].origin != AC_DEF_LOGIN || limits[1].origin != AC_DEF_LOGIN ||
+            !cfg->row_limit || !cfg->probe_limit)
+            return ACCT_UNSUPPORTED;
+        if (!limits[0].value || limits[0].value > limits[1].value ||
+            limits[1].value >= UINT32_MAX || limits[1].value > cfg->ceiling ||
+            cfg->gid_count > AC_ROWS)
+            return ACCT_DENIED;
+        return b->next ? ACCT_OK : managed_gid(cfg, r->changes[0].id);
+    }
     if (b->no_log_init) {
         if (cfg->allow_no_log_init != 1)
             return ACCT_DENIED;
@@ -426,7 +461,7 @@ static acct_rc user_values(const ac_creation_policy *cfg, const ac_scratch *inde
  * and apply, so no candidate can survive a competing creation. */
 static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
                          const ac_cmd_binding *binding, ac_cmd_request *r, char ages[3][20],
-                         ac_create_buffer *buffer)
+                         ac_create_buffer *buffer, ac_dispatch_result *out)
 {
     const ac_creation_policy *cfg = p->creation;
     int user = r->tool == AC_TOOL_USERADD;
@@ -439,6 +474,20 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
         return ACCT_OK;
     ac_scratch index;
     acct_rc rc = acct_write_index(v, cfg->grant, &index);
+    if (!rc && binding->group_force) {
+        for (size_t i = 0; i < index.used[AC_GROUP]; ++i) {
+            const ac_ref *row = &index.rows[AC_GROUP][i];
+            if (!named(row, r->target))
+                continue;
+            rc = managed_gid(cfg, row->id);
+            if (!rc)
+                rc = acct_group_unchanged(v, cfg->grant, r->target, (uint32_t)row->id,
+                                          &out->receipt);
+            (void)ward_memzero(&index, sizeof(index));
+            out->unchanged = !rc;
+            return rc;
+        }
+    }
     uint32_t default_group = cfg->default_group;
     if (!rc && user && buffer)
         rc = user_values(cfg, &index, binding, r, buffer, &default_group);
@@ -503,7 +552,11 @@ static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cm
         rc = acct_snapshot(p->domain, &id, &view);
     char ages[3][20];
     if (!rc)
-        rc = provision(p, view, binding, r, ages, buffer);
+        rc = provision(p, view, binding, r, ages, buffer, out);
+    if (!rc && out->unchanged) {
+        acct_view_drop(&view);
+        return ACCT_OK;
+    }
     if (!rc)
         rc = r->sort ? acct_prepare_sort(p->domain, view, &plan)
                      : acct_prepare(p->domain, view, r->changes, r->count, &plan);

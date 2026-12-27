@@ -28,6 +28,12 @@ acct_rc acct_migration_ids(const acct_view *v, ac_domain key, ac_id_map *out);
 /* Borrowed names from this immutable ADMIN write view. The executor
  * renews the grant on any change to allocation rules or reservations. */
 acct_rc acct_write_index(const acct_view *v, uint64_t grant, ac_scratch *out);
+/* Consume an unused group reservation only for a unique, unchanged group.
+ * Caller pins the target and validates the operation-specific profile first.
+ * The flag is retained in the same HOST operation slot as the receipt. */
+acct_rc acct_group_unchanged(const acct_view *v, uint64_t grant, ac_span name, uint32_t gid,
+                             ac_tx_result *out);
+acct_rc acct_lookup_edit(acct_domain *d, acct_id id, ac_tx_result *out, int *unchanged);
 /* A single explicitly scoped transaction for paired table ordering. */
 acct_rc acct_prepare_sort(acct_domain *d, const acct_view *v, acct_plan **out);
 #endif

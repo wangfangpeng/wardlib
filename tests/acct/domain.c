@@ -507,6 +507,266 @@ static int write_lifetime(void)
     return 0;
 }
 
+/* The private edit receipt distinguishes an unchanged group from cancellation.
+ * The ordinary receipt must agree without revealing that extra detail. */
+static int edit_receipt(acct_domain *d, acct_id id, acct_rc status, ac_tx_outcome outcome,
+                        int expected)
+{
+    ac_tx_result edit = {{3, 4}, AC_TX_NEW, 5, 6}, ordinary;
+    int unchanged = -1;
+    WARD_CHECK(acct_lookup_edit(d, id, &edit, &unchanged) == status);
+    WARD_CHECK(unchanged == expected && edit.outcome == outcome);
+    WARD_CHECK(acct_lookup(d, id, &ordinary) == status);
+    WARD_CHECK(ordinary.id.domain == edit.id.domain && ordinary.id.number == edit.id.number &&
+               ordinary.epoch == edit.epoch && ordinary.pending == edit.pending &&
+               ordinary.outcome == edit.outcome);
+    if (status == ACCT_OK)
+        WARD_CHECK(edit.id.domain == id.number.domain && edit.id.number == id.number.number);
+    else
+        WARD_CHECK(!edit.id.domain && !edit.id.number && !edit.epoch && !edit.pending);
+    return 0;
+}
+
+static int reject_unchanged(const acct_view *v, uint64_t grant, ac_span name, uint32_t gid)
+{
+    ac_tx_result r = {{3, 4}, AC_TX_NEW, 5, 6};
+    WARD_CHECK(acct_group_unchanged(v, grant, name, gid, &r) != ACCT_OK);
+    WARD_CHECK(!r.id.domain && !r.id.number && !r.outcome && !r.epoch && !r.pending);
+    return 0;
+}
+
+static int unchanged_scope(void)
+{
+    acct_domain *d;
+    WARD_CHECK(!start(&d, 1));
+    acct_view *v;
+    acct_id id;
+    ac_tx_result r;
+    WARD_CHECK(!acct_snapshot(d, NULL, &v));
+    WARD_CHECK(!reject_unchanged(NULL, 1, S("users"), 10));
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10));
+    acct_view_drop(&v);
+    const acct_scope bad[] = {ACCT_ACCOUNTS, ACCT_MIXED};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        WARD_CHECK(!acct_issue_op(d, i + 1, bad[i], 40, &id) && !acct_snapshot(d, &id, &v));
+        WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10));
+        WARD_CHECK(!acct_cancel_op(d, id, &r) && r.outcome == AC_TX_OLD);
+        WARD_CHECK(!edit_receipt(d, id, ACCT_OK, AC_TX_OLD, 0));
+        acct_view_drop(&v);
+    }
+    WARD_CHECK(!acct_issue_op(d, 3, ACCT_GROUPS, 40, &id) && !acct_snapshot(d, &id, &v));
+    WARD_CHECK(acct_group_unchanged(v, 1, S("users"), 10, NULL) == ACCT_INVALID);
+    WARD_CHECK(!reject_unchanged(v, 0, S("users"), 10));
+    WARD_CHECK(!reject_unchanged(v, 2, S("users"), 10));
+    WARD_CHECK(!reject_unchanged(v, 1, S("root"), 0));
+    WARD_CHECK(!reject_unchanged(v, 1, S("root"), 10));
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), UINT32_MAX));
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 11));
+    WARD_CHECK(!reject_unchanged(v, 1, S("user"), 10));
+    WARD_CHECK(!reject_unchanged(v, 1, S("users\0extra"), 10));
+    WARD_CHECK(!reject_unchanged(v, 1, (ac_span){0}, 10));
+    WARD_CHECK(!reject_unchanged(v, 1, S(""), 10));
+    char long_name[AC_ID_NAME_MAX + 1] = {0};
+    WARD_CHECK(!reject_unchanged(v, 1, (ac_span){long_name, sizeof(long_name)}, 10));
+    ++actor.session;
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10));
+    --actor.session;
+    actor.role = ACCT_INSPECT;
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10));
+    actor.role = ACCT_ADMIN;
+    WARD_CHECK(!edit_receipt(d, id, ACCT_OK, AC_TX_RESERVED, 0));
+    actor.now = 40;
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10));
+    WARD_CHECK(!edit_receipt(d, id, ACCT_OK, AC_TX_PENDING, 0));
+    WARD_CHECK(!acct_recover(d) && !edit_receipt(d, id, ACCT_OK, AC_TX_OLD, 0));
+    WARD_CHECK(!read_summary(d, 1, 2, 2));
+    acct_view_drop(&v);
+    acct_close(&d);
+
+    /* Split rows are accepted on import but do not identify a unique row. */
+    const ac_span split[] = {files[0], files[1], S("root:x:0:\nusers:x:10:a\nusers:x:10:"),
+                             files[3]};
+    const acct_config cfg = {.key = {4, 5, 6},
+                             .current = current,
+                             .context = &actor,
+                             .retention = 100,
+                             .gshadow = 1,
+                             .split = 1};
+    WARD_CHECK(!acct_open(&cfg, split, &d));
+    WARD_CHECK(!acct_issue_op(d, 1, ACCT_GROUPS, 80, &id) && !acct_snapshot(d, &id, &v));
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10));
+    WARD_CHECK(!acct_cancel_op(d, id, &r) && !edit_receipt(d, id, ACCT_OK, AC_TX_OLD, 0));
+    acct_view_drop(&v);
+    acct_close(&d);
+    return 0;
+}
+
+/* Change the monitor response only after the initial index check. */
+typedef struct {
+    unsigned calls;
+    acct_execution live;
+} second_sample;
+
+static acct_rc resample(void *context, acct_execution *out)
+{
+    second_sample *sample = context;
+    *out = ++sample->calls == 2 ? sample->live : actor;
+    return ACCT_OK;
+}
+
+static int unchanged_recheck(void)
+{
+    actor = (acct_execution){
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    second_sample sample = {.live = actor};
+    const acct_config cfg = {
+        .key = {5, 6, 7}, .current = resample, .context = &sample, .retention = 100, .gshadow = 1};
+    acct_domain *d;
+    acct_id id;
+    acct_view *v;
+    WARD_CHECK(!acct_open(&cfg, files, &d));
+    WARD_CHECK(!acct_issue_op(d, 1, ACCT_GROUPS, 40, &id) && !acct_snapshot(d, &id, &v));
+    sample.calls = 0;
+    ++sample.live.session;
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10) && sample.calls == 2);
+    WARD_CHECK(!edit_receipt(d, id, ACCT_OK, AC_TX_RESERVED, 0));
+    sample.calls = 0;
+    sample.live = actor;
+    sample.live.role = ACCT_INSPECT;
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10) && sample.calls == 2);
+    sample.calls = 0;
+    sample.live = actor;
+    sample.live.now = 40;
+    WARD_CHECK(!reject_unchanged(v, 1, S("users"), 10) && sample.calls == 2);
+    actor.now = 40;
+    WARD_CHECK(!acct_recover(d) && !edit_receipt(d, id, ACCT_OK, AC_TX_OLD, 0));
+    acct_view_drop(&v);
+    acct_close(&d);
+    return 0;
+}
+
+static int unchanged_epoch(void)
+{
+    acct_domain *d;
+    WARD_CHECK(!start(&d, 1));
+    acct_view *older, *active;
+    acct_id a, b;
+    WARD_CHECK(!acct_issue_op(d, 1, ACCT_GROUPS, 40, &a) && !acct_snapshot(d, &a, &older));
+    WARD_CHECK(!acct_issue_op(d, 2, ACCT_GROUPS, 40, &b) && !acct_snapshot(d, &b, &active));
+    const ac_change op = {.kind = AC_GROUP_CREATE, .name = S("team"), .id = 20};
+    acct_plan *plan;
+    ac_tx_result r;
+    WARD_CHECK(!acct_prepare(d, active, &op, 1, &plan));
+    WARD_CHECK(!reject_unchanged(active, 1, S("users"), 10));
+    WARD_CHECK(!acct_apply(d, &plan, &r) && r.outcome == AC_TX_NEW && r.pending == 1);
+    WARD_CHECK(!edit_receipt(d, b, ACCT_OK, AC_TX_NEW, 0));
+    /* The exact name and gid still match, but this epoch cannot be used. */
+    WARD_CHECK(!reject_unchanged(older, 1, S("users"), 10));
+    WARD_CHECK(!acct_cancel_op(d, a, &r) && !edit_receipt(d, a, ACCT_OK, AC_TX_OLD, 0));
+    WARD_CHECK(!read_summary(d, 2, 2, 3));
+    acct_view_drop(&active);
+    acct_view_drop(&older);
+    acct_close(&d);
+    return 0;
+}
+
+typedef struct {
+    acct_view *view;
+    acct_rc status;
+    ac_tx_result receipt;
+} group_job;
+
+static void *same_group(void *context)
+{
+    group_job *job = context;
+    job->status = acct_group_unchanged(job->view, 1, S("users"), 10, &job->receipt);
+    return NULL;
+}
+
+static int unchanged_replay(void)
+{
+    acct_domain *d;
+    acct_id id;
+    WARD_CHECK(!start(&d, 1) && !acct_issue_op(d, 1, ACCT_GROUPS, 50, &id));
+    group_job jobs[2] = {0};
+    pthread_t threads[2];
+    for (size_t i = 0; i < 2; ++i)
+        WARD_CHECK(!acct_snapshot(d, &id, &jobs[i].view));
+    for (size_t i = 0; i < 2; ++i)
+        WARD_CHECK(!pthread_create(&threads[i], NULL, same_group, &jobs[i]));
+    int successes = 0;
+    for (size_t i = 0; i < 2; ++i) {
+        WARD_CHECK(!pthread_join(threads[i], NULL));
+        const ac_tx_result *r = &jobs[i].receipt;
+        if (jobs[i].status == ACCT_OK) {
+            ++successes;
+            WARD_CHECK(r->outcome == AC_TX_OLD && r->epoch == 1 && !r->pending &&
+                       r->id.domain == id.number.domain && r->id.number == id.number.number);
+        } else {
+            WARD_CHECK(jobs[i].status == ACCT_CONFLICT && !r->outcome && !r->epoch);
+        }
+    }
+    WARD_CHECK(successes == 1 && !edit_receipt(d, id, ACCT_OK, AC_TX_OLD, 1));
+    acct_view *more;
+    WARD_CHECK(acct_snapshot(d, &id, &more) == ACCT_CONFLICT && !more);
+    WARD_CHECK(!reject_unchanged(jobs[0].view, 1, S("users"), 10));
+    ac_tx_result r;
+    WARD_CHECK(!acct_cancel_op(d, id, &r) && r.outcome == AC_TX_OLD);
+    WARD_CHECK(!edit_receipt(d, id, ACCT_OK, AC_TX_OLD, 1));
+    acct_audit_record audit;
+    WARD_CHECK(acct_audit_lookup(d, id, &audit) == ACCT_NOT_FOUND && !audit.operation);
+    actor.role = ACCT_DELIVER;
+    actor.recipient = 1;
+    acct_event event;
+    WARD_CHECK(acct_notify_next(d, &event) == ACCT_UNKNOWN && !event.operation);
+    actor.recipient = 0;
+    actor.role = ACCT_ADMIN;
+    WARD_CHECK(!read_summary(d, 1, 2, 2));
+
+    int flag = 1;
+    WARD_CHECK(acct_lookup_edit(d, id, NULL, &flag) == ACCT_INVALID && !flag);
+    WARD_CHECK(acct_lookup_edit(d, id, &r, NULL) == ACCT_INVALID && !r.outcome);
+    WARD_CHECK(!edit_receipt(NULL, id, ACCT_INVALID, AC_TX_EMPTY, 0));
+    acct_id bad = id;
+    ++bad.request;
+    WARD_CHECK(!edit_receipt(d, bad, ACCT_UNKNOWN, AC_TX_EMPTY, 0));
+    bad = id;
+    bad.scope = ACCT_ACCOUNTS;
+    WARD_CHECK(!edit_receipt(d, bad, ACCT_UNKNOWN, AC_TX_EMPTY, 0));
+    bad = id;
+    ++bad.key.root;
+    WARD_CHECK(!edit_receipt(d, bad, ACCT_UNKNOWN, AC_TX_EMPTY, 0));
+    ++actor.grant;
+    WARD_CHECK(!edit_receipt(d, id, ACCT_UNKNOWN, AC_TX_EMPTY, 0));
+    --actor.grant;
+    ++actor.session;
+    WARD_CHECK(!edit_receipt(d, id, ACCT_UNKNOWN, AC_TX_EMPTY, 0));
+    --actor.session;
+    actor.role = ACCT_INSPECT;
+    WARD_CHECK(!edit_receipt(d, id, ACCT_DENIED, AC_TX_EMPTY, 0));
+    actor.role = ACCT_ADMIN;
+
+    /* Keep every other slot reserved. At expiry only this slot can be reused. */
+    acct_id next;
+    for (uint64_t request = 2; request <= AC_TX_SLOTS; ++request)
+        WARD_CHECK(!acct_issue_op(d, request, ACCT_GROUPS, 500, &next));
+    actor.now = 109;
+    WARD_CHECK(!edit_receipt(d, id, ACCT_OK, AC_TX_OLD, 1));
+    WARD_CHECK(acct_issue_op(d, AC_TX_SLOTS + 1, ACCT_GROUPS, 500, &next) == ACCT_LIMIT);
+    actor.now = 110;
+    WARD_CHECK(!edit_receipt(d, id, ACCT_UNKNOWN, AC_TX_EMPTY, 0));
+    WARD_CHECK(!acct_issue_op(d, AC_TX_SLOTS + 1, ACCT_GROUPS, 500, &next));
+    WARD_CHECK(!reject_unchanged(jobs[1].view, 1, S("users"), 10));
+    WARD_CHECK(!edit_receipt(d, next, ACCT_OK, AC_TX_RESERVED, 0));
+    WARD_CHECK(!acct_cancel_op(d, next, &r) && !edit_receipt(d, next, ACCT_OK, AC_TX_OLD, 0));
+    WARD_CHECK(!edit_receipt(d, id, ACCT_UNKNOWN, AC_TX_EMPTY, 0));
+    WARD_CHECK(!read_summary(d, 1, 2, 2));
+    for (size_t i = 0; i < 2; ++i)
+        acct_view_drop(&jobs[i].view);
+    acct_close(&d);
+    return 0;
+}
+
 static acct_rc ready(void *ctx, const ac_image *image, const acct_execution *who, const acct_id *id,
                      ac_image *candidate)
 {
@@ -600,6 +860,10 @@ static int limits_and_projection(void)
 
 int main(void)
 {
+    WARD_CHECK(!unchanged_scope());
+    WARD_CHECK(!unchanged_recheck());
+    WARD_CHECK(!unchanged_epoch());
+    WARD_CHECK(!unchanged_replay());
     WARD_CHECK(!limits_and_projection());
     WARD_CHECK(!write_lifetime());
     WARD_CHECK(!invalid_open());

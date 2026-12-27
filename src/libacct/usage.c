@@ -58,14 +58,18 @@ static const struct {
     {"userdel", "HOST usage\n"
                 "  userdel NAME\n"
                 "  Remove the synthetic account. Home files stay untouched.\n" HELP},
-    {"groupadd", "HOST usage\n"
-                 "  groupadd [-r] [-K PAIR] [-g GID] [-U USERS] GROUP\n"
-                 "  Omitting -g or using -r requires a trusted creation profile.\n"
-                 "  -K, --key PAIR            Narrow GID_MIN or GID_MAX with KEY=VALUE. No -r.\n"
-                 "  Requires separate profile permission. Use -K once per key.\n"
-                 "  -r, --system              Use the system group ID range.\n"
-                 "  -g, --gid GID             Set the numeric group ID.\n"
-                 "  -U, --users USERS         List members separated by commas.\n" HELP},
+    {"groupadd",
+     "HOST usage\n"
+     "  groupadd [-r] [-K PAIR] [-g GID] [-U USERS] GROUP\n"
+     "  groupadd -f [-g GID] GROUP\n"
+     "  -f, --force               Accept an existing ordinary group unchanged or\n"
+     "                            reselect an occupied GID. Separate permission required.\n"
+     "  Omitting -g or using -f, -K or -r requires a trusted creation profile.\n"
+     "  -K, --key PAIR            Narrow GID_MIN or GID_MAX with KEY=VALUE. No -r.\n"
+     "  Requires separate profile permission. Use -K once per key.\n"
+     "  -r, --system              Use the system group ID range.\n"
+     "  -g, --gid GID             Set the numeric group ID.\n"
+     "  -U, --users USERS         List members separated by commas.\n" HELP},
     {"groupmod", "HOST usage\n"
                  "  groupmod OPTIONS GROUP\n"
                  "  -g, --gid GID             Change the numeric group ID.\n"

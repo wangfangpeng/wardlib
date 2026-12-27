@@ -45,7 +45,7 @@ static size_t control(ac_span tool, ac_span *args)
     return n;
 }
 
-static int rejected(const ac_span *argv, size_t argc)
+static int bound_error(const ac_span *argv, size_t argc, acct_rc expected)
 {
     const ac_cmd_request empty_request = {0};
     const ac_cmd_binding empty_binding = {0};
@@ -59,12 +59,13 @@ static int rejected(const ac_span *argv, size_t argc)
                         .days = {"1", "2"}};
     ac_cmd_binding b = {.next = 1,
                         .default_group = 1,
+                        .group_force = 1,
                         .no_log_init = 1,
                         .range_min = 42,
                         .range_max = 43,
                         .length = 1,
                         .group = "g"};
-    WARD_CHECK(ac_cmd_parse_bound(argv, argc, &r, &b) == ACCT_UNSUPPORTED);
+    WARD_CHECK(ac_cmd_parse_bound(argv, argc, &r, &b) == expected);
     WARD_CHECK(r.kind == AC_CMD_NONE && !r.tool && !r.scope && !r.role && !r.count &&
                !r.target.data && !r.target.size && !r.iso8601 && !r.quiet && !r.sort);
     WARD_CHECK(!memcmp(r.days, empty_request.days, sizeof(r.days)));
@@ -74,9 +75,14 @@ static int rejected(const ac_span *argv, size_t argc)
                    !c->id && !c->primary && !c->field);
     }
     WARD_CHECK(!b.next && !b.default_group && !b.system && !b.no_home && !b.no_group &&
-               !b.own_group && !b.base && !b.no_log_init && !b.range_min && !b.range_max &&
-               !b.length && !memcmp(b.group, empty_binding.group, sizeof(b.group)));
+               !b.own_group && !b.base && !b.no_log_init && !b.group_force && !b.range_min &&
+               !b.range_max && !b.length && !memcmp(b.group, empty_binding.group, sizeof(b.group)));
     return 0;
+}
+
+static int rejected(const ac_span *argv, size_t argc)
+{
+    return bound_error(argv, argc, ACCT_UNSUPPORTED);
 }
 
 static int unmapped(void)
@@ -99,7 +105,6 @@ static int unmapped(void)
         REJECT_CASE("gpasswd.04", "-Q", "--root", "/fixture"),
         REJECT_CASE("gpasswd.05", "-r", "--remove-password", ""),
         REJECT_CASE("gpasswd.06", "-R", "--restrict", ""),
-        REJECT_CASE("groupadd.01", "-f", "--force", ""),
         REJECT_CASE("groupadd.05", "-o", "--non-unique", ""),
         REJECT_CASE("groupadd.06", "-p", "--password", "ignored"),
         REJECT_CASE("groupadd.08", "-R", "--root", "/fixture"),
@@ -182,6 +187,51 @@ static int unmapped(void)
             }
         }
     }
+    return 0;
+}
+
+static int force_group(void)
+{
+    ac_cmd_request r;
+    ac_cmd_binding b;
+    const ac_span automatic[] = {S("groupadd"), S("-f"), S("A_2-team$")};
+    const ac_span exact[] = {S("groupadd"), S("staff"), S("--gid=42"), S("--force")};
+    WARD_CHECK(!ac_cmd_takes_next(S("groupadd"), S("-f")) &&
+               !ac_cmd_takes_next(S("groupadd"), S("--force")));
+    WARD_CHECK(!ac_cmd_parse_bound(automatic, 3, &r, &b));
+    WARD_CHECK(r.tool == AC_TOOL_GROUPADD && r.kind == AC_CMD_EDIT && r.role == ACCT_ADMIN &&
+               r.scope == ACCT_GROUPS && r.count == 1 && r.changes[0].kind == AC_GROUP_CREATE &&
+               same(r.changes[0].name, automatic[2]) && r.changes[0].id == UINT64_MAX &&
+               b.group_force && b.next && !b.system);
+    WARD_CHECK(!ac_cmd_parse_bound(exact, 4, &r, &b));
+    WARD_CHECK(r.count == 1 && same(r.target, S("staff")) && r.changes[0].id == 42 &&
+               b.group_force && !b.next);
+    WARD_CHECK(!ac_cmd_parse_bound(exact, 3, &r, &b) && !b.group_force);
+    REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("-f"), S("-g42"), S("staff"));
+    REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("--force"), S("staff"));
+#define BAD_FORCE(code, ...)                                                                       \
+    WARD_CHECK(!bound_error((ac_span[]){S("groupadd"), __VA_ARGS__},                               \
+                            sizeof((ac_span[]){S("groupadd"), __VA_ARGS__}) / sizeof(ac_span),     \
+                            code))
+    BAD_FORCE(ACCT_FORMAT, S("-f"), S("--force"), S("staff"));
+    BAD_FORCE(ACCT_FORMAT, S("-f"));
+    BAD_FORCE(ACCT_FORMAT, S("-f"), S("staff"), S("-g"));
+    BAD_FORCE(ACCT_FORMAT, S("-g-1"), S("--force"), S("staff"));
+    BAD_FORCE(ACCT_LIMIT, S("--force"), S("-g4294967295"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("--force=yes"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("-fr"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-U"), S("a"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("--users="), S("--force"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-r"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("-KGID_MIN=10"), S("--force"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("--key=GID_MAX=42"), S("staff"));
+    BAD_FORCE(ACCT_UNSUPPORTED, S("-f"), S("-o"), S("-g42"), S("staff"));
+    BAD_FORCE(ACCT_DENIED, S("-f"), S("root"));
+    const ac_span bad[] = {S("42"),  S("000"), S("a.b"),  S("a$b"),   S("$"),    S("a b"),
+                           S("a/b"), S("a:b"), S("-bad"), S("a\x7f"), S("a\xff")};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+        BAD_FORCE(ACCT_FORMAT, S("--force"), S("--"), bad[i]);
+#undef BAD_FORCE
     return 0;
 }
 
@@ -399,6 +449,7 @@ static int extra_options(void)
 
 int main(void)
 {
+    WARD_CHECK(!force_group());
     WARD_CHECK(!unmapped());
     WARD_CHECK(!extra_options());
     WARD_CHECK(!users() && !groups() && !dates() && !checks() && !bounds());

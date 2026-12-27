@@ -22,8 +22,8 @@ typedef struct {
      * instead of default_group. Never pass an unpublished -D candidate. */
     ac_span file;
     uint64_t user_source;
-    /* Separate, grant-bound permissions for -K and -l, both off by default. */
-    unsigned allow_narrow, allow_no_log_init;
+    /* Separate, grant-bound permissions for -K, useradd -l and groupadd -f. */
+    unsigned allow_narrow, allow_no_log_init, allow_group_force;
     unsigned mail_default; /* Validate the external value before converting to ac_user_mail. */
 } ac_creation_policy;
 
@@ -72,6 +72,7 @@ typedef struct {
     ac_fail_view failure; /* Query only. Clear never attests a resulting state. */
     acct_id id;           /* Populated once an edit number has been issued. */
     ac_tx_result receipt; /* OLD or NEW is conclusive. Never replay on doubt. */
+    int unchanged;        /* OLD explicitly confirmed an existing group. Never inferred from OLD. */
     acct_rc cause;        /* Original edit error if reconciliation is needed. */
 } ac_dispatch_result;
 

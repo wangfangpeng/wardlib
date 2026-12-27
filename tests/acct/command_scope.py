@@ -33,7 +33,7 @@ HELP = {"chage": 3, "chpasswd": 3, "gpasswd": 3, "groupadd": 3, "groupdel": 2,
         "groupmod": 3, "grpck": 1, "pwck": 2, "useradd": 11, "userdel": 2}
 CREATION = {"useradd": {2: "BASE_DIR", 13: "RANGE_KEY", 14: "NO_LOG_INIT", 16: "NO_HOME",
                         17: "NO_GROUP", 20: "SYSTEM", 25: "OWN_GROUP"},
-            "groupadd": {4: "RANGE_KEY", 7: "SYSTEM"}}
+            "groupadd": {1: "GROUP_FORCE", 4: "RANGE_KEY", 7: "SYSTEM"}}
 DEFAULTS = {5: "DEFAULTS", 28: "AC_UD_HOME", 29: "AC_UD_EXPIRE", 30: "AC_UD_INACTIVE",
             31: "AC_UD_GROUP", 32: "AC_UD_SHELL"}
 CONDITION = {"chpasswd.07": "sha_crypt", "gpasswd.07": "gshadow"}
@@ -209,6 +209,13 @@ def classify(rows, options):
     check(not missing and set(counts) == set(CASES), f"unmatched case IDs {missing}")
 
 
+def without_comments(data):
+    """Ignore C comments but preserve literals such as fixture paths."""
+    tokens = re.compile(r'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|//[^\n]*|/\*.*?\*/''',
+                        re.S)
+    return tokens.sub(lambda m: m[1] or (" " + "\n" * m[0].count("\n")), data)
+
+
 def check_rejections(rows):
     """Every unmapped spelling must have a corresponding C rejection case."""
     expected = {}
@@ -226,6 +233,7 @@ def check_rejections(rows):
     actual = {}
     for unit in ("command", "chpasswd"):
         data = Path(__file__).with_name(unit + ".c").read_text(encoding="utf-8")
+        data = without_comments(data)
         cases = entries.findall(data)
         check(len(cases) == len(re.findall(r'^\s*REJECT_CASE\(', data, re.M)),
               f"unrecognized rejection test format in {unit}")

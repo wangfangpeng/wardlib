@@ -56,7 +56,7 @@ acct_rc ac_cmd_parse(const ac_span *argv, size_t argc, ac_cmd_request *out);
  * fields against the authorized write snapshot before preparation. */
 typedef struct {
     int next, default_group;
-    int system, no_home, no_group, own_group, base, no_log_init;
+    int system, no_home, no_group, own_group, base, no_log_init, group_force;
     uint32_t range_min, range_max; /* Zero means no command override, never an ID. */
     size_t length;
     char group[AC_ID_NAME_MAX];

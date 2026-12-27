@@ -14,7 +14,7 @@ typedef struct {
     acct_execution issuer;
     acct_event event;
     acct_audit_record audit;
-    int prepared;
+    int prepared, unchanged;
 } operation;
 
 struct acct_domain {
@@ -277,8 +277,10 @@ acct_rc acct_issue_op(acct_domain *d, uint64_t request, acct_scope scope, uint64
     return leave(d, rc);
 }
 
-static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out)
+static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out, int *unchanged)
 {
+    if (unchanged)
+        *unchanged = 0;
     if (!out)
         return ACCT_INVALID;
     *out = (ac_tx_result){0};
@@ -293,17 +295,31 @@ static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out
         rc = from_tx(ac_tx_cancel(&d->store, binding(d, &who, id), id.number, out));
     else
         rc = from_tx(ac_tx_lookup(&d->store, binding(d, &who, id), id.number, out));
-    return leave(d, rc);
+    int same = !rc && out->outcome == AC_TX_OLD && d->ops[k].unchanged;
+    rc = leave(d, rc);
+    if (!rc && unchanged)
+        *unchanged = same;
+    return rc;
+}
+
+acct_rc acct_lookup_edit(acct_domain *d, acct_id id, ac_tx_result *out, int *unchanged)
+{
+    if (!unchanged) {
+        if (out)
+            *out = (ac_tx_result){0};
+        return ACCT_INVALID;
+    }
+    return receipt(d, id, 0, out, unchanged);
 }
 
 acct_rc acct_cancel_op(acct_domain *d, acct_id id, ac_tx_result *out)
 {
-    return receipt(d, id, 1, out);
+    return receipt(d, id, 1, out, NULL);
 }
 
 acct_rc acct_lookup(acct_domain *d, acct_id id, ac_tx_result *out)
 {
-    return receipt(d, id, 0, out);
+    return receipt(d, id, 0, out, NULL);
 }
 
 acct_rc acct_audit_lookup(acct_domain *d, acct_id id, acct_audit_record *out)
@@ -469,6 +485,60 @@ acct_rc acct_write_index(const acct_view *v, uint64_t grant, ac_scratch *out)
         files[i] = ac_image_table(v->image, (ac_kind)i);
     return ac_index_files(files, v->image->gshadow, v->image->split, out).error ? ACCT_FORMAT
                                                                                 : ACCT_OK;
+}
+
+/* The index refers to the captured image. Check uniqueness on that immutable
+ * copy, then revalidate its epoch, the grant and the reservation under one
+ * lock. An ordinary cancellation can never produce the unchanged reason. */
+acct_rc acct_group_unchanged(const acct_view *v, uint64_t grant, ac_span name, uint32_t gid,
+                             ac_tx_result *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_tx_result){0};
+    if (!v || v->id.scope != ACCT_GROUPS || !gid || gid == UINT32_MAX || !name.data || !name.size ||
+        name.size > AC_ID_NAME_MAX || (name.size == 4 && !memcmp(name.data, "root", 4)))
+        return ACCT_DENIED;
+    ac_scratch index;
+    acct_rc rc = acct_write_index(v, grant, &index);
+    if (rc)
+        return rc;
+    size_t matches = 0;
+    for (size_t i = 0; i < index.used[AC_GROUP]; ++i) {
+        const ac_ref *row = &index.rows[AC_GROUP][i];
+        if (row->name.size == name.size && !memcmp(row->name.data, name.data, name.size)) {
+            ++matches;
+            if (row->id != gid)
+                rc = ACCT_CONFLICT;
+        }
+    }
+    (void)ward_memzero(&index, sizeof(index));
+    if (rc || matches != 1)
+        return ACCT_CONFLICT;
+    acct_domain *d = v->domain;
+    acct_execution who;
+    rc = enter(d, ACCT_ADMIN, &who);
+    if (rc)
+        return rc;
+    size_t slot;
+    uint64_t epoch = 0;
+    rc = reserved(d, &who, v->id, &slot);
+    if (!rc)
+        rc = from_tx(ac_tx_visible(&d->store, &epoch));
+    if (!rc && (epoch != v->epoch || d->ops[slot].prepared || !same_actor(&v->who, &who)))
+        rc = ACCT_CONFLICT;
+    ac_tx_result result = {0};
+    if (!rc) {
+        rc = from_tx(ac_tx_cancel(&d->store, binding(d, &who, v->id), v->id.number, &result));
+        if (!rc && (result.outcome != AC_TX_OLD || result.epoch != epoch))
+            rc = ACCT_RECOVERY;
+        if (!rc)
+            d->ops[slot].unchanged = 1;
+    }
+    rc = leave(d, rc);
+    if (!rc)
+        *out = result;
+    return rc;
 }
 
 acct_rc acct_status(const acct_view *v, acct_summary *out)

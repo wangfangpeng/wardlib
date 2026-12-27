@@ -25,6 +25,7 @@ typedef enum {
     RANGE_KEY,
     LIST,
     NO_LOG_INIT,
+    GROUP_FORCE,
     ISO,
     READ_ONLY,
     RESET,
@@ -87,6 +88,7 @@ static const struct {
                 {AC_TOOL_USERMOD, 'l', "login", RENAME},
                 {AC_TOOL_USERMOD, 'e', "expiredate", EXPIRE},
                 {AC_TOOL_USERMOD, 'f', "inactive", INACTIVE},
+                {AC_TOOL_GROUPADD, 'f', "force", GROUP_FORCE},
                 {AC_TOOL_GROUPADD, 'g', "gid", GID},
                 {AC_TOOL_GROUPADD, 'U', "users", MEMBERS},
                 {AC_TOOL_GROUPMOD, 'g', "gid", GID},
@@ -436,12 +438,39 @@ static acct_rc numeric_edits(const parsed *p, ac_cmd_request *r)
     return ACCT_OK;
 }
 
+/* Restrict the idempotent mode to unambiguous local group names. */
+static int ordinary_group_name(ac_span name)
+{
+    int numeric = 1;
+    for (size_t i = 0; i < name.size; ++i) {
+        unsigned char c = (unsigned char)name.data[i];
+        if (c >= '0' && c <= '9')
+            continue;
+        numeric = 0;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i && c == '-') ||
+            (i && c == '$' && i + 1 == name.size))
+            continue;
+        return 0;
+    }
+    return !numeric;
+}
+
 static acct_rc edits(const parsed *p, ac_cmd_request *r)
 {
     const option *opt = p->opts;
     if (p->cmd == AC_TOOL_USERDEL || p->cmd == AC_TOOL_GROUPDEL)
         return append(
             r, (ac_change){.kind = p->cmd == AC_TOOL_USERDEL ? AC_USER_DROP : AC_GROUP_DROP});
+    if (opt[GROUP_FORCE].present) {
+        if (!p->binding || opt[MEMBERS].present || opt[SYSTEM].present || p->binding->range_min ||
+            p->binding->range_max)
+            return ACCT_UNSUPPORTED;
+        if (!ordinary_group_name(p->target))
+            return ACCT_FORMAT;
+        if (equals(p->target, "root"))
+            return ACCT_DENIED;
+        p->binding->group_force = 1;
+    }
     if (p->binding && (p->binding->range_min || p->binding->range_max)) {
         if (opt[SYSTEM].present ||
             (p->binding->range_max && p->binding->range_min > p->binding->range_max))
