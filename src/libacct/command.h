@@ -72,7 +72,7 @@ typedef struct {
     ac_span items[AC_MEMBERS];
 } ac_cmd_list;
 acct_rc ac_cmd_parse_dispatch(const ac_span *argv, size_t argc, ac_cmd_request *out,
-                              ac_cmd_binding *binding, ac_cmd_list *list);
+                              ac_cmd_binding *binding, ac_cmd_list *list, ac_group_error *error);
 
 /* Separate, non-executable projection for useradd. These spans borrow argv.
  * No edit request, permissions, filesystem handles or issued ID are returned. */

@@ -75,7 +75,9 @@ def parse_options(cmd, header, batch, defaults, usage):
     fields = only(r"typedef\s+enum\s*\{([^{}]+)\}\s*key\s*;", cmd)
     keys = [field.strip() for field in fields.split(",")]
     check(keys[-1] == "OPTIONS" and len(keys) == len(set(keys)), "key enum")
-    required(cmd, "if (k < LIST)", "if (k == OPTIONS) return ACCT_UNSUPPORTED;",
+    required(cmd, "if (k < LIST)", 'if (k == OPTIONS) { if ((p->cmd == AC_TOOL_GROUPMOD || '
+             'p->cmd == AC_TOOL_GROUPADD) && equals(token, "-N")) p->group_usage = 1; '
+             'return ACCT_UNSUPPORTED; }',
              "if (p->opts[k].present && k != MAKE_HOME && k != SKEL && k != GROUP_APPEND) return ACCT_FORMAT;",
              'return cmd == AC_TOOL_GROUPMOD && equals(flag, "-aU");',
              'if (append_users(cmd, flag)) return 1;',
@@ -84,8 +86,8 @@ def parse_options(cmd, header, batch, defaults, usage):
              """equals(spelling, "create-home") : token.data[1] == 'm') k = MAKE_HOME;""",
              """equals(spelling, "skel") : token.data[1] == 'k') k = SKEL;""",
              "if (k == SKEL && !ac_account_path(value)) return ACCT_FORMAT;",
-             "return parse_request(argv, argc, out, binding, NULL, NULL);",
-             "return parse_request(argv, argc, out, binding, NULL, list);",
+             "return parse_request(argv, argc, out, binding, NULL, NULL, NULL);",
+             "return parse_request(argv, argc, out, binding, NULL, list, error);",
              "return ac_cmd_parse_bound(argv, argc, out, NULL);",
              "if (!opt[UID].present || !opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
              "if (!opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
@@ -901,6 +903,47 @@ def check_combined():
     check(vectors == "".join(lines).encode("ascii"), "review combined group vectors")
 
 
+def group_edit_vectors():
+    """Preserve empty arguments, original exit codes, snapshots and diagnostic checksums."""
+    columns = ("sample command exit changed_files primary_gids group_rows gshadow_rows "
+               "passwd_backup_sha256 group_backup_sha256 gshadow_backup_sha256 "
+               "stdout_bytes stderr_bytes stderr_sha256 stderr_note").split()
+    files = (
+        ("edits", "e24d359c3234dbffa0c24800e8beb19a8ef1edd1535b629f56eb25630787d179",
+         [("u", 48), ("i", 24)]),
+        ("keys", "1674dc4da621e9390db0cf180d17584f9c6770db98eeda9adf7126a0117a9e90",
+         [("k", 24)]))
+    lines = []
+    for name, digest, batches in files:
+        data = Path(__file__).with_name(f"group_{name}.tsv").read_bytes()
+        check(hashlib.sha256(data).hexdigest() == digest, f"review group {name} capture")
+        ids = [f"{prefix}{i:02d}" for prefix, n in batches for i in range(1, n + 1)]
+        rows = list(csv.reader(data.decode("ascii").splitlines(), delimiter="\t", strict=True))
+        check(rows[0] == columns and len(rows) == len(ids) + 1, f"group {name} table")
+        for sample, row in zip(ids, rows[1:]):
+            check(len(row) == len(columns) and row[0] == sample, f"group edit row {sample}")
+            case, command, code, changed, primary, group, shadow, *tail = row
+            check(command.startswith(("./tools/groupadd ", "./tools/groupmod ")), case)
+            args = ["" if a == "<empty>" else a for a in command[8:].split(" ")]
+            check(len(args) < 12 and code in {"0", "3", "4", "6", "9", "10"}, case)
+            error = (tail[6] + "\n").encode("ascii") if code != "0" else b""
+            check(tail[3:6] == ["0", str(len(error)), hashlib.sha256(error).hexdigest()
+                                if error else "-"] and (tail[6] == "-") == (not error), case)
+            groups = [r.split(":") for r in group.split(";")]
+            paired = [r.split(":") for r in shadow.split(";")]
+            check([r[0] for r in groups] == [r[0] for r in paired], f"{case} row order")
+            check(primary in ("1000,1000,1000,1000", "1004,1004,1004,1004") and
+                  primary.split(",")[0] in {r[2] for r in groups}, f"{case} primary group")
+            for k, table in enumerate(("passwd", "group", "gshadow")):
+                check((tail[k] != "-") == (table + "-" in changed.split(",")), case)
+            if error:
+                check(changed in ("-", ".pwd.lock") and group == "base:x:1000:;aux:x:1002:alice"
+                      and shadow == "base:!::;aux:!:dan:alice", f"{case} failure changed tables")
+            fields = [json.dumps(case), code, *map(json.dumps, args)]
+            lines.append("COMBINED(" + ", ".join(fields) + ")\n")
+    return "".join(lines).encode("ascii")
+
+
 def check_group_help():
     """Check command spelling, streams and changes without copying upstream help."""
     data = Path(__file__).with_name("group_help.tsv").read_bytes()
@@ -937,6 +980,8 @@ def audit(check_review=True):
     check_sysgid()
     check_group_lists()
     check_combined()
+    check(group_edit_vectors() == Path(__file__).with_name("group_edit_vectors.inc").read_bytes(),
+          "review group edit vectors")
     check_group_help()
     check_home_observations(rows)
     check_home_overrides()

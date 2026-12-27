@@ -277,7 +277,26 @@ acct_rc acct_issue_op(acct_domain *d, uint64_t request, acct_scope scope, uint64
     return leave(d, rc);
 }
 
-static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out, int *unchanged)
+typedef struct {
+    const acct_view *view;
+    int prepared, confirmed;
+} group_check;
+
+/* Check the original reservation, phase and epoch in the same critical
+ * section as cancellation. A previous OLD outcome proves no diagnosis. */
+static int group_current(acct_domain *d, const acct_execution *who, size_t slot, group_check *check)
+{
+    const acct_view *v = check->view;
+    uint64_t epoch;
+    ac_tx_result before;
+    return d->ops[slot].prepared == check->prepared && same_actor(&v->who, who) &&
+           !ac_tx_lookup(&d->store, binding(d, who, v->id), v->id.number, &before) &&
+           before.outcome == AC_TX_RESERVED && !ac_tx_visible(&d->store, &epoch) &&
+           epoch == v->epoch;
+}
+
+static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out, int *unchanged,
+                       group_check *check)
 {
     if (unchanged)
         *unchanged = 0;
@@ -291,9 +310,12 @@ static acct_rc receipt(acct_domain *d, acct_id id, int cancel, ac_tx_result *out
     size_t k = slot_of(d, id.number);
     if (!same_key(id.key, d->cfg.key) || k == AC_TX_SLOTS || !same_actor(&d->ops[k].issuer, &who))
         rc = ACCT_UNKNOWN;
-    else if (cancel)
+    else if (cancel) {
+        int current = check && group_current(d, &who, k, check);
         rc = from_tx(ac_tx_cancel(&d->store, binding(d, &who, id), id.number, out));
-    else
+        if (current && !rc && out->outcome == AC_TX_OLD && out->epoch == check->view->epoch)
+            check->confirmed = 1;
+    } else
         rc = from_tx(ac_tx_lookup(&d->store, binding(d, &who, id), id.number, out));
     int same = !rc && out->outcome == AC_TX_OLD && d->ops[k].unchanged;
     rc = leave(d, rc);
@@ -309,17 +331,33 @@ acct_rc acct_lookup_edit(acct_domain *d, acct_id id, ac_tx_result *out, int *unc
             *out = (ac_tx_result){0};
         return ACCT_INVALID;
     }
-    return receipt(d, id, 0, out, unchanged);
+    return receipt(d, id, 0, out, unchanged, NULL);
 }
 
 acct_rc acct_cancel_op(acct_domain *d, acct_id id, ac_tx_result *out)
 {
-    return receipt(d, id, 1, out, NULL);
+    return receipt(d, id, 1, out, NULL, NULL);
+}
+
+acct_rc acct_cancel_group_edit(const acct_view *v, int prepared, ac_tx_result *out, int *confirmed)
+{
+    if (out)
+        *out = (ac_tx_result){0};
+    if (!confirmed)
+        return ACCT_INVALID;
+    *confirmed = 0;
+    if (!v || !v->image || v->id.scope != ACCT_GROUPS || (prepared != 0 && prepared != 1))
+        return ACCT_INVALID;
+    group_check check = {v, prepared, 0};
+    acct_rc rc = receipt(v->domain, v->id, 1, out, NULL, &check);
+    if (!rc)
+        *confirmed = check.confirmed;
+    return rc;
 }
 
 acct_rc acct_lookup(acct_domain *d, acct_id id, ac_tx_result *out)
 {
-    return receipt(d, id, 0, out, NULL);
+    return receipt(d, id, 0, out, NULL, NULL);
 }
 
 acct_rc acct_audit_lookup(acct_domain *d, acct_id id, acct_audit_record *out)
@@ -723,6 +761,14 @@ static acct_rc check_age(const ac_image *image, ac_span name)
 acct_rc acct_prepare(acct_domain *d, const acct_view *v, const ac_change *batch, size_t count,
                      acct_plan **out)
 {
+    return acct_prepare_detail(d, v, batch, count, out, NULL);
+}
+
+acct_rc acct_prepare_detail(acct_domain *d, const acct_view *v, const ac_change *batch,
+                            size_t count, acct_plan **out, ac_group_error *error)
+{
+    if (error)
+        *error = AC_GERR_NONE;
     if (!out)
         return ACCT_INVALID;
     *out = NULL;
@@ -748,7 +794,8 @@ acct_rc acct_prepare(acct_domain *d, const acct_view *v, const ac_change *batch,
             break;
         }
         const ac_image *source = i ? p->candidate : v->image;
-        rc = from_image(ac_image_rewrite(source, &batch[i], tmp, &scratch));
+        rc = from_image(ac_image_rewrite_detail(source, &batch[i], tmp, &scratch,
+                                                v->id.scope == ACCT_GROUPS ? error : NULL));
         if (!rc && batch[i].kind == AC_USER_AGE) {
             ac_id_snapshot target;
             rc = from_image(ac_id_read(&tmp->ids, batch[i].name, &target));

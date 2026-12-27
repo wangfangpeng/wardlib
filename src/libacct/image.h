@@ -67,6 +67,22 @@ ac_id_result ac_image_check(const ac_image *image, const ac_id_map *checkpoint,
                             ac_scratch *scratch);
 ac_id_result ac_image_rewrite(const ac_image *src, const ac_change *change, ac_image *out,
                               ac_scratch *scratch);
+/* Internal cause at the point of rejection. Never stores names or table data.
+ * Generic API status remains unchanged. No diagnostic may be published until
+ * the caller has established the outcome of the original operation. */
+typedef enum {
+    AC_GERR_NONE,
+    AC_GERR_USAGE,
+    AC_GERR_GID_TAKEN,
+    AC_GERR_GID_EXHAUSTED,
+    AC_GERR_MISSING_GROUP,
+    AC_GERR_PRIMARY,
+    AC_GERR_NAME_TAKEN,
+    AC_GERR_MISSING_MEMBER
+} ac_group_error;
+
+ac_id_result ac_image_rewrite_detail(const ac_image *src, const ac_change *change, ac_image *out,
+                                     ac_scratch *scratch, ac_group_error *error);
 /* For trusted transaction code. Values are borrowed from the image. */
 ac_id_result ac_image_find(const ac_image *image, ac_kind kind, ac_span name, ac_record *out,
                            ac_span *line);

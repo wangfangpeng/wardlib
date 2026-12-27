@@ -574,25 +574,32 @@ static int projected_members(void)
     ac_cmd_binding b;
     ac_cmd_list list;
     const ac_span add[] = {S("groupadd"), S("-f"), S("-U"), S(",z,zz,z,Z,,zz,a,"), S("team")};
-    WARD_CHECK(!ac_cmd_parse_dispatch(add, 5, &r, &b, &list));
+    WARD_CHECK(!ac_cmd_parse_dispatch(add, 5, &r, &b, &list, NULL));
     WARD_CHECK(list.count == 4 && same(list.items[0], S("z")) && same(list.items[1], S("zz")) &&
                same(list.items[2], S("Z")) && same(list.items[3], S("a")));
     WARD_CHECK(same(r.changes[1].value, add[3]) && b.group_force);
     const ac_span empty[] = {S("groupadd"), S("-f"), S("-U"), S(""), S("team")};
-    WARD_CHECK(!ac_cmd_parse_dispatch(empty, 5, &r, &b, &list) && !list.count && r.count == 2 &&
-               r.changes[1].kind == AC_GROUP_MEMBERS && !r.changes[1].value.size && b.group_force);
+    WARD_CHECK(!ac_cmd_parse_dispatch(empty, 5, &r, &b, &list, NULL) && !list.count &&
+               r.count == 2 && r.changes[1].kind == AC_GROUP_MEMBERS && !r.changes[1].value.size &&
+               b.group_force);
     const ac_span duplicate[] = {S("groupmod"), S("-U"), S("a,a"), S("team")};
     WARD_CHECK(ac_cmd_parse(duplicate, 4, &r) == ACCT_FORMAT && !r.count);
     WARD_CHECK(ac_cmd_parse_bound(duplicate, 4, &r, &b) == ACCT_FORMAT && !r.count);
     const ac_span replace[] = {S("groupmod"), S("--users=c,b,c,a"), S("team")};
-    WARD_CHECK(!ac_cmd_parse_dispatch(replace, 3, &r, NULL, &list) && list.count == 3 &&
+    WARD_CHECK(!ac_cmd_parse_dispatch(replace, 3, &r, NULL, &list, NULL) && list.count == 3 &&
                same(list.items[0], S("c")) && same(list.items[1], S("b")) &&
                same(list.items[2], S("a")));
     const ac_span bad[] = {S("groupmod"), S("-aU"), S("b,a,b"), S("-n42"), S("team")};
-    WARD_CHECK(ac_cmd_parse_dispatch(bad, 5, &r, &b, &list) == ACCT_FORMAT && !r.count &&
+    WARD_CHECK(ac_cmd_parse_dispatch(bad, 5, &r, &b, &list, NULL) == ACCT_FORMAT && !r.count &&
                !list.count && !list.items[0].data);
     const ac_span strict[] = {S("groupadd"), S("-g20"), S("-Ua,a"), S("team")};
-    WARD_CHECK(ac_cmd_parse_dispatch(strict, 4, &r, &b, &list) == ACCT_FORMAT && !list.count);
+    WARD_CHECK(ac_cmd_parse_bound(strict, 4, &r, &b) == ACCT_FORMAT && !b.group_force);
+    WARD_CHECK(!ac_cmd_parse_dispatch(strict, 4, &r, NULL, &list, NULL) && list.count == 1 &&
+               same(list.items[0], S("a")));
+    const ac_span system[] = {S("groupadd"), S("-r"), S("--users=c,b,c,a,"), S("team")};
+    WARD_CHECK(!ac_cmd_parse_dispatch(system, 4, &r, &b, &list, NULL) && b.system && b.next &&
+               !b.group_force && list.count == 3 && same(list.items[0], S("c")) &&
+               same(list.items[1], S("b")) && same(list.items[2], S("a")));
     return 0;
 }
 

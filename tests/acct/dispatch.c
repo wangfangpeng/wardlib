@@ -1399,6 +1399,14 @@ static int member_list_limits(void)
     WARD_CHECK(RUN(1, S("groupmod"), S("-Ub,b"), S("--users=c"), S("users")) == ACCT_FORMAT);
     WARD_CHECK(RUN(1, S("groupmod"), S("-a"), S("-Ub,,b,../c"), S("users")) == ACCT_FORMAT);
     WARD_CHECK(RUN(1, S("groupadd"), S("-f"), S("-Ua,a,,."), S("users")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-U,,,"), S("new")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-Ua"), S("--users=a"), S("new")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-r"), S("-U"), S(""), S("-Ua"), S("new")) == ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("groupmod"), S("-g14"), S("-Ua"), S("--users=a"), S("-naux"), S("users")) ==
+               ACCT_FORMAT);
+    WARD_CHECK(RUN(1, S("groupdel"), S("--force"), S("users")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("groupdel"), S("-f"), S("absent")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!f.deliveries && !out.id.request);
     /* Other list options retain their strict grammar. */
     WARD_CHECK(RUN(1, S("gpasswd"), S("-Mb,b"), S("users")) == ACCT_FORMAT);
     WARD_CHECK(RUN(1, S("gpasswd"), S("-Ab,,c"), S("users")) == ACCT_FORMAT);
@@ -1424,6 +1432,107 @@ static int member_list_limits(void)
     WARD_CHECK(out.receipt.outcome == AC_TX_OLD && out.receipt.epoch == 4);
     WARD_CHECK(!RUN(6, S("groupmod"), S("--users="), S("users")));
     WARD_CHECK(RUN(7, S("gpasswd"), S("-dc"), S("users")) == ACCT_NOT_FOUND);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int group_error_priority(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f));
+    /* A later option can take precedence over surplus operands. */
+    WARD_CHECK(RUN(1, S("groupmod"), S("a"), S("b"), S("--help")) == ACCT_FORMAT &&
+               !out.group_error && !out.id.request && ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(1, S("groupdel"), S("a"), S("b"), S("c"), S("-R"), S("/alt")) == ACCT_FORMAT &&
+               !out.group_error && !out.id.request && ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(1, S("groupadd"), S("a"), S("b"), S("--"), S("-R")) == ACCT_FORMAT &&
+               out.group_error == AC_GERR_USAGE && !out.id.request &&
+               ac_dispatch_group_exit(&out) == 2);
+    WARD_CHECK(RUN(1, S("groupdel"), S("--"), S("a"), S("b"), S("--help")) == ACCT_FORMAT &&
+               out.group_error == AC_GERR_USAGE && !out.id.request &&
+               ac_dispatch_group_exit(&out) == 2);
+    WARD_CHECK(RUN(1, S("groupmod"), S("-nusers"), S("root")) == ACCT_DENIED && !out.group_error &&
+               ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(2, S("groupmod"), S("-aU"), S("missing"), S("root")) == ACCT_DENIED &&
+               !out.group_error && ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(3, S("groupmod"), S("-g10"), S("root")) == ACCT_DENIED && !out.group_error &&
+               ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(4, S("groupmod"), S("-g0"), S("users")) == ACCT_DENIED && !out.group_error &&
+               ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(5, S("groupmod"), S("-nusers"), S("absent")) == ACCT_NOT_FOUND &&
+               out.group_error == AC_GERR_MISSING_GROUP && ac_dispatch_group_exit(&out) == 6);
+    WARD_CHECK(RUN(6, S("groupmod"), S("-aU"), S("missing"), S("absent")) == ACCT_NOT_FOUND &&
+               out.group_error == AC_GERR_MISSING_GROUP && ac_dispatch_group_exit(&out) == 6);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.summary.epoch == 1 && !primary_is(&f, 10));
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int group_error_codes(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start(&f) && ac_dispatch_group_exit(NULL) == -1);
+    WARD_CHECK(RUN(1, S("groupdel"), S("-f"), S("missing")) == ACCT_UNSUPPORTED &&
+               !out.group_error && ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-N"), S("team")) == ACCT_UNSUPPORTED &&
+               out.group_error == AC_GERR_USAGE && ac_dispatch_group_exit(&out) == 2);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-R"), S("/alt"), S("team")) == ACCT_UNSUPPORTED &&
+               !out.group_error && ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(1, S("groupdel"), S("users")) == ACCT_CONFLICT &&
+               out.group_error == AC_GERR_PRIMARY && ac_dispatch_group_exit(&out) == 8);
+    acct_id id = out.id;
+    WARD_CHECK(!ac_dispatch_lookup(&f.profile, id, &out) && out.receipt.outcome == AC_TX_OLD &&
+               !out.group_error && ac_dispatch_group_exit(&out) == -1);
+    WARD_CHECK(RUN(2, S("groupmod"), S("-g10"), S("missing")) == ACCT_NOT_FOUND &&
+               out.group_error == AC_GERR_MISSING_GROUP && ac_dispatch_group_exit(&out) == 6);
+    WARD_CHECK(RUN(3, S("groupmod"), S("-Umissing"), S("users")) == ACCT_FORMAT &&
+               out.group_error == AC_GERR_MISSING_MEMBER && ac_dispatch_group_exit(&out) == 10);
+    WARD_CHECK(RUN(4, S("groupmod"), S("-aU"), S("missing"), S("users")) == ACCT_NOT_FOUND &&
+               out.group_error == AC_GERR_MISSING_MEMBER && ac_dispatch_group_exit(&out) == 10);
+    WARD_CHECK(RUN(5, S("groupadd"), S("-g10"), S("team")) == ACCT_CONFLICT &&
+               out.group_error == AC_GERR_GID_TAKEN && ac_dispatch_group_exit(&out) == 4);
+    WARD_CHECK(RUN(6, S("groupadd"), S("-g20"), S("users")) == ACCT_CONFLICT &&
+               out.group_error == AC_GERR_NAME_TAKEN && ac_dispatch_group_exit(&out) == 9);
+    WARD_CHECK(RUN(7, S("gpasswd"), S("-amissing"), S("users")) != ACCT_OK && !out.group_error &&
+               ac_dispatch_group_exit(&out) == -1);
+    acct_close(&f.profile.domain);
+    /* A transport failure that happens to use the same library status
+     * cannot be presented as a missing group. */
+    WARD_CHECK(!start(&f));
+    f.delivery = ACCT_NOT_FOUND;
+    WARD_CHECK(RUN(1, S("groupdel"), S("users")) == ACCT_NOT_FOUND && !out.group_error &&
+               ac_dispatch_group_exit(&out) == -1);
+    acct_close(&f.profile.domain);
+    return 0;
+}
+
+static int ordinary_group_edits(void)
+{
+    fixture f;
+    ac_dispatch_result out;
+    WARD_CHECK(!start_with(&f, member_files, 0, 0) && !f.profile.creation);
+    /* Explicit unbound ID creation follows the same list rules. */
+    f.profile.edit_mask = BIT(AC_GROUP_CREATE);
+    WARD_CHECK(RUN(1, S("groupadd"), S("-g15"), S("-Ub,b"), S("aux")) == ACCT_UNSUPPORTED);
+    f.profile.edit_mask = BIT(AC_GROUP_MEMBERS);
+    WARD_CHECK(RUN(1, S("groupmod"), S("-g10"), S("-Ub,b"), S("users")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(!f.deliveries && !out.id.request);
+    f.profile.edit_mask |= BIT(AC_GROUP_CREATE) | BIT(AC_GROUP_ID) | BIT(AC_GROUP_REMOVE_MEMBER);
+    char raw[] = ",b,,b,c,";
+    f.mutate = &raw[1];
+    WARD_CHECK(!RUN(1, S("groupadd"), S("-g15"), S("-U"), S(raw), S("aux")));
+    f.mutate = NULL;
+    WARD_CHECK(raw[1] == 'z' && out.receipt.outcome == AC_TX_NEW && out.receipt.epoch == 2);
+    WARD_CHECK(!RUN(2, S("gpasswd"), S("-db"), S("aux")));
+    WARD_CHECK(!RUN(3, S("gpasswd"), S("-dc"), S("aux")));
+    WARD_CHECK(!RUN(4, S("groupmod"), S("-g10"), S("users")));
+    WARD_CHECK(!out.unchanged && out.receipt.outcome == AC_TX_NEW && out.receipt.epoch == 5 &&
+               !primary_is(&f, 10));
+    WARD_CHECK(RUN(5, S("groupmod"), S("-g15"), S("users")) == ACCT_CONFLICT);
+    WARD_CHECK(RUN(6, S("groupmod"), S("-g10"), S("absent")) == ACCT_NOT_FOUND);
+    WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.summary.epoch == 5 && !primary_is(&f, 10));
     acct_close(&f.profile.domain);
     return 0;
 }
@@ -1592,6 +1701,7 @@ static int force_allocation(void)
     cfg.probe_limit = 1;
     WARD_CHECK(RUN(2, S("groupadd"), S("-f"), S("-g10"), S("second")) == ACCT_LIMIT);
     WARD_CHECK(!out.unchanged && out.receipt.outcome == AC_TX_OLD);
+    WARD_CHECK(!out.group_error && ac_dispatch_group_exit(&out) == -1);
     cfg.probe_limit = 2;
     /* Existing 10 and 12: normal allocation chooses 13, a hint would choose 11. */
     WARD_CHECK(!RUN(3, S("groupadd"), S("--force"), S("--gid=10"), S("second")));
@@ -1600,6 +1710,7 @@ static int force_allocation(void)
     /* Two probes cover the explicit collision and reserved 14. The third
      * probe is required to claim the only free ID above 13. */
     WARD_CHECK(RUN(5, S("groupadd"), S("-f"), S("-g10"), S("third")) == ACCT_LIMIT);
+    WARD_CHECK(!out.group_error && ac_dispatch_group_exit(&out) == -1);
     cfg.probe_limit = 3;
     WARD_CHECK(!RUN(6, S("groupadd"), S("-f"), S("-g10"), S("third")));
     WARD_CHECK(!RUN(7, S("usermod"), S("-gthird"), S("a")) && !primary_is(&f, 15));
@@ -1609,6 +1720,7 @@ static int force_allocation(void)
     cfg.probe_limit = 20;
     WARD_CHECK(RUN(10, S("groupadd"), S("-g10"), S("-f"), S("full")) == ACCT_LIMIT);
     WARD_CHECK(!out.unchanged && out.receipt.outcome == AC_TX_OLD);
+    WARD_CHECK(out.group_error == AC_GERR_GID_EXHAUSTED && ac_dispatch_group_exit(&out) == 4);
     cfg.row_limit = 6;
     WARD_CHECK(!RUN(11, S("groupadd"), S("-f"), S("first")) && out.unchanged);
     /* Make GID 16 available while keeping the group table at capacity. */
@@ -1616,6 +1728,7 @@ static int force_allocation(void)
     cfg.grant = ++f.actor.grant;
     WARD_CHECK(RUN(12, S("groupadd"), S("-f"), S("-g16"), S("capped")) == ACCT_LIMIT);
     WARD_CHECK(!out.unchanged && out.receipt.outcome == AC_TX_OLD);
+    WARD_CHECK(!out.group_error && ac_dispatch_group_exit(&out) == -1);
     WARD_CHECK(!RUN(0, S("grpck"), S("-r")) && out.summary.epoch == 8 &&
                out.summary.group_rows == 6);
     cfg.row_limit = 7;
@@ -1882,6 +1995,9 @@ int main(void)
     WARD_CHECK(!force_existing());
     WARD_CHECK(!force_members_existing());
     WARD_CHECK(!member_list_limits());
+    WARD_CHECK(!group_error_priority());
+    WARD_CHECK(!group_error_codes());
+    WARD_CHECK(!ordinary_group_edits());
     WARD_CHECK(!member_list_edits());
     WARD_CHECK(!force_narrow());
     WARD_CHECK(!force_members_new());

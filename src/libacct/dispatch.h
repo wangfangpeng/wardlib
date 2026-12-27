@@ -75,7 +75,12 @@ typedef struct {
     ac_tx_result receipt; /* OLD or NEW is conclusive. Never replay on doubt. */
     int unchanged;        /* OLD explicitly confirmed an existing group. Never inferred from OLD. */
     acct_rc cause;        /* Original edit error if reconciliation is needed. */
+    ac_group_error group_error; /* Immediate group command only. Never replayed by lookup. */
 } ac_dispatch_result;
+
+/* A known nonzero shadow group exit value, or -1 if no failure mapping
+ * is established. Never treats an unclassified outcome as success. */
+int ac_dispatch_group_exit(const ac_dispatch_result *out);
 
 /* Nonzero request/until are required for edits and failure-ledger calls.
  * Read-only age and integrity queries do not reserve operation numbers.

@@ -43,6 +43,11 @@ static int help_pages(void)
                        strstr(a.data, "-U, --user-group") &&
                        strstr(a.data, "-N, --no-user-group") && strstr(a.data, "-r, --system"));
         }
+        if (!strcmp(argv[0].data, "groupdel"))
+            WARD_CHECK(strstr(a.data, "Forced deletion is unsupported") &&
+                       !strstr(a.data, "--force"));
+        if (!strcmp(argv[0].data, "groupadd") || !strcmp(argv[0].data, "groupmod"))
+            WARD_CHECK(strstr(a.data, "Use -U once") && strstr(a.data, "commas alone"));
         if (!strcmp(argv[0].data, "groupadd"))
             WARD_CHECK(strstr(a.data, "trusted creation profile") &&
                        strstr(a.data, "With -f, -U sets members only for a new group") &&
@@ -50,7 +55,8 @@ static int help_pages(void)
                        strstr(a.data, "-r, --system"));
         if (!strcmp(argv[0].data, "groupmod"))
             WARD_CHECK(strstr(a.data, "-a, --append ") && strstr(a.data, "nonempty -U") &&
-                       strstr(a.data, "exact group name") && strstr(a.data, "leading zeroes"));
+                       strstr(a.data, "exact group name") && strstr(a.data, "leading zeroes") &&
+                       strstr(a.data, "-U '' without -a clears"));
         int pwck = !strcmp(argv[0].data, "pwck");
         if (pwck || !strcmp(argv[0].data, "grpck")) {
             WARD_CHECK(strstr(a.data, pwck ? "  pwck -s\n" : "  grpck -s\n"));
@@ -104,6 +110,7 @@ static int invalid(void)
         {{S("groupmod"), S("--users"), S("-h"), S("aux")}, 4, ACCT_NOT_FOUND},
         {{S("groupmod"), S("-ah")}, 2, ACCT_NOT_FOUND},
         {{S("groupmod"), S("-ha")}, 2, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("aux"), S("-h")}, 3, ACCT_FORMAT},
         {{S("groupmod"), S("-aU"), S("-h"), S("aux")}, 4, ACCT_NOT_FOUND},
         {{S("groupmod"), S("-U"), S("-h"), S("aux")}, 4, ACCT_NOT_FOUND},
         {{S("groupmod"), S("-U"), S("--help"), S("aux")}, 4, ACCT_NOT_FOUND},

@@ -239,6 +239,15 @@ static int groups(void)
     DO(EDIT(AC_GROUP_ADMINS, "edit", .value = S("beta")));
     DO(EDIT(AC_USER_PRIMARY, "alpha", .id = 44));
     DO(EDIT(AC_GROUP_ID, "edit", .id = 49));
+    DO(EDIT(AC_GROUP_ID, "edit", .id = 49));
+    DENY(EDIT(AC_GROUP_ID, "missing", .id = 49), AC_ID_MISSING);
+    DENY(EDIT(AC_GROUP_ID, "root", .id = 0), AC_ID_PROTECTED);
+    DENY(EDIT(AC_GROUP_ID, "root", .id = 8), AC_ID_PROTECTED);
+    DENY(EDIT(AC_GROUP_NAME, "root", .value = S("users")), AC_ID_PROTECTED);
+    DENY(EDIT(AC_GROUP_NAME, "missing", .value = S("users")), AC_ID_MISSING);
+    DENY(EDIT(AC_GROUP_APPEND_MEMBERS, "root", .value = S("absent")), AC_ID_PROTECTED);
+    DENY(EDIT(AC_GROUP_ID, "users", .id = 49), AC_ID_DUPLICATE);
+    DENY(EDIT(AC_GROUP_CREATE, "edit", .id = 49), AC_ID_DUPLICATE);
     DO(EDIT(AC_GROUP_NAME, "edit", .value = S("edit")));
     DENY(EDIT(AC_GROUP_NAME, "root", .value = S("root")), AC_ID_PROTECTED);
     DENY(EDIT(AC_GROUP_NAME, "missing", .value = S("missing")), AC_ID_MISSING);
@@ -281,9 +290,23 @@ static int boundaries(void)
     DENY(EDIT(AC_USER_AGE, "alpha", .field = 5, .value = {large, sizeof(large)}), AC_ID_LIMIT);
     ac_span source[AC_TABLES] = {
         tables[0], tables[1], S("root:x:0:\nusers:x:8:alpha\nusers:x:8:beta"), {0}};
+    /* Same-name fragments with differing IDs never reach a rewrite.
+     * Check both row orders before exercising a legal split. */
+    const ac_span invalid[] = {S("root:x:0:\nusers:x:8:alpha\nusers:x:9:beta"),
+                               S("root:x:0:\nusers:x:9:alpha\nusers:x:8:beta")};
+    ac_span valid = source[AC_GROUP];
+    for (size_t i = 0; i < 2; ++i) {
+        source[AC_GROUP] = invalid[i];
+        ac_issue issue = ac_check_files(source, 0, 1, &scratch);
+        WARD_CHECK(issue.error == AC_REFERENCE && issue.table == AC_GROUP && issue.line == 3 &&
+                   issue.field == 3);
+        WARD_CHECK(ac_image_import(&book, realm, source, 0, 1, &scratch) == AC_ID_INVALID);
+    }
+    source[AC_GROUP] = valid;
     WARD_CHECK(ac_image_import(&book, realm, source, 0, 1, &scratch) == AC_ID_OK);
     DENY(EDIT(AC_GROUP_REMOVE_MEMBER, "users", .value = S("alpha")), AC_ID_CONFLICT);
     DENY(EDIT(AC_GROUP_NAME, "users", .value = S("users")), AC_ID_DUPLICATE);
+    DENY(EDIT(AC_GROUP_ID, "users", .id = 8), AC_ID_DUPLICATE);
     DENY(EDIT(AC_USER_GROUPS, "alpha", .value = S("users")), AC_ID_CONFLICT);
     DENY(EDIT(AC_GROUP_ADMINS, "users", .value = S("alpha")), AC_ID_INVALID);
     DENY(EDIT(AC_GROUP_MEMBERS, "users", .value = S("alpha")), AC_ID_CONFLICT);

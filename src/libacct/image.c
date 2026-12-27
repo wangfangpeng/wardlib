@@ -437,7 +437,7 @@ static ac_id_result project_history(const ac_image *src, ac_image *out)
     return AC_ID_OK;
 }
 
-static ac_id_result index_source(const ac_image *src, ac_scratch *scratch)
+static ac_id_result index_source(const ac_image *src, ac_scratch *scratch, ac_issue *failure)
 {
     ac_span tables[AC_TABLES];
     for (int k = 0; k < AC_TABLES; ++k) {
@@ -446,16 +446,20 @@ static ac_id_result index_source(const ac_image *src, ac_scratch *scratch)
             return AC_ID_INVALID;
     }
     ac_issue issue = ac_index_files(tables, src->gshadow, src->split, scratch);
+    if (failure)
+        *failure = issue;
     if (issue.error)
         return issue.error == AC_LIMIT ? AC_ID_LIMIT : AC_ID_INVALID;
     ac_id_result rc = ac_id_projection(&src->ids, scratch);
     return rc ? rc : check_history(src);
 }
 
-static ac_id_result prepare_group(const ac_scratch *s, const ac_change *op, uint64_t *old_gid)
+static ac_id_result prepare_group(const ac_scratch *s, const ac_change *op, uint64_t *old_gid,
+                                  ac_group_error *error)
 {
     int create = op->kind == AC_GROUP_CREATE;
     int newid = create || op->kind == AC_GROUP_ID;
+    size_t gid_hits = 0, name_hits = 0;
     if ((op->kind == AC_GROUP_ADD_MEMBER || op->kind == AC_GROUP_REMOVE_MEMBER) &&
         same(op->value, LITERAL("root")))
         return AC_ID_PROTECTED;
@@ -477,10 +481,18 @@ static ac_id_result prepare_group(const ac_scratch *s, const ac_change *op, uint
         return AC_ID_PROTECTED;
     for (size_t i = 0; i < s->used[AC_GROUP]; ++i) {
         const ac_ref *r = &s->rows[AC_GROUP][i];
-        if ((newid && r->id == op->id) || (create && same(op->name, r->name)) ||
-            (op->kind == AC_GROUP_NAME && same(op->value, r->name) &&
-             (!same(op->name, r->name) || *old_gid != UINT64_MAX)))
+        if (op->kind == AC_GROUP_ID && r->id == op->id)
+            ++gid_hits;
+        if (create && r->id == op->id) {
+            *error = AC_GERR_GID_TAKEN;
             return AC_ID_DUPLICATE;
+        }
+        if (create && same(op->name, r->name)) {
+            *error = AC_GERR_NAME_TAKEN;
+            return AC_ID_DUPLICATE;
+        }
+        if (op->kind == AC_GROUP_NAME && same(op->value, r->name))
+            ++name_hits;
         if (same(r->name, op->name)) {
             if (*old_gid != UINT64_MAX &&
                 (op->kind == AC_GROUP_ADD_MEMBER || op->kind == AC_GROUP_REMOVE_MEMBER ||
@@ -489,14 +501,30 @@ static ac_id_result prepare_group(const ac_scratch *s, const ac_change *op, uint
             *old_gid = r->id;
         }
     }
-    if (!create && *old_gid == UINT64_MAX)
+    if (!create && *old_gid == UINT64_MAX) {
+        *error = AC_GERR_MISSING_GROUP;
         return AC_ID_MISSING;
+    }
     if (!*old_gid || (!create && same(op->name, LITERAL("root"))))
         return AC_ID_PROTECTED;
+    /* Resolve the named target first. A unique group may retain its own
+     * GID, but a different owner or multiple rows are not a self-match. */
+    if (name_hits && (name_hits != 1 || !same(op->name, op->value))) {
+        if (!same(op->name, op->value))
+            *error = AC_GERR_NAME_TAKEN;
+        return AC_ID_DUPLICATE;
+    }
+    if (gid_hits && (gid_hits != 1 || *old_gid != op->id)) {
+        if (*old_gid != op->id)
+            *error = AC_GERR_GID_TAKEN;
+        return AC_ID_DUPLICATE;
+    }
     if (op->kind == AC_GROUP_DROP)
         for (size_t i = 0; i < s->used[AC_PASSWD]; ++i)
-            if (s->rows[AC_PASSWD][i].primary == *old_gid)
+            if (s->rows[AC_PASSWD][i].primary == *old_gid) {
+                *error = AC_GERR_PRIMARY;
                 return AC_ID_CONFLICT;
+            }
     return AC_ID_OK;
 }
 
@@ -571,6 +599,16 @@ ac_id_result ac_image_import(ac_image *out, ac_domain key, const ac_span files[A
 ac_id_result ac_image_rewrite(const ac_image *src, const ac_change *change, ac_image *out,
                               ac_scratch *scratch)
 {
+    return ac_image_rewrite_detail(src, change, out, scratch, NULL);
+}
+
+ac_id_result ac_image_rewrite_detail(const ac_image *src, const ac_change *change, ac_image *out,
+                                     ac_scratch *scratch, ac_group_error *error)
+{
+    ac_group_error ignored;
+    if (!error)
+        error = &ignored;
+    *error = AC_GERR_NONE;
     if (!out || src == out)
         return AC_ID_ARGUMENT;
     ac_image_clear(out);
@@ -582,11 +620,15 @@ ac_id_result ac_image_rewrite(const ac_image *src, const ac_change *change, ac_i
     if (change->kind == AC_GROUP_ADMINS && !src->gshadow)
         return AC_ID_INVALID;
     uint64_t old_gid = UINT64_MAX;
-    rc = index_source(src, scratch);
-    if (!rc && (supplementary(change->kind) || change->kind == AC_GROUP_APPEND_MEMBERS))
-        rc = check_selection(scratch, change);
+    rc = index_source(src, scratch, NULL);
+    /* Check the target and its protection before diagnosing a member. */
     if (!rc && group_op(change->kind))
-        rc = prepare_group(scratch, change, &old_gid);
+        rc = prepare_group(scratch, change, &old_gid, error);
+    if (!rc && (supplementary(change->kind) || change->kind == AC_GROUP_APPEND_MEMBERS)) {
+        rc = check_selection(scratch, change);
+        if (rc == AC_ID_MISSING && change->kind == AC_GROUP_APPEND_MEMBERS)
+            *error = AC_GERR_MISSING_MEMBER;
+    }
     memset(scratch, 0, sizeof(*scratch));
     if (rc)
         return rc;
@@ -599,8 +641,15 @@ ac_id_result ac_image_rewrite(const ac_image *src, const ac_change *change, ac_i
     int count = src->gshadow ? AC_TABLES : AC_GSHADOW;
     for (int k = 0; !rc && k < count; ++k)
         rc = transform(src, (ac_kind)k, change, &out->tables[k], old_gid);
-    if (!rc)
-        rc = index_source(out, scratch);
+    if (!rc) {
+        ac_issue failure = {0};
+        rc = index_source(out, scratch, &failure);
+        /* Only a new unresolved member in column four of the candidate
+         * group table denotes a missing user. Source errors stay private. */
+        if (change->kind == AC_GROUP_MEMBERS && failure.error == AC_REFERENCE &&
+            failure.table == AC_GROUP && failure.field == 4)
+            *error = AC_GERR_MISSING_MEMBER;
+    }
     memset(scratch, 0, sizeof(*scratch));
     if (rc)
         ac_image_clear(out);

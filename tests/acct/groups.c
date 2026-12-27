@@ -65,6 +65,9 @@ static const example lists[] = {
 static const example combined[] = {
 #include "group_combined_vectors.inc"
 };
+static const example edits[] = {
+#include "group_edit_vectors.inc"
+};
 #undef COMBINED
 
 #define NUMERIC(id, var, code, ...)                                                                \
@@ -327,7 +330,8 @@ static int inspect(acct_domain *domain, const example *e, int paired)
     WARD_CHECK(!check_group(&idx, 0, S("root"), 0, "", ""));
     ac_span base_name = ok && !strcmp(e->label, "q12") ? S("mainteam") : S("base");
     ac_span aux_name = ok && !strcmp(e->label, "q08") ? S("team") : S("aux");
-    WARD_CHECK(!check_group(&idx, 1, base_name, base, "", ""));
+    const char *base_members = ok && !strcmp(e->label, "i07") ? "b" : "";
+    WARD_CHECK(!check_group(&idx, 1, base_name, base, base_members, ""));
     if (aux)
         WARD_CHECK(!check_group(&idx, 2, aux_name, aux, ok ? e->members : initial, "d"));
     if (extra)
@@ -336,6 +340,23 @@ static int inspect(acct_domain *domain, const example *e, int paired)
     acct_view_drop(&view);
     ac_tx_result receipt;
     WARD_CHECK(!acct_cancel_op(domain, id, &receipt));
+    return 0;
+}
+
+static int rejected_syntax(const example *e)
+{
+    static const char *const early[] = {"d04", "d05", "d08", "g01", "m06", "m07",
+                                        "m24", "m27", "m28", "i21", "i22", "i23"};
+    if (e->label[0] == 'q' || e->label[0] == 'k')
+        return 1;
+    if (e->label[0] == 'l' || e->label[0] == 'u') {
+        unsigned item = (unsigned)(e->label[1] - '0') * 10 + (unsigned)(e->label[2] - '0');
+        unsigned pos = (item - 1) % (e->label[0] == 'l' ? 12u : 16u) + 1;
+        return pos == 8 || pos == 11 || pos == 12 || pos == 15 || pos == 16;
+    }
+    for (size_t i = 0; i < sizeof(early) / sizeof(*early); ++i)
+        if (!strcmp(e->label, early[i]))
+            return 1;
     return 0;
 }
 
@@ -359,10 +380,26 @@ static int run_profile(const example *e, int paired, unsigned system_force)
     WARD_CHECK(n >= 2 && n < sizeof(argv) / sizeof(*argv));
     acct_rc rc = ac_dispatch_run(&p, argv, n, 1, 500, &out);
     WARD_CHECK(rc == e->expected);
+    /* Only verified reference reasons are mapped. d08 is a product
+     * rejection of -f, even if that group does not exist. The unchanged
+     * system profile may reject before any allocation was tried. */
+    int status = ac_dispatch_group_exit(&out);
+    if (out.group_error == AC_GERR_USAGE)
+        WARD_CHECK(status == 2 && !out.id.request && out.kind == AC_CMD_NONE);
+    if (out.group_error)
+        WARD_CHECK(status > 0 && rc && status == e->reference);
+    else
+        WARD_CHECK(status == -1);
+    if (e->reference && strchr("dfgmlui", e->label[0]) && strcmp(e->label, "d08"))
+        WARD_CHECK(status == e->reference);
+    if (e->label[0] == 'k' || !strcmp(e->label, "d08"))
+        WARD_CHECK(status == -1 && !out.group_error);
     if (rc != ACCT_OK) {
         WARD_CHECK(!out.unchanged && out.receipt.outcome != AC_TX_NEW);
-        if (e->label[0] == 'q')
+        if (rejected_syntax(e))
             WARD_CHECK(!out.id.request);
+        else if (strchr("lui", e->label[0]))
+            WARD_CHECK(out.id.request == 1 && out.receipt.outcome == AC_TX_OLD);
     } else if ((n == 2 && !strcmp(e->args[1], "--help")) || !strcmp(e->label, "m26")) {
         WARD_CHECK(out.kind == AC_CMD_HELP && out.help.size && !out.id.request);
     } else {
@@ -499,8 +536,62 @@ static int combined_cases(void)
     return 0;
 }
 
+/* HOST status and rejection phase are independent of the Linux result.
+ * Unknown members fail candidate validation on replace/create (FORMAT)
+ * or member selection on append (NOT_FOUND). Both map to exit 10. */
+static int edit_cases(void)
+{
+    static const char *const lists[] = {"b",  "ab", "cbd", "bca", "bc", "bc", "bc", NULL,
+                                        NULL, NULL, NULL,  NULL,  "",   "bc", NULL, NULL};
+    static const unsigned ids[] = {1003, 1007, 999};
+    static const acct_rc modify[] = {
+        ACCT_OK,       ACCT_OK,       ACCT_OK,        ACCT_OK,        ACCT_OK,       ACCT_OK,
+        ACCT_OK,       ACCT_OK,       ACCT_FORMAT,    ACCT_NOT_FOUND, ACCT_CONFLICT, ACCT_CONFLICT,
+        ACCT_CONFLICT, ACCT_CONFLICT, ACCT_NOT_FOUND, ACCT_NOT_FOUND, ACCT_OK,       ACCT_OK,
+        ACCT_OK,       ACCT_CONFLICT, ACCT_FORMAT,    ACCT_FORMAT,    ACCT_FORMAT,   ACCT_OK};
+    size_t accepted[3] = {0}, different[3] = {0};
+    WARD_CHECK(sizeof(edits) / sizeof(*edits) == 96);
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i) {
+        example e = edits[i];
+        size_t block = i < 48 ? 0 : i < 72 ? 1 : 2;
+        e.base = 1000;
+        e.aux = 1002;
+        e.members = "a";
+        if (!block) {
+            e.setup = SYS_FIRST;
+            e.added = lists[i % 16];
+            e.extra = ids[i / 16];
+            e.expected = e.added ? ACCT_OK : ACCT_FORMAT;
+        } else if (block == 1) {
+            size_t n = i - 48 + 1;
+            e.expected = modify[n - 1];
+            if (n == 3 || n == 6 || n == 19) {
+                e.aux = 0;
+                e.extra = n == 19 ? 1004 : 1002;
+                e.added = n == 3 ? "a" : "ab";
+            } else if (n == 4 || n == 5 || n == 24)
+                e.members = n == 4 ? "b" : n == 5 ? "ab" : "";
+            else if (n == 17)
+                e.aux = 1004;
+            else if (n == 18)
+                e.base = 1004;
+        } else {
+            e.setup = SYS_FIRST;
+            e.expected = ACCT_FORMAT;
+        }
+        WARD_CHECK(!run(&e, 1) && !run(&e, 0));
+        WARD_CHECK(!e.reference || e.expected != ACCT_OK);
+        accepted[block] += e.expected == ACCT_OK;
+        different[block] += (e.reference == 0) != (e.expected == ACCT_OK);
+    }
+    WARD_CHECK(accepted[0] == 27 && accepted[1] == 12 && !accepted[2]);
+    WARD_CHECK(different[0] == 15 && different[1] == 3 && different[2] == 17);
+    return 0;
+}
+
 int main(void)
 {
+    WARD_CHECK(!edit_cases());
     WARD_CHECK(!combined_cases());
     WARD_CHECK(!list_cases());
     WARD_CHECK(!system_cases());

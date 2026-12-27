@@ -53,7 +53,7 @@ typedef struct {
     ac_span target;
     ac_cmd_binding *binding;
     ac_cmd_list *list;
-    int planning;
+    int planning, group_usage;
     option opts[OPTIONS];
 } parsed;
 
@@ -342,8 +342,13 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
         else if (long_form ? equals(spelling, "skel") : token.data[1] == 'k')
             k = SKEL;
     }
-    if (k == OPTIONS)
+    if (k == OPTIONS) {
+        /* -N is documented in some -U descriptions but rejected by
+         * the observed tools. Unmapped valid options stay unclassified. */
+        if ((p->cmd == AC_TOOL_GROUPMOD || p->cmd == AC_TOOL_GROUPADD) && equals(token, "-N"))
+            p->group_usage = 1;
         return ACCT_UNSUPPORTED;
+    }
     if (p->opts[k].present && k != MAKE_HOME && k != SKEL && k != GROUP_APPEND)
         return ACCT_FORMAT;
     ac_span value = {0};
@@ -358,6 +363,9 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
             value = argv[++*i];
         }
     } else if (end < token.size) {
+        if (p->cmd == AC_TOOL_GROUPMOD && k == GROUP_APPEND &&
+            (long_form || (token.data[end] >= '0' && token.data[end] <= '9')))
+            p->group_usage = 1;
         return ACCT_UNSUPPORTED; /* No general short option clusters. */
     }
     if (k == RANGE_KEY)
@@ -366,6 +374,19 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
         return ACCT_FORMAT;
     p->opts[k] = (option){1, value};
     return ACCT_OK;
+}
+
+/* An option after surplus operands may determine the result instead.
+ * Only classify those operands when no such option remains. */
+static int trailing_option(const ac_span *argv, size_t argc, size_t start)
+{
+    for (size_t i = start; i < argc; ++i) {
+        if (equals(argv[i], "--"))
+            break;
+        if (argv[i].size >= 2 && argv[i].data[0] == '-')
+            return 1;
+    }
+    return 0;
 }
 
 static acct_rc parse_tokens(const ac_span *argv, size_t argc, parsed *p)
@@ -385,8 +406,13 @@ static acct_rc parse_tokens(const ac_span *argv, size_t argc, parsed *p)
         } else {
             if (p->cmd == AC_TOOL_PWCK || p->cmd == AC_TOOL_GRPCK)
                 return ACCT_UNSUPPORTED; /* Never inspect caller-selected paths. */
-            if (p->cmd == AC_TOOL_FAILLOCK || p->target.data)
+            if (p->cmd == AC_TOOL_FAILLOCK || p->target.data) {
+                if ((p->cmd == AC_TOOL_GROUPMOD || p->cmd == AC_TOOL_GROUPADD ||
+                     p->cmd == AC_TOOL_GROUPDEL) &&
+                    (!flags || !trailing_option(argv, argc, i + 1)))
+                    p->group_usage = 1;
                 return ACCT_FORMAT;
+            }
             p->target = token;
         }
     }
@@ -618,8 +644,7 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
                         : opt[GROUP_APPEND].present ? AC_GROUP_APPEND_MEMBERS
                                                     : AC_GROUP_MEMBERS;
             edit.value = opt[k].value;
-            int compat = k == MEMBERS && (p->cmd == AC_TOOL_GROUPMOD ||
-                                          (p->cmd == AC_TOOL_GROUPADD && opt[GROUP_FORCE].present));
+            int compat = k == MEMBERS && (p->cmd == AC_TOOL_GROUPMOD || p->cmd == AC_TOOL_GROUPADD);
             rc = members(edit.value, compat ? p->list : NULL);
         } else {
             edit.kind = AC_USER_AGE;
@@ -696,8 +721,11 @@ acct_rc ac_cmd_parse(const ac_span *argv, size_t argc, ac_cmd_request *out)
 }
 
 static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *out,
-                             ac_cmd_binding *binding, ac_home_intent *home, ac_cmd_list *list)
+                             ac_cmd_binding *binding, ac_home_intent *home, ac_cmd_list *list,
+                             ac_group_error *error)
 {
+    if (error)
+        *error = AC_GERR_NONE;
     if (list)
         *list = (ac_cmd_list){0};
     if (binding)
@@ -723,6 +751,8 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
         return ACCT_UNSUPPORTED;
     parsed p = {.binding = binding, .list = list, .planning = home != NULL};
     acct_rc rc = parse_tokens(argv, argc, &p);
+    if (rc && p.group_usage && error)
+        *error = AC_GERR_USAGE;
     if (!rc && home &&
         ((p.opts[MAKE_HOME].present && p.opts[NO_HOME].present) ||
          (p.opts[SKEL].present && !p.opts[MAKE_HOME].present)))
@@ -750,13 +780,13 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
 acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,
                            ac_cmd_binding *binding)
 {
-    return parse_request(argv, argc, out, binding, NULL, NULL);
+    return parse_request(argv, argc, out, binding, NULL, NULL, NULL);
 }
 
 acct_rc ac_cmd_parse_dispatch(const ac_span *argv, size_t argc, ac_cmd_request *out,
-                              ac_cmd_binding *binding, ac_cmd_list *list)
+                              ac_cmd_binding *binding, ac_cmd_list *list, ac_group_error *error)
 {
-    return parse_request(argv, argc, out, binding, NULL, list);
+    return parse_request(argv, argc, out, binding, NULL, list, error);
 }
 
 acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *out)
@@ -766,5 +796,5 @@ acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *ou
     *out = (ac_home_intent){0};
     ac_cmd_request request;
     ac_cmd_binding binding;
-    return parse_request(argv, argc, &request, &binding, out, NULL);
+    return parse_request(argv, argc, &request, &binding, out, NULL, NULL);
 }

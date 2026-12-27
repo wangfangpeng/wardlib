@@ -662,7 +662,9 @@ static int unchanged_epoch(void)
     WARD_CHECK(!edit_receipt(d, b, ACCT_OK, AC_TX_NEW, 0));
     /* The exact name and gid still match, but this epoch cannot be used. */
     WARD_CHECK(!reject_unchanged(older, 1, S("users"), 10));
-    WARD_CHECK(!acct_cancel_op(d, a, &r) && !edit_receipt(d, a, ACCT_OK, AC_TX_OLD, 0));
+    int confirmed = 1;
+    WARD_CHECK(!acct_cancel_group_edit(older, 0, &r, &confirmed) && !confirmed);
+    WARD_CHECK(!edit_receipt(d, a, ACCT_OK, AC_TX_OLD, 0));
     WARD_CHECK(!read_summary(d, 2, 2, 3));
     acct_view_drop(&active);
     acct_view_drop(&older);
@@ -858,8 +860,54 @@ static int limits_and_projection(void)
     return 0;
 }
 
+static int group_error_receipts(void)
+{
+    acct_domain *d;
+    acct_view *v;
+    acct_id id;
+    int confirmed = 1;
+    ac_tx_result result;
+    WARD_CHECK(!start(&d, 0));
+    WARD_CHECK(acct_cancel_group_edit(NULL, 0, &result, &confirmed) == ACCT_INVALID && !confirmed);
+    WARD_CHECK(!acct_issue_op(d, 1, ACCT_GROUPS, 40, &id) && !acct_snapshot(d, &id, &v));
+    WARD_CHECK(acct_cancel_group_edit(v, 0, &result, NULL) == ACCT_INVALID);
+    WARD_CHECK(acct_cancel_group_edit(v, 0, NULL, &confirmed) == ACCT_INVALID && !confirmed);
+    WARD_CHECK(acct_cancel_group_edit(v, 2, &result, &confirmed) == ACCT_INVALID && !confirmed);
+    /* No preparation occurred, so the requested phase cannot be attested. */
+    WARD_CHECK(!acct_cancel_group_edit(v, 1, &result, &confirmed) && !confirmed);
+    WARD_CHECK(result.outcome == AC_TX_OLD);
+    WARD_CHECK(!acct_cancel_group_edit(v, 0, &result, &confirmed) && !confirmed);
+    acct_view_drop(&v);
+    WARD_CHECK(!acct_issue_op(d, 2, ACCT_GROUPS, 40, &id) && !acct_snapshot(d, &id, &v));
+    ac_change drop = {.kind = AC_GROUP_DROP, .name = S("users")};
+    acct_plan *plan;
+    ac_group_error error;
+    WARD_CHECK(acct_prepare_detail(d, v, &drop, 1, &plan, &error) == ACCT_CONFLICT && !plan &&
+               error == AC_GERR_PRIMARY);
+    ++actor.grant;
+    WARD_CHECK(acct_cancel_group_edit(v, 1, &result, &confirmed) == ACCT_UNKNOWN && !confirmed);
+    --actor.grant;
+    WARD_CHECK(!acct_cancel_group_edit(v, 1, &result, &confirmed) && confirmed);
+    WARD_CHECK(!acct_cancel_group_edit(v, 1, &result, &confirmed) && !confirmed);
+    acct_view_drop(&v);
+    WARD_CHECK(!acct_issue_op(d, 3, ACCT_MIXED, 40, &id) && !acct_snapshot(d, &id, &v));
+    error = AC_GERR_PRIMARY;
+    WARD_CHECK(acct_prepare_detail(d, v, &drop, 1, &plan, &error) == ACCT_CONFLICT && !plan &&
+               !error);
+    WARD_CHECK(acct_cancel_group_edit(v, 1, &result, &confirmed) == ACCT_INVALID && !confirmed);
+    WARD_CHECK(!acct_cancel_op(d, id, &result));
+    acct_view_drop(&v);
+    WARD_CHECK(!acct_issue_op(d, 4, ACCT_GROUPS, 40, &id) && !acct_snapshot(d, &id, &v));
+    actor.now = 41;
+    WARD_CHECK(!acct_cancel_group_edit(v, 0, &result, &confirmed) && !confirmed);
+    acct_view_drop(&v);
+    acct_close(&d);
+    return 0;
+}
+
 int main(void)
 {
+    WARD_CHECK(!group_error_receipts());
     WARD_CHECK(!unchanged_scope());
     WARD_CHECK(!unchanged_recheck());
     WARD_CHECK(!unchanged_epoch());

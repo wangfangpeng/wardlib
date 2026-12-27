@@ -128,16 +128,55 @@ acct_rc ac_dispatch_lookup(const ac_dispatch_profile *p, acct_id id, ac_dispatch
     return terminal(&result) ? ACCT_OK : ACCT_UNKNOWN;
 }
 
+int ac_dispatch_group_exit(const ac_dispatch_result *out)
+{
+    if (!out)
+        return -1;
+    if (out->group_error == AC_GERR_USAGE)
+        return !out->id.request && out->kind == AC_CMD_NONE ? 2 : -1;
+    if (out->kind != AC_CMD_EDIT || !out->id.request || out->id.scope != ACCT_GROUPS ||
+        out->receipt.outcome != AC_TX_OLD || out->unchanged || !out->cause)
+        return -1;
+    switch (out->group_error) {
+    case AC_GERR_GID_TAKEN:
+    case AC_GERR_GID_EXHAUSTED:
+        return 4;
+    case AC_GERR_MISSING_GROUP:
+        return 6;
+    case AC_GERR_PRIMARY:
+        return 8;
+    case AC_GERR_NAME_TAKEN:
+        return 9;
+    case AC_GERR_MISSING_MEMBER:
+        return 10;
+    default:
+        return -1;
+    }
+}
+
+typedef struct {
+    const acct_view *view;
+    ac_group_error error;
+    int prepared;
+} group_failure;
+
 /* A failed apply may already have committed. Never issue another operation.
  * Cancel only a reservation known to be unused, under the original binding. */
-static acct_rc reconcile(acct_domain *d, int attempted, acct_rc cause, ac_dispatch_result *out)
+static acct_rc reconcile(acct_domain *d, int attempted, acct_rc cause, ac_dispatch_result *out,
+                         const group_failure *failure)
 {
     out->cause = cause;
     ac_tx_result result = {0};
     acct_rc rc = acct_lookup(d, out->id, &result);
     if (!rc && result.outcome == AC_TX_RESERVED &&
         (!attempted || cause == ACCT_CONFLICT || cause == ACCT_LIMIT || cause == ACCT_DENIED)) {
-        rc = acct_cancel_op(d, out->id, &result);
+        if (failure && failure->error) {
+            int confirmed = 0;
+            rc = acct_cancel_group_edit(failure->view, failure->prepared, &result, &confirmed);
+            if (!rc && confirmed)
+                out->group_error = failure->error;
+        } else
+            rc = acct_cancel_op(d, out->id, &result);
         if (rc)
             rc = acct_lookup(d, out->id, &result);
     }
@@ -215,7 +254,8 @@ static ac_def_rc propose(const ac_defaults *defs, const ac_scratch *index, ac_al
 }
 
 static acct_rc allocate_id(const ac_creation_policy *cfg, const ac_scratch *index,
-                           const ac_cmd_binding *binding, ac_change *change, int groupadd)
+                           const ac_cmd_binding *binding, ac_change *change, int groupadd,
+                           ac_group_error *error)
 {
     int user = change->kind == AC_USER_CREATE;
     ac_alloc_request spec = {.table = user ? AC_PASSWD : AC_GROUP,
@@ -244,10 +284,16 @@ static acct_rc allocate_id(const ac_creation_policy *cfg, const ac_scratch *inde
         change->id = id;
         return ACCT_OK;
     case AC_DEF_IN_USE:
+        if (groupadd)
+            *error = AC_GERR_GID_TAKEN;
+        return ACCT_CONFLICT;
     case AC_DEF_RESERVED:
         return ACCT_CONFLICT;
-    case AC_DEF_LIMIT:
     case AC_DEF_EXHAUSTED:
+        if (groupadd)
+            *error = AC_GERR_GID_EXHAUSTED;
+        return ACCT_LIMIT;
+    case AC_DEF_LIMIT:
         return ACCT_LIMIT;
     case AC_DEF_RANGE:
         return ACCT_DENIED;
@@ -512,7 +558,7 @@ static acct_rc user_values(const ac_creation_policy *cfg, const ac_scratch *inde
  * and apply, so no candidate can survive a competing creation. */
 static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
                          const ac_cmd_binding *binding, ac_cmd_request *r, char ages[3][20],
-                         ac_create_buffer *buffer, ac_dispatch_result *out)
+                         ac_create_buffer *buffer, ac_dispatch_result *out, ac_group_error *error)
 {
     const ac_creation_policy *cfg = p->creation;
     int user = r->tool == AC_TOOL_USERADD;
@@ -545,7 +591,7 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
     for (size_t i = 0; !rc && i < r->count; ++i) {
         ac_change *c = &r->changes[i];
         if (c->kind == AC_USER_CREATE || c->kind == AC_GROUP_CREATE)
-            rc = allocate_id(cfg, &index, binding, c, r->tool == AC_TOOL_GROUPADD);
+            rc = allocate_id(cfg, &index, binding, c, r->tool == AC_TOOL_GROUPADD, error);
         if (!rc && !binding->own_group && (c->kind == AC_USER_CREATE || c->kind == AC_USER_PRIMARY))
             rc = resolve_group(&index, binding, cfg, default_group,
                                c->kind == AC_USER_CREATE ? &c->primary : &c->id);
@@ -555,7 +601,7 @@ static acct_rc provision(const ac_dispatch_profile *p, const acct_view *v,
     if (!rc && binding->own_group) {
         ac_cmd_binding automatic = {.next = 1, .system = binding->system};
         ac_change group = {.kind = AC_GROUP_CREATE, .name = r->target};
-        rc = allocate_id(cfg, &index, &automatic, &group, 0);
+        rc = allocate_id(cfg, &index, &automatic, &group, 0, error);
         if (!rc) {
             if (r->count == ACCT_BATCH_MAX || r->changes[0].kind != AC_USER_CREATE)
                 rc = ACCT_LIMIT;
@@ -602,27 +648,35 @@ static acct_rc edit(const ac_dispatch_profile *p, ac_cmd_request *r, const ac_cm
     if (!rc)
         rc = acct_snapshot(p->domain, &id, &view);
     char ages[3][20];
+    group_failure failure = {.view = view};
     if (!rc)
-        rc = provision(p, view, binding, r, ages, buffer, out);
+        rc = provision(p, view, binding, r, ages, buffer, out, &failure.error);
     if (!rc && out->unchanged) {
         acct_view_drop(&view);
         return ACCT_OK;
     }
-    if (!rc)
+    if (!rc) {
+        int group = r->tool == AC_TOOL_GROUPADD || r->tool == AC_TOOL_GROUPMOD ||
+                    r->tool == AC_TOOL_GROUPDEL;
+        failure.prepared = 1;
         rc = r->sort ? acct_prepare_sort(p->domain, view, &plan)
-                     : acct_prepare(p->domain, view, r->changes, r->count, &plan);
-    acct_view_drop(&view);
+                     : acct_prepare_detail(p->domain, view, r->changes, r->count, &plan,
+                                           group ? &failure.error : NULL);
+    }
     if (rc) {
         acct_plan_drop(&plan);
-        return reconcile(p->domain, 0, rc, out);
+        rc = reconcile(p->domain, 0, rc, out, &failure);
+        acct_view_drop(&view);
+        return rc;
     }
+    acct_view_drop(&view);
     ac_tx_result result = {0};
     rc = acct_apply(p->domain, &plan, &result);
     if (!rc && result.outcome == AC_TX_NEW) {
         out->receipt = result;
         return ACCT_OK;
     }
-    return reconcile(p->domain, 1, rc, out);
+    return reconcile(p->domain, 1, rc, out, NULL);
 }
 
 static acct_rc failure(const ac_dispatch_profile *p, const ac_cmd_request *r, const acct_view *v,
@@ -711,7 +765,8 @@ acct_rc ac_dispatch_run(const ac_dispatch_profile *profile, const ac_span *argv,
     ac_cmd_request r;
     ac_cmd_binding binding = {0};
     ac_cmd_list list;
-    acct_rc rc = ac_cmd_parse_dispatch(argv, argc, &r, p.creation ? &binding : NULL, &list);
+    acct_rc rc = ac_cmd_parse_dispatch(argv, argc, &r, p.creation ? &binding : NULL, &list,
+                                       &out->group_error);
     if (!rc && p.creation && r.tool == AC_TOOL_USERADD && binding.default_group &&
         (binding.own_group ||
          (!binding.no_group && p.creation->login.values[AC_DEF_USER_GROUPS].value))) {

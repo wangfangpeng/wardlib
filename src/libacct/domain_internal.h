@@ -34,6 +34,11 @@ acct_rc acct_write_index(const acct_view *v, uint64_t grant, ac_scratch *out);
 acct_rc acct_group_unchanged(const acct_view *v, uint64_t grant, ac_span name, uint32_t gid,
                              ac_tx_result *out);
 acct_rc acct_lookup_edit(acct_domain *d, acct_id id, ac_tx_result *out, int *unchanged);
+/* An operation-local reason is never saved for lookup. A caller may
+ * publish it only if this cancellation confirmed the original write view. */
+acct_rc acct_prepare_detail(acct_domain *d, const acct_view *v, const ac_change *batch,
+                            size_t count, acct_plan **out, ac_group_error *error);
+acct_rc acct_cancel_group_edit(const acct_view *v, int prepared, ac_tx_result *out, int *confirmed);
 /* A single explicitly scoped transaction for paired table ordering. */
 acct_rc acct_prepare_sort(acct_domain *d, const acct_view *v, acct_plan **out);
 #endif
