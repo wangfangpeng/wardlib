@@ -116,28 +116,65 @@ static int payload(wire *w, ac_image *image, const acct_config *cfg, uint64_t ep
     return 1;
 }
 
+/* Only the authenticated participant version selects this extension. A
+ * truncated extension must never be mistaken for an empty v1 snapshot. */
+static int failure_section(wire *w, ac_archive_book *book, const ac_id_map *map, uint64_t epoch,
+                           const unsigned char *copy)
+{
+    if (!book)
+        return 1;
+    if (book->version == 1)
+        return ac_book_valid(book, map, epoch);
+    if (!constant(w, UINT64_C(0x314b4f4f42464341)) || !constant(w, book->version) ||
+        !constant(w, map->count))
+        return 0;
+    NUMBER(book->used, size_t, AC_BOOK_RECEIPTS);
+    for (size_t i = 0; i < map->count; ++i) {
+        ac_book_row *r = &book->rows[i];
+        U64(r->anchor.generation);
+        if (r->anchor.generation) {
+            if (!bytes(w, (char *)r->image.data, AC_LEDGER_BYTES))
+                return 0;
+            if (w->reading)
+                memcpy(r->anchor.image.data, copy + w->pos - AC_LEDGER_BYTES, AC_LEDGER_BYTES);
+        }
+    }
+    for (size_t i = 0; i < book->used; ++i) {
+        ac_book_entry *e = &book->entries[i];
+        U64(e->epoch);
+        U64(e->operation_id);
+        U64(e->request);
+        if (!bytes(w, (char *)e->key.data, AC_LEDGER_KEY))
+            return 0;
+    }
+    return ac_book_valid(book, map, epoch);
+}
+
 int ac_archive_encode(ac_image *image, const acct_config *cfg, uint64_t epoch,
-                      uint64_t operation_id, unsigned char *buf, size_t *length)
+                      uint64_t operation_id, ac_archive_book *book, unsigned char *buf,
+                      size_t *length)
 {
     wire body = {buf, AC_ARCHIVE_LIMIT, 0, 0};
     const ac_domain key = image->ids.version.domain;
     if (key.root != cfg->key.root || key.ns != cfg->key.ns || key.id != cfg->key.id ||
         cfg->split != image->split || cfg->gshadow != image->gshadow ||
-        !payload(&body, image, cfg, epoch, operation_id))
+        !payload(&body, image, cfg, epoch, operation_id) ||
+        !failure_section(&body, book, &image->ids, epoch, NULL))
         return 0;
     *length = body.pos;
     return 1;
 }
 
 int ac_archive_decode(ac_image *image, ac_id_map *expected, const acct_config *cfg, uint64_t epoch,
-                      uint64_t operation_id, unsigned char *primary, unsigned char *copy,
-                      size_t length)
+                      uint64_t operation_id, ac_archive_book *book, unsigned char *primary,
+                      unsigned char *copy, size_t length)
 {
     wire body = {primary, length, 0, 1}, checkpoint = {copy, length, 0, 1};
     int equal = 0;
     if (!length || length > AC_ARCHIVE_LIMIT || ward_ct_memcmp(primary, copy, length, &equal) ||
         !equal || !identity(&checkpoint, cfg, epoch, operation_id, expected) ||
-        !payload(&body, image, cfg, epoch, operation_id) || body.pos != length)
+        !payload(&body, image, cfg, epoch, operation_id) ||
+        !failure_section(&body, book, &image->ids, epoch, copy) || body.pos != length)
         return 0;
     ac_scratch scratch;
     ac_id_result rc = ac_image_check(image, expected, &scratch);
@@ -186,7 +223,7 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
     NUMBER(op->unchanged, int, 1);
     if (!issuer(w, &op->issuer) || op->issuer.grant != slot->owner.actor ||
         op->issuer.now > s->checkpoint || slot->owner.scope < ACCT_ACCOUNTS ||
-        slot->owner.scope > ACCT_MIXED ||
+        slot->owner.scope >= ACCT_SCOPE_END ||
         (r->outcome == AC_TX_RESERVED && slot->until > op->issuer.expires) ||
         (op->unchanged &&
          (op->prepared || r->outcome != AC_TX_OLD || slot->owner.scope != ACCT_GROUPS)))
@@ -203,14 +240,18 @@ static int reservation(wire *w, const acct_config *cfg, ac_tx_state *s, size_t i
         op->event.epoch = op->audit.epoch = epoch;
         op->event.operation = op->audit.operation = r->id.number;
     }
-    NUMBER(op->event.changed_tables, unsigned, (1u << (AC_TABLES + 1)) - 1u);
+    NUMBER(op->event.changed_tables, unsigned, (ACCT_FAILURE_BIT << 1) - 1u);
     NUMBER(op->event.changes, size_t, ACCT_BATCH_MAX);
     NUMBER(op->audit.old_skipped, size_t, op->event.changes);
-    if (!op->event.changes)
+    int failure = slot->owner.scope == ACCT_FAILURES;
+    if (!op->event.changes || (failure && (op->event.changed_tables != ACCT_FAILURE_BIT ||
+                                           op->event.changes != 1 || op->audit.old_skipped)))
         return 0;
     if (w->reading) {
         op->audit.changes = op->event.changes;
-        op->audit.kind = op->audit.old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD : ACCT_AUDIT_EDIT;
+        op->audit.kind = failure                 ? ACCT_AUDIT_FAILURE
+                         : op->audit.old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD
+                                                 : ACCT_AUDIT_EDIT;
     }
     return 1;
 }

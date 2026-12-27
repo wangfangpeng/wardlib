@@ -1,7 +1,7 @@
 #ifndef WARD_ACCT_DOMAIN_STATE_H
 #define WARD_ACCT_DOMAIN_STATE_H
 
-#include "domain.h"
+#include "domain_internal.h"
 #include <pthread.h>
 #include <sys/types.h>
 
@@ -26,10 +26,22 @@ struct acct_domain {
     const acct_execution *issuing;
     size_t unchanged_slot; /* 1-based, valid only during group cancellation */
     struct acct_archive *archive;
+    unsigned (*project)(acct_domain *d, const ac_image *candidate);
     int (*check)(acct_domain *d);
     ac_tx_rc (*save)(acct_domain *d, ac_tx_step step, const ac_tx_state *next);
     acct_rc (*detach)(acct_domain *d);
 };
+
+/* The archive adapter stages only a disposable failure candidate. On
+ * success, the domain reserves and commits while still under the same lock.
+ * A repeated or read-only visit must leave write clear. */
+typedef struct {
+    uint64_t request;
+    int write;
+    acct_id id;
+} ac_failure_effect;
+acct_rc acct_domain_visit(acct_domain *d, const acct_view *v, ac_span name, void *ctx,
+                          acct_subject_visit visit, ac_failure_effect *effect);
 
 /* Allocate an empty, unexposed domain for initialization or trusted restore. */
 acct_rc acct_domain_new(const acct_config *cfg, acct_domain **out);

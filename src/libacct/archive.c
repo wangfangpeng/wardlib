@@ -19,6 +19,7 @@ typedef struct acct_archive {
     unsigned char pair[2 * AC_ARCHIVE_FRAME];
     struct stat pins[2][2];
     int active[2], blocked;
+    ac_archive_book books[2];
 } archive;
 static const char *const names[][2] = {{".archive-0", ".archive-0.copy"},
                                        {".archive-1", ".archive-1.copy"}};
@@ -82,12 +83,31 @@ static int publish(archive *a, const char *name, int create, const unsigned char
            !result.cleanup_errno && result.state == WARD_DURABLE && validate(a);
 }
 
+ac_archive_book *ac_archive_books(const acct_domain *d)
+{
+    return d->archive->books;
+}
+
+/* A restart can observe a partially replaced participant map. The OLD
+ * and NEW side each need the version selected by the same manifest. */
+static uint64_t book_version(const ac_tx_state *state, uint64_t epoch)
+{
+    const ac_tx_plan *p = &state->log.plan;
+    if (state->log.area != AC_TX_IDLE)
+        for (size_t i = 0; i < p->count; ++i)
+            if (p->items[i].target == AC_TX_FAILURE)
+                return epoch == p->epoch ? p->items[i].before : p->items[i].after;
+    return state->images[AC_TX_FAILURE].version;
+}
+
 static int load_image(acct_domain *d, uint64_t epoch, uint64_t id, ac_image *image,
                       ac_id_map *checkpoint)
 {
     archive *a = d->archive;
     size_t slot = epoch & 1u;
     ward_blob_t data[2] = {0};
+    ac_archive_book *book = &a->books[slot];
+    book->version = book_version(&d->tx, epoch);
     int ok = validate(a);
     for (size_t i = 0; i < 2 && ok; i++) {
         const char *name = names[slot][i];
@@ -101,8 +121,9 @@ static int load_image(acct_domain *d, uint64_t epoch, uint64_t id, ac_image *ima
     }
     if (ok)
         ok = data[0].length == data[1].length &&
-             ac_archive_decode(image, checkpoint, &d->cfg, epoch, id, data[0].block.data,
-                               data[1].block.data, data[0].length);
+             ac_archive_decode(image, checkpoint, &d->cfg, epoch, id, book, data[0].block.data,
+                               data[1].block.data, data[0].length) &&
+             ac_book_bound(book, d, epoch, id);
     for (size_t i = 0; i < 2; i++)
         if (data[i].block.data && ward_free_zero(&data[i].block))
             ok = 0;
@@ -112,17 +133,19 @@ static int load_image(acct_domain *d, uint64_t epoch, uint64_t id, ac_image *ima
 
 /* The inactive slot is never a recovery choice by itself. A pre-decision
  * interruption may leave either, both, or neither of its two files. */
-static int stage(acct_domain *d, uint64_t epoch, uint64_t id, ac_image *image)
+static int stage(acct_domain *d, const ac_tx_state *state, uint64_t epoch, uint64_t id,
+                 ac_image *image)
 {
     archive *a = d->archive;
     size_t slot = epoch & 1u;
-    if (a->active[slot])
+    ac_archive_book *book = &a->books[slot];
+    if (a->active[slot] || book->version != book_version(state, epoch))
         return 0;
     ward_block_t buffer = {malloc(AC_ARCHIVE_LIMIT), AC_ARCHIVE_LIMIT};
     if (!buffer.data)
         return 0;
     size_t length = 0;
-    int ok = ac_archive_encode(image, &d->cfg, epoch, id, buffer.data, &length);
+    int ok = ac_archive_encode(image, &d->cfg, epoch, id, book, buffer.data, &length);
     for (size_t i = 0; i < 2 && ok; i++) {
         const char *name = names[slot][i];
         ward_blob_t data = {0};
@@ -154,7 +177,8 @@ static int update(acct_domain *d, ac_tx_step step, const ac_tx_state *next)
         (step == AC_TX_RESERVE && a->sequence > UINT64_MAX - reserve - 1))
         return 0;
     if (step == AC_TX_BEGIN &&
-        (!d->staged || !stage(d, next->epoch + 1, next->log.id.number, d->staged) || !check(d)))
+        (!d->staged || !stage(d, next, next->epoch + 1, next->log.id.number, d->staged) ||
+         !check(d)))
         return 0;
     if (step == AC_TX_SYNC && (fsync(a->file.fd) || fsync(a->guard.dir.fd)))
         return 0;
@@ -192,7 +216,8 @@ static int initialize(acct_domain *d, archive *a)
                 errno != ENOENT)
                 return 0;
     d->tx.checkpoint = d->store.now;
-    return stage(d, 1, 0, d->current) && ac_archive_pack(d, &d->tx, 0, 0, a->pair) &&
+    a->books[1].version = 1;
+    return stage(d, &d->tx, 1, 0, d->current) && ac_archive_pack(d, &d->tx, 0, 0, a->pair) &&
            ac_archive_pack(d, &d->tx, 0, 1, a->pair + AC_ARCHIVE_FRAME) &&
            publish(a, AC_ARCHIVE_NAME, 1, a->pair, sizeof(a->pair));
 }
@@ -228,6 +253,7 @@ static int reopen(acct_domain *d)
     }
     d->check = check;
     d->save = save;
+    d->project = ac_book_project;
     return check(d) && acct_recover(d) == ACCT_OK && check(d);
 }
 

@@ -354,16 +354,17 @@ static int image_codec(acct_domain *d)
     static ac_image restored;
     static ac_id_map expected;
     size_t n = 0;
-    WARD_CHECK(ac_archive_encode(d->current, &d->cfg, 1, 0, primary, &n));
+    WARD_CHECK(ac_archive_encode(d->current, &d->cfg, 1, 0, NULL, primary, &n));
     WARD_CHECK(n > 128 && n < AC_ARCHIVE_LIMIT);
     memcpy(copy, primary, n);
     for (size_t size = 0; size < n; size++)
-        WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, primary, copy, size));
-    WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, primary, copy, n + 1));
-    WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, primary, copy,
+        WARD_CHECK(
+            !ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, NULL, primary, copy, size));
+    WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, NULL, primary, copy, n + 1));
+    WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, NULL, primary, copy,
                                   AC_ARCHIVE_LIMIT + 1));
     copy[n - 1] ^= 1u;
-    WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, primary, copy, n));
+    WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, NULL, primary, copy, n));
     copy[n - 1] ^= 1u;
     /* Header, first subject width, flags, UID and bound on number of rows.
      * Both replicas match, so framing/semantic checks must catch these. */
@@ -372,11 +373,11 @@ static int image_codec(acct_domain *d)
         size_t pos = 8 * words[j] + 7;
         primary[pos] ^= 0x80u;
         copy[pos] ^= 0x80u;
-        WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, primary, copy, n));
+        WARD_CHECK(!ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, NULL, primary, copy, n));
         primary[pos] ^= 0x80u;
         copy[pos] ^= 0x80u;
     }
-    WARD_CHECK(ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, primary, copy, n));
+    WARD_CHECK(ac_archive_decode(&restored, &expected, &d->cfg, 1, 0, NULL, primary, copy, n));
     acct_config cfg = d->cfg;
     for (int i = 0; i < 5; i++) {
         cfg = d->cfg;
@@ -390,13 +391,13 @@ static int image_codec(acct_domain *d)
             cfg.split = !cfg.split;
         if (i == 4)
             cfg.gshadow = !cfg.gshadow;
-        WARD_CHECK(!ac_archive_encode(&restored, &cfg, 1, 0, primary, &n));
+        WARD_CHECK(!ac_archive_encode(&restored, &cfg, 1, 0, NULL, primary, &n));
     }
     restored.tables[AC_GROUP].length = AC_TABLE_BYTES + 1;
-    WARD_CHECK(!ac_archive_encode(&restored, &d->cfg, 1, 0, primary, &n));
+    WARD_CHECK(!ac_archive_encode(&restored, &d->cfg, 1, 0, NULL, primary, &n));
     restored.tables[AC_GROUP].length = 0;
     restored.history[0].length = AC_HISTORY_BYTES + 1;
-    WARD_CHECK(!ac_archive_encode(&restored, &d->cfg, 1, 0, primary, &n));
+    WARD_CHECK(!ac_archive_encode(&restored, &d->cfg, 1, 0, NULL, primary, &n));
     ac_image_clear(&restored);
     return 0;
 }

@@ -1,10 +1,12 @@
 #include "archive_fixture.h"
 #include "archive_fault.h"
+#include "archive_ledger_fixture.h"
 
 /* Only the fault build of archive.c calls this shim. The journal itself
  * uses real writes and its ordinary barriers before the process stops. */
 static int armed;
 static ac_tx_step stop;
+static unsigned skip_replacements;
 
 typedef enum {
     NONE,
@@ -150,8 +152,13 @@ ac_tx_rc archive_checkpoint_stop(ac_checkpoint_file file, const unsigned char *f
     ac_tx_rc rc = ac_checkpoint_save(file, frame, size, sequence, step);
     if (!rc && step == AC_TX_PUBLISH && take(AFTER_DECISION))
         return AC_TX_RESTRICT;
-    if (!rc && armed && stop == step)
+    if (!rc && armed && stop == step) {
+        if (step == AC_TX_REPLACE && skip_replacements) {
+            --skip_replacements;
+            return rc;
+        }
         _exit(73);
+    }
     return rc;
 }
 
@@ -224,6 +231,123 @@ static int interrupted_twice(int root)
             WARD_CHECK(!check_group(d, committed));
         WARD_CHECK(!acct_archive_close(&d));
     }
+    return 0;
+}
+
+/* The fixture knows exactly which requests it will issue. The child returns
+ * no data to its parent. Look for one decision covering the second request,
+ * including the owner ledger, redacted audit, receipt and pending event. */
+static int abandoned;
+static int ledger_interrupted(int root)
+{
+    acct_execution actor = {
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    const acct_config cfg = {.key = {9, 8, 7},
+                             .context = &actor,
+                             .current = current,
+                             .gshadow = 1,
+                             .retention = 100,
+                             .recipients = 1};
+    acct_domain *d = NULL;
+    acct_id initial;
+    WARD_CHECK(!acct_archive_open(&cfg, root, seed, &d));
+    WARD_CHECK(
+        !fixture_ledger(d, S("a"), &actor, 1, 0, 0, AC_EXEC_NONE, AC_FAIL_NEUTRAL, NULL, &initial));
+    WARD_CHECK(initial.number.number == 1 && initial.scope == ACCT_FAILURES);
+    WARD_CHECK(!acct_archive_close(&d));
+    pid_t child = fork();
+    WARD_CHECK(child >= 0);
+    if (!child) {
+        if (acct_archive_open(&cfg, root, NULL, &d))
+            _exit(1);
+        stop = abandoned ? AC_TX_RESERVE : (committed ? AC_TX_PUBLISH : AC_TX_BUSY_PAGE);
+        armed = 1;
+        acct_id lost;
+        (void)fixture_ledger(d, S("a"), &actor, 2, 11, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG, NULL,
+                             &lost);
+        _exit(2);
+    }
+    int status;
+    WARD_CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+               WEXITSTATUS(status) == 73);
+    WARD_CHECK(!interrupt_at(root, &cfg, NULL, recovery_step));
+
+    const acct_id second = {cfg.key, {cfg.key.id, 2}, 2, ACCT_FAILURES};
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+        ac_tx_result receipt;
+        WARD_CHECK(!acct_lookup(d, second, &receipt));
+        WARD_CHECK(receipt.outcome == (committed ? AC_TX_NEW : AC_TX_OLD) &&
+                   receipt.pending == (uint64_t)committed &&
+                   receipt.epoch == (committed ? 3u : 2u));
+        WARD_CHECK(!check_users(d, receipt.epoch, 10));
+        acct_audit_record audit;
+        acct_id out;
+        ac_fail_view view;
+        WARD_CHECK(!fixture_ledger(d, S("a"), &actor, 0, 20, 0, AC_EXEC_ADMIN_QUERY,
+                                   AC_FAIL_NEUTRAL, &view, &out));
+        WARD_CHECK(view.count == (unsigned)committed && view.revision == (committed ? 2u : 1u));
+        if (committed) {
+            WARD_CHECK(!acct_audit_lookup(d, second, &audit) && audit.kind == ACCT_AUDIT_FAILURE &&
+                       audit.epoch == 3 && audit.operation == 2 && audit.changes == 1);
+            WARD_CHECK(fixture_ledger(d, S("a"), &actor, 2, 11, 1, AC_EXEC_LOCAL_FINAL,
+                                      AC_FAIL_WRONG, NULL, &out) == AC_LEDGER_REPEATED);
+            WARD_CHECK(out.scope == ACCT_FAILURES && out.number.number == 2 && out.request == 2);
+        } else {
+            WARD_CHECK(acct_audit_lookup(d, second, &audit) == ACCT_NOT_FOUND && !audit.kind);
+        }
+        WARD_CHECK(!acct_archive_close(&d));
+    }
+    /* A rolled-back candidate must not consume its finalization ticket. */
+    if (!committed) {
+        WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+        acct_id retried;
+        WARD_CHECK(!fixture_ledger(d, S("a"), &actor, 3, 11, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG,
+                                   NULL, &retried));
+        WARD_CHECK(retried.number.number == 3 && !acct_archive_close(&d));
+        WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+        ac_fail_view view;
+        acct_id out;
+        WARD_CHECK(!fixture_ledger(d, S("a"), &actor, 0, 20, 0, AC_EXEC_ADMIN_QUERY,
+                                   AC_FAIL_NEUTRAL, &view, &out));
+        WARD_CHECK(view.count == 1 && view.revision == 2 && !acct_archive_close(&d));
+    }
+    return 0;
+}
+
+/* The caller actually receives the ambiguous result here. No inference
+ * about effect may be made from the I/O status on either side of publish. */
+static int ledger_uncertain(int root)
+{
+    acct_execution actor = {
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    const acct_config cfg = {.key = {9, 8, 7},
+                             .context = &actor,
+                             .current = current,
+                             .gshadow = 1,
+                             .retention = 100,
+                             .recipients = 1};
+    acct_domain *d = NULL;
+    acct_id initial, id = {0};
+    WARD_CHECK(!acct_archive_open(&cfg, root, seed, &d));
+    WARD_CHECK(
+        !fixture_ledger(d, S("a"), &actor, 1, 0, 0, AC_EXEC_NONE, AC_FAIL_NEUTRAL, NULL, &initial));
+    inject = abandoned ? WRITE_ERROR : (committed ? AFTER_DECISION : BEFORE_DECISION);
+    WARD_CHECK(fixture_ledger(d, S("a"), &actor, 2, 11, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG, NULL,
+                              &id) == AC_LEDGER_RECOVERY);
+    WARD_CHECK(inject == NONE && id.scope == ACCT_FAILURES && id.request == 2 &&
+               id.number.number == 2);
+    acct_view *snapshot = NULL;
+    WARD_CHECK(acct_snapshot(d, NULL, &snapshot) == ACCT_RECOVERY && !snapshot);
+    WARD_CHECK(!acct_archive_close(&d) && !acct_archive_open(&cfg, root, NULL, &d));
+    ac_tx_result receipt;
+    WARD_CHECK(!acct_lookup(d, id, &receipt) &&
+               receipt.outcome == (committed ? AC_TX_NEW : AC_TX_OLD));
+    ac_fail_view counts;
+    acct_id out;
+    WARD_CHECK(!fixture_ledger(d, S("a"), &actor, 0, 20, 0, AC_EXEC_ADMIN_QUERY, AC_FAIL_NEUTRAL,
+                               &counts, &out));
+    WARD_CHECK(counts.count == (unsigned)committed && !acct_archive_close(&d));
     return 0;
 }
 
@@ -368,16 +492,32 @@ int main(void)
                                         AC_TX_CLEAN_STAGE, AC_TX_CLEAN_PREPARE, AC_TX_CLEAN_DIR};
     static const ac_tx_step forward[] = {AC_TX_SYNC, AC_TX_REPLACE, AC_TX_EPOCH,
                                          AC_TX_CLEAN_MARKER};
+    /* A private reservation cannot be resumed by a caller. Stop again
+     * after recovery has published its cancellation, then check old state. */
+    abandoned = 1;
+    recovery_step = AC_TX_RECEIPT;
+    WARD_CHECK(!isolated(ledger_interrupted));
+    WARD_CHECK(!isolated(ledger_uncertain));
+    abandoned = 0;
     for (committed = 0; committed <= 1; ++committed) {
+        WARD_CHECK(!isolated(ledger_uncertain));
         for (size_t i = 0; i < sizeof(common) / sizeof(*common); ++i) {
             recovery_step = common[i];
             WARD_CHECK(!isolated(interrupted_twice));
+            WARD_CHECK(!isolated(ledger_interrupted));
         }
         if (committed)
             for (size_t i = 0; i < sizeof(forward) / sizeof(*forward); ++i) {
                 recovery_step = forward[i];
                 WARD_CHECK(!isolated(interrupted_twice));
+                WARD_CHECK(!isolated(ledger_interrupted));
             }
     }
+    /* At these points the ledger participant has already changed but
+     * the published domain epoch still names the preceding snapshot. */
+    committed = 1;
+    recovery_step = AC_TX_REPLACE;
+    for (skip_replacements = 1; skip_replacements <= 3; ++skip_replacements)
+        WARD_CHECK(!isolated(ledger_interrupted));
     return 0;
 }

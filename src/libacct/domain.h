@@ -34,7 +34,14 @@ typedef struct acct_view acct_view;
 typedef struct acct_plan acct_plan;
 
 enum { ACCT_BATCH_MAX = 16 };
-typedef enum { ACCT_SCOPE_NONE, ACCT_ACCOUNTS, ACCT_GROUPS, ACCT_MIXED, ACCT_SCOPE_END } acct_scope;
+typedef enum {
+    ACCT_SCOPE_NONE,
+    ACCT_ACCOUNTS,
+    ACCT_GROUPS,
+    ACCT_MIXED,
+    ACCT_FAILURES,
+    ACCT_SCOPE_END
+} acct_scope;
 typedef enum { ACCT_INSPECT = 1, ACCT_ADMIN, ACCT_DELIVER, ACCT_MIGRATE } acct_role;
 typedef struct {
     /* grant uniquely identifies a verified principal + session + rights.
@@ -67,14 +74,20 @@ typedef struct {
     size_t accounts, group_rows;
 } acct_summary;
 
+enum { ACCT_FAILURE_BIT = 1u << (AC_TABLES + 1) };
 typedef struct {
     ac_domain key;
     uint64_t epoch, operation, recipient;
-    unsigned changed_tables; /* table bits 0..3, history bit 4 */
+    unsigned changed_tables; /* table bits 0..3, history bit 4, failure state bit 5 */
     size_t changes;
 } acct_event;
 
-typedef enum { ACCT_AUDIT_NONE, ACCT_AUDIT_EDIT, ACCT_AUDIT_ADMIN_NO_OLD } acct_audit_kind;
+typedef enum {
+    ACCT_AUDIT_NONE,
+    ACCT_AUDIT_EDIT,
+    ACCT_AUDIT_ADMIN_NO_OLD,
+    ACCT_AUDIT_FAILURE
+} acct_audit_kind;
 typedef struct {
     uint64_t epoch, operation;
     size_t changes, old_skipped;

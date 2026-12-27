@@ -1,4 +1,4 @@
-#include "ledger.h"
+#include "ledger_internal.h"
 
 #include <pthread.h>
 #include <stdlib.h>
@@ -125,6 +125,24 @@ static int decode(const ac_ledger_config *cfg, const unsigned char *p, uint64_t 
            ac_fail_query(s, &cfg->owner, s->at, &view) == AC_FAIL_OK;
 }
 
+int ac_ledger_inspect(const ac_ledger_anchor *anchor, const ac_fail_target *owner,
+                      ac_fail_state *out)
+{
+    const unsigned char *p = anchor->image.data;
+    ac_ledger_config cfg = {.owner = *owner,
+                            .policy = {.deny = (uint32_t)get(p + 72, 4),
+                                       .persistent = p[76],
+                                       .even_deny_root = p[77],
+                                       .root_override = p[78],
+                                       .interval = get(p + 80, 8),
+                                       .duration = get(p + 88, 8),
+                                       .root_duration = get(p + 96, 8),
+                                       .max_boots = get(p + 104, 8),
+                                       .max_wait = get(p + 112, 8),
+                                       .tolerance = get(p + 120, 8)}};
+    return decode(&cfg, p, anchor->generation, out);
+}
+
 static ac_ledger_rc from_failure(ac_fail_rc rc)
 {
     switch (rc) {
@@ -187,7 +205,7 @@ static ac_ledger_rc checkpoint(ac_ledger *l)
 }
 
 static ac_ledger_rc start(const ac_ledger_config *cfg, const unsigned char *bytes,
-                          const ac_ledger_anchor *trusted, ac_ledger **out)
+                          const ac_ledger_anchor *trusted, int tick, ac_ledger **out)
 {
     if (!out)
         return AC_LEDGER_INVALID;
@@ -210,7 +228,7 @@ static ac_ledger_rc start(const ac_ledger_config *cfg, const unsigned char *byte
             return AC_LEDGER_RECOVERY;
         }
     }
-    ac_ledger_rc rc = checkpoint(l);
+    ac_ledger_rc rc = tick ? checkpoint(l) : AC_LEDGER_OK;
     if (rc != AC_LEDGER_OK)
         ac_ledger_close(&l);
     *out = l;
@@ -219,7 +237,7 @@ static ac_ledger_rc start(const ac_ledger_config *cfg, const unsigned char *byte
 
 ac_ledger_rc ac_ledger_create(const ac_ledger_config *cfg, ac_ledger **out)
 {
-    return start(cfg, NULL, NULL, out);
+    return start(cfg, NULL, NULL, 1, out);
 }
 
 ac_ledger_rc ac_ledger_reload(const ac_ledger_config *cfg, const unsigned char *bytes, size_t n,
@@ -230,7 +248,7 @@ ac_ledger_rc ac_ledger_reload(const ac_ledger_config *cfg, const unsigned char *
             *out = NULL;
         return AC_LEDGER_RECOVERY;
     }
-    return start(cfg, bytes, trusted, out);
+    return start(cfg, bytes, trusted, 1, out);
 }
 
 void ac_ledger_close(ac_ledger **ledger)
@@ -440,6 +458,18 @@ static ac_ledger_rc run(ac_ledger *l, const ac_exec_intent *intent, ac_fail_view
     if (result == AC_LEDGER_OK)
         *view = current;
     return result;
+}
+
+ac_ledger_rc ac_ledger_execute(const ac_ledger_config *cfg, const ac_ledger_image *image,
+                               const ac_ledger_anchor *anchor, const ac_exec_intent *intent,
+                               const ac_ledger_scope *scope, ac_fail_view *query)
+{
+    ac_ledger *ledger = NULL;
+    ac_ledger_rc rc = start(cfg, image->data, anchor, 0, &ledger);
+    if (!rc)
+        rc = run(ledger, intent, query, scope);
+    ac_ledger_close(&ledger);
+    return rc;
 }
 
 ac_ledger_rc ac_ledger_query(ac_ledger *l, const ac_exec_intent *intent, ac_fail_view *out)

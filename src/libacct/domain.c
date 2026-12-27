@@ -274,6 +274,27 @@ static acct_rc locate(acct_domain *d, const acct_execution *who, acct_id id, siz
     return from_tx(ac_tx_lookup(&d->store, binding(d, who, id), id.number, out));
 }
 
+static acct_rc issue_locked(acct_domain *d, const acct_execution *who, uint64_t request,
+                            acct_scope scope, uint64_t until, acct_id *out)
+{
+    if (until > who->expires || until <= who->now)
+        return ACCT_DENIED;
+    if (request <= d->tx.last_request)
+        return ACCT_CONFLICT;
+    acct_id id = {.key = d->cfg.key, .request = request, .scope = scope};
+    ac_tx_result result;
+    d->issuing = who;
+    acct_rc rc = from_tx(ac_tx_reserve(&d->store, binding(d, who, id), until, &result));
+    d->issuing = NULL;
+    if (!rc) {
+        if (slot_of(d, result.id) == AC_TX_SLOTS)
+            return ACCT_RECOVERY;
+        id.number = result.id;
+        *out = id;
+    }
+    return rc;
+}
+
 acct_rc acct_issue_op(acct_domain *d, uint64_t request, acct_scope scope, uint64_t until,
                       acct_id *out)
 {
@@ -286,23 +307,7 @@ acct_rc acct_issue_op(acct_domain *d, uint64_t request, acct_scope scope, uint64
     acct_rc rc = enter(d, ACCT_ADMIN, &who);
     if (rc)
         return rc;
-    if (until > who.expires || until <= who.now)
-        return leave(d, ACCT_DENIED);
-    if (request <= d->tx.last_request)
-        return leave(d, ACCT_CONFLICT);
-    acct_id id = {.key = d->cfg.key, .request = request, .scope = scope};
-    ac_tx_result result;
-    d->issuing = &who;
-    rc = from_tx(ac_tx_reserve(&d->store, binding(d, &who, id), until, &result));
-    d->issuing = NULL;
-    if (!rc) {
-        size_t k = slot_of(d, result.id);
-        if (k == AC_TX_SLOTS)
-            return leave(d, ACCT_RECOVERY);
-        id.number = result.id;
-        *out = id;
-    }
-    return leave(d, rc);
+    return leave(d, issue_locked(d, &who, request, scope, until, out));
 }
 
 typedef struct {
@@ -464,6 +469,10 @@ acct_rc acct_snapshot(acct_domain *d, const acct_id *id, acct_view **out)
     acct_view *v = calloc(1, sizeof(*v));
     if (!v)
         return ACCT_LIMIT;
+    if (id && id->scope == ACCT_FAILURES) {
+        acct_view_drop(&v);
+        return ACCT_DENIED;
+    }
     if (id && !(v->image = calloc(1, sizeof(ac_image)))) {
         acct_view_drop(&v);
         return ACCT_LIMIT;
@@ -895,6 +904,11 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
                      .manifest = p->id.number.number,
                      .recipients = d->cfg.recipients};
     unsigned mask = changed(d->current, p->candidate);
+    int failure = p->id.scope == ACCT_FAILURES;
+    if (failure)
+        mask |= ACCT_FAILURE_BIT;
+    else if (d->project)
+        mask |= d->project(d, p->candidate);
     for (int i = AC_TX_PASSWD; i < AC_TX_END; ++i) {
         int target = i;
         if (i >= AC_TX_PASSWD_BACKUP && i <= AC_TX_GSHADOW_BACKUP)
@@ -904,6 +918,9 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
                 continue;
         } else if (target == AC_TX_HISTORY) {
             if (!(mask & (1u << AC_TABLES)))
+                continue;
+        } else if (target == AC_TX_FAILURE) {
+            if (!(mask & ACCT_FAILURE_BIT))
                 continue;
         } else if (target != AC_TX_META && target != AC_TX_AUDIT &&
                    !(target == AC_TX_OUTBOX && tx.recipients))
@@ -917,12 +934,13 @@ static acct_rc commit(acct_domain *d, acct_plan *p, const acct_execution *who, a
                                    .operation = tx.id.number,
                                    .changed_tables = mask,
                                    .changes = p->count};
-    d->ops[k].audit =
-        (acct_audit_record){.operation = tx.id.number,
-                            .epoch = tx.epoch + 1,
-                            .changes = p->count,
-                            .old_skipped = p->old_skipped,
-                            .kind = p->old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD : ACCT_AUDIT_EDIT};
+    d->ops[k].audit = (acct_audit_record){.operation = tx.id.number,
+                                          .epoch = tx.epoch + 1,
+                                          .changes = p->count,
+                                          .old_skipped = p->old_skipped,
+                                          .kind = failure          ? ACCT_AUDIT_FAILURE
+                                                  : p->old_skipped ? ACCT_AUDIT_ADMIN_NO_OLD
+                                                                   : ACCT_AUDIT_EDIT};
     d->staged = p->candidate;
     p->candidate = NULL;
     rc = from_tx(ac_tx_apply(&d->store, tx.owner, tx.id, &tx, out));
@@ -959,6 +977,16 @@ acct_rc acct_recover(acct_domain *d)
     if (rc)
         return rc;
     rc = from_tx(ac_tx_recover(&d->store));
+    /* The archive's private settlement has no resumable caller-side plan.
+     * A crash after its reservation but before BEGIN leaves no decision.
+     * Resolve just those slots. Ordinary edit plans may still be in use. */
+    for (size_t i = 0; !rc && i < AC_TX_SLOTS; ++i) {
+        const ac_tx_slot *slot = &d->tx.slots[i];
+        if (slot->owner.scope == ACCT_FAILURES && slot->result.outcome == AC_TX_RESERVED) {
+            ac_tx_result result;
+            rc = from_tx(ac_tx_cancel(&d->store, slot->owner, slot->result.id, &result));
+        }
+    }
     if (!rc && d->staged && d->tx.log.area == AC_TX_IDLE) {
         discard(d->staged, sizeof(*d->staged));
         d->staged = NULL;
@@ -1134,10 +1162,32 @@ acct_rc acct_protected_update(acct_domain *d, const acct_view *v, const ac_span 
     return rc;
 }
 
+static acct_rc commit_failure(acct_domain *d, const acct_execution *who, ac_failure_effect *effect)
+{
+    /* Reserve only after reauthorization, deduplication and candidate validation.
+     * An interrupted private reservation cannot be reused for an account edit. */
+    acct_plan plan = {.domain = d, .who = *who, .epoch = d->tx.epoch, .count = 1};
+    plan.candidate = malloc(sizeof(*plan.candidate));
+    if (!plan.candidate)
+        return ACCT_LIMIT;
+    *plan.candidate = *d->current;
+    acct_rc rc = issue_locked(d, who, effect->request, ACCT_FAILURES, who->expires, &effect->id);
+    if (!rc) {
+        plan.id = effect->id;
+        d->ops[slot_of(d, plan.id.number)].prepared = 1;
+        ac_tx_result result;
+        rc = commit(d, &plan, who, &result);
+        if (rc || result.outcome != AC_TX_NEW)
+            rc = ACCT_RECOVERY;
+    }
+    discard(plan.candidate, sizeof(*plan.candidate));
+    return rc;
+}
+
 /* Lock order for this bridge is domain, then the one ledger selected by
  * stable identity. The visitor receives no domain, table or write-plan handle. */
-acct_rc acct_bound_subject(acct_domain *d, const acct_view *v, ac_span name, void *ctx,
-                           acct_subject_visit visit)
+acct_rc acct_domain_visit(acct_domain *d, const acct_view *v, ac_span name, void *ctx,
+                          acct_subject_visit visit, ac_failure_effect *effect)
 {
     if (!d || !v || !ctx || !visit || v->domain != d || v->image || name.size > AC_ID_NAME_MAX ||
         !ac_name_valid(name))
@@ -1146,7 +1196,8 @@ acct_rc acct_bound_subject(acct_domain *d, const acct_view *v, ac_span name, voi
     acct_rc rc = enter(d, ACCT_ADMIN, &who);
     if (rc)
         return rc;
-    if (!same_actor(&v->who, &who))
+    /* Archive domains must not resolve an unrelated in-memory ledger. */
+    if (!same_actor(&v->who, &who) || !!effect != !!d->archive)
         return leave(d, ACCT_DENIED);
     uint64_t epoch = 0;
     rc = from_tx(ac_tx_visible(&d->store, &epoch));
@@ -1160,7 +1211,24 @@ acct_rc acct_bound_subject(acct_domain *d, const acct_view *v, ac_span name, voi
         rc = from_image(ac_id_read(&d->current->ids, name, &subject));
     if (!rc)
         rc = visit(ctx, &subject, &who, epoch);
+    if (!rc && effect) {
+        acct_execution fresh = {0};
+        rc = d->cfg.current(d->cfg.context, &fresh);
+        if (!rc && (!same_actor(&who, &fresh) || fresh.now >= fresh.expires))
+            rc = ACCT_DENIED;
+        if (!rc) {
+            d->store.now = fresh.now;
+            if (effect->write)
+                rc = commit_failure(d, &fresh, effect);
+        }
+    }
     return leave(d, rc);
+}
+
+acct_rc acct_bound_subject(acct_domain *d, const acct_view *v, ac_span name, void *ctx,
+                           acct_subject_visit visit)
+{
+    return acct_domain_visit(d, v, name, ctx, visit, NULL);
 }
 
 static acct_rc migration(const acct_view *v, ac_domain key, ac_id_map *out)

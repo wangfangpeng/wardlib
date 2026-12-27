@@ -1,4 +1,5 @@
 #include "archive_fixture.h"
+#include "archive_ledger_fixture.h"
 
 static const ac_span edit[] = {S("groupmod"), S("-g20"), S("-nteam"), S("-aU"), S("b"), S("users")};
 
@@ -131,9 +132,78 @@ static int reopen(int root)
     return 0;
 }
 
+/* Neither child nor parent inherits an open handle. Two local finalizers
+ * observed revision one. The later ticket is delivered first. The earlier
+ * one must survive a BUSY result, use the fresh domain epoch on retry and
+ * merge exactly once. A stale success must not erase either attempt. */
+static int two_finalizers(int root)
+{
+    acct_execution actor = {
+        .grant = 1, .session = 2, .service = 3, .now = 10, .expires = 1000, .role = ACCT_ADMIN};
+    const acct_config cfg = {.key = {9, 8, 7},
+                             .current = current,
+                             .context = &actor,
+                             .retention = 100,
+                             .gshadow = 1,
+                             .recipients = 1};
+    acct_domain *d = NULL;
+    acct_id id;
+    WARD_CHECK(!acct_archive_open(&cfg, root, seed, &d));
+    WARD_CHECK(
+        !fixture_ledger(d, S("b"), &actor, 1, 0, 0, AC_EXEC_NONE, AC_FAIL_NEUTRAL, NULL, &id));
+    WARD_CHECK(!acct_archive_close(&d));
+    int ready[2], resume[2];
+    WARD_CHECK(!pipe(ready) && !pipe(resume));
+    pid_t child = fork();
+    WARD_CHECK(child >= 0);
+    char mark;
+    if (!child) {
+        if (close(ready[0]) || close(resume[1]) || acct_archive_open(&cfg, root, NULL, &d) ||
+            write(ready[1], "R", 1) != 1 || read(resume[0], &mark, 1) != 1 || mark != 'G')
+            _exit(1);
+        if (fixture_ledger(d, S("b"), &actor, 2, 12, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG, NULL,
+                           &id) ||
+            id.number.number != 2)
+            _exit(2);
+        _exit(0);
+    }
+    WARD_CHECK(!close(ready[1]) && !close(resume[0]));
+    WARD_CHECK(read(ready[0], &mark, 1) == 1 && mark == 'R');
+    WARD_CHECK(acct_archive_open(&cfg, root, NULL, &d) == ACCT_BUSY && !d);
+    WARD_CHECK(write(resume[1], "G", 1) == 1 && !close(ready[0]) && !close(resume[1]));
+    int status;
+    WARD_CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+    WARD_CHECK(!fixture_ledger(d, S("b"), &actor, 3, 11, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG,
+                               NULL, &id));
+    WARD_CHECK(id.number.number == 3 && !acct_archive_close(&d));
+    WARD_CHECK(!acct_archive_open(&cfg, root, NULL, &d));
+    WARD_CHECK(fixture_ledger(d, S("b"), &actor, 4, 11, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_WRONG, NULL,
+                              &id) == AC_LEDGER_REPEATED);
+    WARD_CHECK(id.scope == ACCT_FAILURES && id.number.number == 3 && id.request == 3);
+    WARD_CHECK(fixture_ledger(d, S("b"), &actor, 4, 13, 1, AC_EXEC_LOCAL_FINAL, AC_FAIL_SUCCESS,
+                              NULL, &id) == AC_LEDGER_CONFLICT);
+    ac_fail_view counts;
+    WARD_CHECK(!fixture_ledger(d, S("b"), &actor, 0, 20, 0, AC_EXEC_ADMIN_QUERY, AC_FAIL_NEUTRAL,
+                               &counts, &id));
+    WARD_CHECK(counts.count == 2 && counts.revision == 3 && !check_users(d, 4, 10));
+    actor.role = ACCT_DELIVER;
+    actor.recipient = 1;
+    acct_event event;
+    for (uint64_t i = 1; i <= 3; ++i) {
+        WARD_CHECK(!acct_notify_next(d, &event) && event.operation == i && event.epoch == i + 1 &&
+                   event.changed_tables == ACCT_FAILURE_BIT && event.changes == 1);
+        WARD_CHECK(!acct_notify_ack(d, &event));
+    }
+    WARD_CHECK(acct_notify_next(d, &event) == ACCT_UNKNOWN && !event.operation);
+    WARD_CHECK(!acct_archive_close(&d));
+    return 0;
+}
+
 int main(void)
 {
     if (!geteuid() || getuid() != geteuid() || getgid() != getegid())
         return 77;
+    WARD_CHECK(!isolated(two_finalizers));
     return isolated(reopen);
 }
