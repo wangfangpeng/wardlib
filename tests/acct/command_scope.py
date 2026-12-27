@@ -240,6 +240,62 @@ def without_comments(data):
     return tokens.sub(lambda m: m[1] or (" " + "\n" * m[0].count("\n")), data)
 
 
+def check_option_observations(rows):
+    """The original executable's output is evidence, never a HOST pass."""
+    path = Path(__file__).with_name("option_observations.tsv")
+    data = path.read_bytes()
+    check(hashlib.sha256(data).hexdigest() ==
+          "8747c71024ca98d6a725b0c68e235c1349a53ac2feaaa5a56db0cf67b293fc58",
+          "review shadow 4.14.3 option observations")
+    observations = list(csv.DictReader(data.decode("ascii").splitlines(), delimiter="\t"))
+    expected = {r["case_id"]: r for r in rows if r["status"] == "NOT_MAPPED"}
+    seen = set()
+    check(len(expected) == 52 and len(observations) == 104, "option probes")
+    for sample in observations:
+        case, probe = sample["case_id"], sample["probe"]
+        check(case in expected and probe in ("primary", "alternate")
+              and (case, probe) not in seen, case)
+        seen.add((case, probe))
+        row = expected[case]
+        tool, *args = sample["command"].split()
+        names = [s.split()[0] for s in row["form"].split(", ")]
+        check(tool == row["command"] and any(arg.partition("=")[0] in names for arg in args),
+              f"probe does not exercise {case}")
+        check(all(sample[k].isdigit() for k in ("exit", "stdout_bytes", "stderr_bytes")),
+              f"bad metadata at {case}")
+        check(sample["stdin"] in ("empty", "inner-marker", "outer-marker"), case)
+        if names[-1] in ("--root", "--prefix"):
+            check(sample["outer"] == "-" and (int(sample["exit"]) == 0) == (probe == "primary"),
+                  f"wrong path side effects or exit at {case}")
+            check(probe == "primary" or sample["target"] == "-", case)
+        else:
+            check(sample["target"] == "-", f"unexpected inner mutation at {case}")
+    return observations
+
+
+def check_home_lifecycle():
+    path = Path(__file__).with_name("home_lifecycle.tsv")
+    raw = path.read_bytes()
+    check(hashlib.sha256(raw).hexdigest() ==
+          "052b0d1ca90e31ea8a6b27f7777e3227fcd24f6ecd759da2499ae89714680b43",
+          "review moving and removing home directories")
+    records = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t", strict=True))
+    check([s["sample"] for s in records] == [f"{tool}{n:02}" for tool, size in
+          (("mv", 12), ("rm", 6)) for n in range(1, size + 1)], "home lifecycle IDs")
+    for row in records:
+        key = row["sample"]
+        move = key.startswith("mv")
+        tool, *args = row["command"].split()
+        flags = {"-m", "--move-home"} if move else {"-r", "--remove"}
+        check(tool == ("usermod" if move else "userdel") and
+              bool(flags.intersection(args)) == (key not in ("mv12", "rm06")), key)
+        if row["exit"] in ("2", "6"):
+            check(row["changes"] == "-" and row["account_home"] == "/home/outer", key)
+        if row["exit"] == "12":
+            check(row["old_node"] != "absent" and "passwd," in row["changes"]
+                  and row["account_home"] != "/home/outer", key)
+
+
 def check_rejections(rows):
     """Every unmapped spelling must have a corresponding C rejection case."""
     expected = {}
@@ -973,6 +1029,8 @@ def audit(check_review=True):
     classify(rows, parse_options(cmd, source("command.h"), source("chpasswd.c"),
                                  source("user_defaults.c"), source("usage.c")))
     check_rejections(rows)
+    check_option_observations(rows)
+    check_home_lifecycle()
     check_group_paths(rows)
     check_group_numeric()
     check_group_rename()

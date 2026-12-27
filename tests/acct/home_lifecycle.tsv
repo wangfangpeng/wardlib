@@ -1,0 +1,19 @@
+sample	preset	command	exit	changes	account_home	old_node	new_node	stdout_bytes	stderr_bytes
+mv01	tree	usermod -m -d /home/moved outer	0	passwd,passwd-,lock	/home/moved	absent	1000:1000:750:3	0	0
+mv02	empty	usermod --home /home/moved --move-home outer	0	passwd,passwd-,lock	/home/moved	absent	1000:1000:750:0	0	0
+mv03	missing	usermod -d /home/moved -m outer	0	passwd,passwd-,lock	/home/moved	absent	absent	0	112
+mv04	other	usermod -d /home/moved -m outer	0	passwd,passwd-,lock	/home/moved	absent	1001:1001:750:3	0	0
+mv05	occupied	usermod -d /home/moved -m outer	12	passwd,passwd-,lock	/home/moved	1000:1000:750:3	0:0:755:4	0	38
+mv06	leaf	usermod -m -d /home/moved outer	12	passwd,passwd-,lock	/home/moved	1000:1000:750:3	leaf	0	38
+mv07	tree	usermod -d /home/missing/moved -m outer	12	passwd,passwd-,lock	/home/missing/moved	1000:1000:750:3	absent	0	68
+mv08	tree	usermod -m outer	2	-	/home/outer	1000:1000:750:3	absent	0	2072
+mv09	tree	usermod --move-home -d /home/moved absent	6	-	/home/outer	1000:1000:750:3	absent	0	38
+mv10	tree	usermod --move-home -d /home/outer outer	0	-	/home/outer	1000:1000:750:3	absent	20	0
+mv11	tree	usermod --move-home -d /work/view/moved outer	0	passwd,passwd-,lock	/work/view/moved	absent	1000:1000:750:3	0	0
+mv12	tree	usermod -d /home/moved outer	0	passwd,passwd-,lock	/home/moved	1000:1000:750:3	absent	0	0
+rm01	tree	userdel -r outer	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	absent	absent	0	0
+rm02	empty	userdel --remove outer	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	absent	absent	0	0
+rm03	missing	userdel -r outer	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	absent	absent	0	54
+rm04	other	userdel -r outer	12	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	1001:1001:750:3	absent	0	54
+rm05	tree	userdel --remove absent	6	-	/home/outer	1000:1000:750:3	absent	0	38
+rm06	tree	userdel outer	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	1000:1000:750:3	absent	0	0

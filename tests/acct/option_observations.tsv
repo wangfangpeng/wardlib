@@ -1,0 +1,105 @@
+case_id	probe	command	stdin	exit	outer	target	home	stdout_bytes	stderr_bytes
+chage.09	primary	chage -R /work/view -m 3 inner	empty	0	-	shadow,shadow-,lock	-	0	0
+chage.10	primary	chage --prefix=/work/view -m 3 inner	empty	0	-	shadow,shadow-	-	0	0
+chpasswd.05	primary	chpasswd -R /work/view -e	inner-marker	0	-	shadow,shadow-,lock	-	0	0
+chpasswd.06	primary	chpasswd --prefix /work/view -e	inner-marker	0	-	shadow,shadow-	-	0	0
+gpasswd.04	primary	gpasswd -Q /work/view -a inner aux	empty	0	-	group,group-,gshadow,gshadow-,lock	-	31	0
+groupadd.08	primary	groupadd -R /work/view -g 2004 team	empty	0	-	group,group-,gshadow,gshadow-,lock	-	0	0
+groupadd.09	primary	groupadd --prefix=/work/view -g 2004 team	empty	0	-	group,group-,gshadow,gshadow-	-	0	0
+groupdel.03	primary	groupdel -R /work/view aux	empty	0	-	group,group-,gshadow,gshadow-,lock	-	0	0
+groupdel.04	primary	groupdel -P /work/view aux	empty	0	-	group,group-,gshadow,gshadow-	-	0	0
+groupmod.07	primary	groupmod --root /work/view -n team aux	empty	0	-	group,group-,gshadow,gshadow-,lock	-	0	0
+groupmod.08	primary	groupmod --prefix /work/view -n team aux	empty	0	-	group,group-,gshadow,gshadow-	-	0	0
+grpck.03	primary	grpck -R /work/view -r	empty	0	-	-	-	0	0
+pwck.05	primary	pwck --root /work/view -r	empty	0	-	-	-	0	0
+useradd.21	primary	useradd -R /work/view -N -g base -u 2004 -M extra	empty	0	-	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	0	0
+useradd.22	primary	useradd --prefix /work/view -N -g base -u 2004 -M extra	empty	0	-	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-	-	0	0
+userdel.04	primary	userdel -R /work/view inner	empty	0	-	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	0	0
+userdel.05	primary	userdel -P /work/view inner	empty	0	-	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-	-	0	0
+usermod.15	primary	usermod -R /work/view -c edited inner	empty	0	-	passwd,passwd-,lock	-	0	0
+usermod.16	primary	usermod -P /work/view -c edited inner	empty	0	-	passwd,passwd-	-	0	0
+useradd.12	primary	useradd -m -k /home/template -N -g base extra	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	template	0	0
+useradd.15	primary	useradd -m -N -g base extra	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	created	0	0
+usermod.11	primary	usermod -d /home/moved -m outer	empty	0	passwd,passwd-,lock	-	moved	0	0
+userdel.03	primary	userdel -r outer	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	removed	0	0
+useradd.08	primary	useradd -r -F -N -g base -M extra	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	-	0	0
+useradd.26	primary	useradd -Z fixture -N -g base -M extra	empty	2	-	-	-	0	2089
+useradd.27	primary	useradd --selinux-range fixture -N -g base -M extra	empty	2	-	-	-	0	2105
+userdel.06	primary	userdel -Z outer	empty	2	-	-	-	0	576
+usermod.20	primary	usermod -v 210000-210001 outer	empty	0	subuid,subuid-,lock	-	-	0	0
+usermod.21	primary	usermod -V 200000-200009 outer	empty	0	subuid,subuid-,lock	-	-	0	0
+usermod.22	primary	usermod -w 210000-210001 outer	empty	0	subgid,subgid-,lock	-	-	0	0
+usermod.23	primary	usermod -W 200000-200009 outer	empty	0	subgid,subgid-,lock	-	-	0	0
+usermod.24	primary	usermod -Z fixture outer	empty	2	-	-	-	0	2061
+usermod.25	primary	usermod --selinux-range fixture outer	empty	2	-	-	-	0	2077
+useradd.01	primary	useradd --badname -N -g base -M 123	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	-	0	0
+usermod.02	primary	usermod --badname -l 123 outer	empty	0	passwd,passwd-,shadow,shadow-,lock	-	-	0	0
+pwck.01	primary	pwck --badname -r	empty	0	-	-	-	0	0
+useradd.18	primary	useradd -N -g base -u 1000 -o -M extra	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	-	0	0
+usermod.12	primary	usermod -o -u 1001 outer	empty	0	passwd,passwd-,lock	-	-	0	0
+groupadd.05	primary	groupadd -o -g 1000 extra	empty	0	group,group-,gshadow,gshadow-,lock	-	-	0	0
+groupmod.05	primary	groupmod -o -g 1000 aux	empty	0	group,group-,lock	-	-	0	0
+groupdel.01	primary	groupdel -f base	empty	0	group,group-,gshadow,gshadow-,lock	-	-	0	0
+userdel.01	primary	userdel -f outer	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	-	0	0
+gpasswd.05	primary	gpasswd -r aux	empty	0	group-,gshadow,gshadow-,lock	-	-	0	0
+gpasswd.06	primary	gpasswd -R aux	empty	0	group-,gshadow,gshadow-,lock	-	-	0	0
+usermod.10	primary	usermod -L outer	empty	0	passwd-,shadow,shadow-,lock	-	-	0	0
+usermod.19	primary	usermod -U outer	empty	0	passwd-,shadow,shadow-,lock	-	-	0	0
+useradd.19	primary	useradd -p @marker -N -g base -M extra	empty	0	passwd,passwd-,shadow,shadow-,subuid,subuid-,subgid,subgid-,lock	-	-	0	0
+usermod.13	primary	usermod -p @marker outer	empty	0	passwd-,shadow,shadow-,lock	-	-	0	0
+groupadd.06	primary	groupadd -p @marker extra	empty	0	group,group-,gshadow,gshadow-,lock	-	-	0	0
+groupmod.06	primary	groupmod -p @marker aux	empty	0	group-,gshadow,gshadow-,lock	-	-	0	0
+chpasswd.02	primary	chpasswd -e	outer-marker	0	shadow,shadow-,lock	-	-	0	0
+chpasswd.04	primary	chpasswd -m	empty	0	lock	-	-	0	0
+chage.09	alternate	chage -R /work/absent -m 3 inner	empty	3	-	-	-	0	78
+chage.10	alternate	chage --prefix=/work/absent -m 3 inner	empty	15	-	-	-	0	47
+chpasswd.05	alternate	chpasswd -R /work/absent -e	inner-marker	3	-	-	-	0	81
+chpasswd.06	alternate	chpasswd --prefix /work/absent -e	inner-marker	1	-	-	-	0	132
+gpasswd.04	alternate	gpasswd -Q /work/absent -a inner aux	empty	3	-	-	-	0	80
+groupadd.08	alternate	groupadd -R /work/absent -g 2004 team	empty	3	-	-	-	0	81
+groupadd.09	alternate	groupadd --prefix=/work/absent -g 2004 team	empty	10	-	-	-	0	130
+groupdel.03	alternate	groupdel -R /work/absent aux	empty	3	-	-	-	0	81
+groupdel.04	alternate	groupdel -P /work/absent aux	empty	6	-	-	-	0	37
+groupmod.07	alternate	groupmod --root /work/absent -n team aux	empty	3	-	-	-	0	81
+groupmod.08	alternate	groupmod --prefix /work/absent -n team aux	empty	6	-	-	-	0	37
+grpck.03	alternate	grpck -R /work/absent -r	empty	3	-	-	-	0	78
+pwck.05	alternate	pwck --root /work/absent -r	empty	3	-	-	-	0	77
+useradd.21	alternate	useradd -R /work/absent -N -g base -u 2004 -M extra	empty	3	-	-	-	0	80
+useradd.22	alternate	useradd --prefix /work/absent -N -g base -u 2004 -M extra	empty	6	-	-	-	0	37
+userdel.04	alternate	userdel -R /work/absent inner	empty	3	-	-	-	0	80
+userdel.05	alternate	userdel -P /work/absent inner	empty	6	-	-	-	0	37
+usermod.15	alternate	usermod -R /work/absent -c edited inner	empty	3	-	-	-	0	80
+usermod.16	alternate	usermod -P /work/absent -c edited inner	empty	6	-	-	-	0	37
+useradd.12	alternate	useradd --skel /home/template -N -g base extra	empty	2	-	-	-	0	2100
+useradd.15	alternate	useradd --create-home -M -N -g base extra	empty	2	-	-	-	0	2086
+usermod.11	alternate	usermod --move-home outer	empty	2	-	-	-	0	2072
+userdel.03	alternate	userdel --remove absent	empty	6	-	-	-	0	38
+useradd.08	alternate	useradd --add-subids-for-system -r -N -g base -M outer	empty	9	-	-	-	0	37
+useradd.26	alternate	useradd --selinux-user	empty	2	-	-	-	0	2104
+useradd.27	alternate	useradd --selinux-range	empty	2	-	-	-	0	2105
+userdel.06	alternate	userdel --selinux-user absent	empty	2	-	-	-	0	591
+usermod.20	alternate	usermod --add-subuids invalid outer	empty	3	-	-	-	0	49
+usermod.21	alternate	usermod --del-subuids invalid outer	empty	3	-	-	-	0	49
+usermod.22	alternate	usermod --add-subgids invalid outer	empty	3	-	-	-	0	49
+usermod.23	alternate	usermod --del-subgids invalid outer	empty	3	-	-	-	0	49
+usermod.24	alternate	usermod --selinux-user	empty	2	-	-	-	0	2076
+usermod.25	alternate	usermod --selinux-range	empty	2	-	-	-	0	2077
+useradd.01	alternate	useradd --badname -N -g base -M outer	empty	9	-	-	-	0	37
+usermod.02	alternate	usermod -b -l outer absent	empty	6	-	-	-	0	38
+pwck.01	alternate	pwck --badname -r -s	empty	1	-	-	-	0	33
+useradd.18	alternate	useradd --non-unique -N -g base -M extra	empty	2	-	-	-	0	2100
+usermod.12	alternate	usermod --non-unique outer	empty	2	-	-	-	0	2072
+groupadd.05	alternate	groupadd --non-unique team	empty	2	-	-	-	0	812
+groupmod.05	alternate	groupmod --non-unique aux	empty	2	-	-	-	0	782
+groupdel.01	alternate	groupdel --force absent	empty	6	-	-	-	0	40
+userdel.01	alternate	userdel --force absent	empty	6	-	-	-	0	38
+gpasswd.05	alternate	gpasswd --remove-password -R aux	empty	2	-	-	-	0	638
+gpasswd.06	alternate	gpasswd --restrict -r aux	empty	2	-	-	-	0	638
+usermod.10	alternate	usermod --lock -U outer	empty	2	-	-	-	0	2070
+usermod.19	alternate	usermod --unlock -L outer	empty	2	-	-	-	0	2070
+useradd.19	alternate	useradd --password	empty	2	-	-	-	0	2108
+usermod.13	alternate	usermod --password	empty	2	-	-	-	0	2080
+groupadd.06	alternate	groupadd --password	empty	2	-	-	-	0	871
+groupmod.06	alternate	groupmod --password	empty	2	-	-	-	0	841
+chpasswd.02	alternate	chpasswd --encrypted -c SHA512	outer-marker	2	-	-	-	0	659
+chpasswd.04	alternate	chpasswd --md5 -e	empty	2	-	-	-	0	659
