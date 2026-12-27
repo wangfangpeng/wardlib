@@ -30,7 +30,6 @@ static inline int ward_trusted_dir(const struct stat *st, uid_t owner)
 ward_err_t ward_fs_directory(ward_dir_t dir);
 ward_err_t ward_fs_leaf(ward_leaf_t leaf, char name[WARD_LEAF_MAX + 1]);
 ward_err_t ward_fs_stat_leaf(ward_dir_t dir, const char *name, struct stat *info);
-int ward_fs_same_version(const struct stat *a, const struct stat *b);
 
 static inline ward_err_t ward_fs_error(int number)
 {

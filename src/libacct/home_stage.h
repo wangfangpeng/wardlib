@@ -1,0 +1,43 @@
+#ifndef WARD_ACCT_HOME_STAGE_H
+#define WARD_ACCT_HOME_STAGE_H
+
+#include "storage.h"
+#include "transaction.h"
+
+/* Serialized HOST fixture only. No external path, rename, ownership transfer,
+ * deletion or account operations. The monitor fixes an immutable plan and
+ * exclusively controls the fixture and its mounts for the entire call. */
+enum {
+    AC_STAGE_ENTRIES = 64, /* descendants, including directories */
+    AC_STAGE_DEPTH = 8,    /* path components below skel */
+    AC_STAGE_BYTES = 1048576
+};
+
+typedef struct {
+    ac_tx_id operation;
+    ac_owner subject;
+    uint64_t epoch, config;
+    unsigned home_mode; /* effective HOME_MODE, applied only at future delivery */
+    size_t max_entries, max_bytes;
+} ac_home_stage_plan;
+
+typedef struct ac_home_tree ac_home_tree;
+typedef enum { AC_STAGE_NONE, AC_STAGE_REVIEW, AC_STAGE_READY } ac_home_stage_state;
+typedef struct {
+    ac_home_stage_state state;
+    size_t entries, bytes;
+    ac_home_tree *evidence; /* private in-memory snapshot, never a durable seal */
+} ac_home_stage_result;
+
+/* Require AC_STORAGE_A and a pre-existing skel. The isolated .home-stage
+ * remains 0700. "home" must be absent throughout. A pre-existing stage or
+ * any failure after creation requires review. Never resume by name alone.
+ * Use fresh output storage. No operation here releases an access hold. */
+ward_err_t ac_home_stage_prepare(const ac_storage_guard *guard, const ac_home_stage_plan *plan,
+                                 ac_home_stage_result *out);
+ward_err_t ac_home_stage_verify(const ac_storage_guard *guard, const ac_home_stage_plan *plan,
+                                const ac_home_stage_result *expected);
+/* Frees only private evidence. Does not remove the isolated directory. */
+void ac_home_stage_drop(ac_home_stage_result *result);
+
+#endif

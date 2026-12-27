@@ -10,6 +10,8 @@ typedef struct {
     size_t capacity;
     ac_scratch index;
     size_t lines[AC_TABLES][AC_ROWS];
+    ac_span bad_fragments[AC_ROWS]; /* borrowed names only, never output */
+    size_t bad_count;
     unsigned char incomplete[AC_TABLES], unknown_members[AC_ROWS];
 } report;
 
@@ -105,19 +107,30 @@ static void group(report *r, const ac_record *row, size_t line, size_t previous,
     first->member_bits |= ref->member_bits;
 }
 
+/* A broken fragment may occur before or after all valid fragments. Never
+ * compare a partial union. A parsed name here only suppresses an inference,
+ * it cannot create a row, resolve a reference or clear the parse error. */
+static int incomplete_group(const report *r, ac_span name)
+{
+    for (size_t i = 0; i < r->bad_count; ++i)
+        if (same(r->bad_fragments[i], name))
+            return 1;
+    return 0;
+}
+
 static void protected_group(report *r, const ac_record *row, size_t line, ac_ref *ref)
 {
     uint64_t admins;
     int known = members(r, AC_GSHADOW, line, 4, row->fields[3], &ref->member_bits);
     (void)members(r, AC_GSHADOW, line, 3, row->fields[2], &admins);
     size_t i = by_name(r, AC_GROUP, ref->name);
-    if (r->incomplete[AC_GROUP])
+    if (r->incomplete[AC_GROUP] || incomplete_group(r, ref->name))
         return;
     if (i == AC_ROWS)
         note(r, AC_REFERENCE, AC_GSHADOW, line, 1);
     else if (known && !r->unknown_members[i] &&
              ref->member_bits != r->index.rows[AC_GROUP][i].member_bits)
-        note(r, AC_REFERENCE, AC_GSHADOW, line, 4);
+        note(r, AC_MEMBER_MISMATCH, AC_GSHADOW, line, 4);
 }
 
 /* Valid rows retain physical line numbers, including across corrupt gaps.
@@ -183,9 +196,16 @@ static void scan(report *r, ac_kind table, ac_span file, int split)
         }
         ac_record row;
         ac_issue issue = ac_parse(table, (ac_span){file.data + start, end - start}, line, &row);
-        if (issue.error)
+        if (issue.error) {
             note(r, issue.error, issue.table, issue.line, issue.field);
-        else
+            if (table == AC_GROUP && split && r->bad_count < AC_ROWS) {
+                size_t stop = start;
+                while (stop < end && file.data[stop] != ':')
+                    ++stop;
+                /* At most one entry per bounded physical line. */
+                r->bad_fragments[r->bad_count++] = (ac_span){file.data + start, stop - start};
+            }
+        } else
             record(r, table, line, &row, split);
         start = end + 1;
     }

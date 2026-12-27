@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import re
 from collections import Counter
 from pathlib import Path
@@ -296,6 +297,44 @@ def check_group_paths(rows):
     check(len(inventory) == 6 and len(aliases) == 12, "missing group directory aliases")
 
 
+def check_home_observations(rows):
+    """The capture is an upstream baseline. It never grants HOST option coverage."""
+    forms = {r["case_id"]: r["form"] for r in rows}
+    for key, spelling in (("12", "-k, --skel SKEL_DIR"), ("15", "-m, --create-home"),
+                          ("16", "-M, --no-create-home")):
+        check(forms.get("useradd." + key) == spelling, f"useradd option drift {key}")
+    text = Path(__file__).with_name("home_observations.tsv").read_text(encoding="ascii")
+    # Two clean guest boots per batch gave identical argv, metadata and byte digests.
+    digest = "f2512c57bdc2a487342cf785b0fe1a56dd5f6ef5dc83e1a74ab406b6f119c243"
+    check(hashlib.sha256(text.encode("ascii")).hexdigest() == digest,
+          "review useradd observations against two isolated guest runs")
+    samples = list(csv.DictReader(text.splitlines(), delimiter="\t", strict=True))
+    check([s["sample"] for s in samples] == [f"h{i:02}" for i in range(1, 31)],
+          "missing useradd home case")
+    for i, s in enumerate(samples, 1):
+        refused = i in (6, 7, 8, 9, 17)
+        existing = i in (14, 15, 24, 25, 26, 27, 29, 30)
+        diagnostic = refused or i in (14, 15, 24, 25, 26)
+        absent = refused or i in (1, 5, 18, 28)
+        home = "/home/other" if i == 16 else "/home/sample"
+        nodes = s["nodes_path_type_uid_gid_mode"]
+        check(None not in s and all(s.values()) and s["stdout_bytes"] == "0" and
+              s["exit"] == ("2" if refused else "12" if i == 26 else "0") and
+              s["account_home"] == ("absent" if refused else home) and
+              (int(s["stderr_bytes"]) > 0) == diagnostic and
+              s["link_target"] == ("prior" if i in (25, 26) else "-") and
+              (nodes == "-") == absent, f"useradd capture mismatch {i}")
+        if existing:
+            owner = ["1001", "1000"] if i in (24, 30) else ["0", "0"]
+            check(all(n.split(":")[2:4] == owner for n in nodes.split(";")),
+                  f"existing object changed owner {i}")
+        elif not absent:
+            mode = (int(s["home_mode"], 8) if s["home_mode"] != "-" else
+                    0o777 & ~int(s["umask"], 8))
+            check(nodes.split(";")[0] == f"{home[6:]}:d:1001:1000:{mode:04o}",
+                  f"created directory mismatch {i}")
+
+
 def table(rows):
     groups = ("HOST_OPTION", "HOST_CREATION", "HOST_HELP", "HOST_DEFAULTS")
     lines = ["| 命令 | 基础行 .00 | 常规选项编号 | 受信创建 | 帮助 | 默认值适配器 | 已映射 | 未映射 | 选项总数 |",
@@ -323,6 +362,7 @@ def audit(check_review=True):
                                  source("user_defaults.c"), source("usage.c")))
     check_rejections(rows)
     check_group_paths(rows)
+    check_home_observations(rows)
     # Confirm the named paths exist. C tests own runtime and authorization assertions.
     required(source("dispatch.c"), "AC_CMD_LIST_AGE", "AC_CMD_CHECK_USERS", "AC_CMD_CHECK_GROUPS",
              "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",

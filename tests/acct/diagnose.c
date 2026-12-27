@@ -50,7 +50,7 @@ static int faults(void)
     WARD_CHECK(HAS(AC_REFERENCE, AC_GSHADOW, 1, 3));
     WARD_CHECK(HAS(AC_REFERENCE, AC_GSHADOW, 1, 4));
     WARD_CHECK(HAS(AC_DUPLICATE, AC_GSHADOW, 2, 3));
-    WARD_CHECK(HAS(AC_REFERENCE, AC_GSHADOW, 2, 4));
+    WARD_CHECK(HAS(AC_MEMBER_MISMATCH, AC_GSHADOW, 2, 4));
     WARD_CHECK(HAS(AC_REFERENCE, AC_GSHADOW, 3, 1));
     WARD_CHECK(HAS(AC_DUPLICATE, AC_GSHADOW, 4, 1));
     for (size_t n = 0; n <= AC_ISSUE_CAP; ++n) {
@@ -84,17 +84,17 @@ static int joins(void)
     WARD_CHECK(HAS(AC_REFERENCE, AC_GROUP, 3, 3));
     WARD_CHECK(HAS(AC_REFERENCE, AC_GROUP, 3, 2));
     WARD_CHECK(HAS(AC_DUPLICATE, AC_GROUP, 4, 4));
-    WARD_CHECK(!HAS(AC_REFERENCE, AC_GSHADOW, 2, 4));
+    WARD_CHECK(!HAS(AC_MEMBER_MISMATCH, AC_GSHADOW, 2, 4));
     files[AC_GROUP] = S("root:x:0:\ng:!:2:a\ng:x:2:b");
     WARD_CHECK(ac_diagnose_files(files, 1, 1, 64, &list).field == 2);
     files[AC_GROUP] = S("root:x:0:\ng:x:2:a\ng:!:2:b\ng:x:2:unknown");
     WARD_CHECK(ac_diagnose_files(files, 1, 1, 64, &list).field == 2);
     WARD_CHECK(HAS(AC_REFERENCE, AC_GROUP, 4, 4));
-    WARD_CHECK(!HAS(AC_REFERENCE, AC_GSHADOW, 2, 4));
+    WARD_CHECK(!HAS(AC_MEMBER_MISMATCH, AC_GSHADOW, 2, 4));
     files[AC_GROUP] = S("root:x:0:\ng:x:2:a,a");
     WARD_CHECK(ac_diagnose_files(files, 1, 1, 64, &list).error == AC_DUPLICATE);
     WARD_CHECK(HAS(AC_DUPLICATE, AC_GROUP, 2, 4));
-    WARD_CHECK(HAS(AC_REFERENCE, AC_GSHADOW, 2, 4));
+    WARD_CHECK(HAS(AC_MEMBER_MISMATCH, AC_GSHADOW, 2, 4));
     files[AC_GROUP] = clean[AC_GROUP];
     files[AC_GSHADOW] = S("root:!::\ng:!:a,b:a,b");
     WARD_CHECK(!ac_diagnose_files(files, 1, 1, 64, &list).error);
@@ -118,6 +118,37 @@ static int joins(void)
 
 /* Compare the complete first location with the production model on every
  * one-byte substitution, including an embedded NUL and line boundary. */
+static int member_diagnostics(void)
+{
+    ac_span files[AC_TABLES];
+    acct_issues list;
+    memcpy(files, clean, sizeof(files));
+    files[AC_GSHADOW] = S("root:!::\ng:!:root:b");
+    ac_issue mismatch = {AC_MEMBER_MISMATCH, AC_GSHADOW, 2, 4};
+    WARD_CHECK(equal(mismatch, ac_diagnose_files(files, 1, 0, 1, &list)));
+    WARD_CHECK(list.count == 1 && !list.truncated && equal(mismatch, list.items[0]));
+    WARD_CHECK(equal(mismatch, ac_diagnose_files(files, 1, 0, 0, &list)));
+    WARD_CHECK(!list.count && list.truncated);
+    files[AC_GSHADOW] = S("root:!::\ng:!:root:b,missing");
+    WARD_CHECK(ac_diagnose_files(files, 1, 0, 2, &list).error == AC_REFERENCE);
+    WARD_CHECK(list.count == 1 && HAS(AC_REFERENCE, AC_GSHADOW, 2, 4));
+
+    /* A skipped malformed fragment must not fabricate a member mismatch.
+     * Still diagnose another complete group in the same snapshot. */
+    const ac_span fragments[] = {S("root:x:0:\ng:x:2:a\ng:x:2:b,\nh:x:3:a"),
+                                 S("root:x:0:\ng:x:2:b,\ng:x:2:a\nh:x:3:a")};
+    files[AC_GSHADOW] = S("root:!::\ng:!::a,b\nh:!::b");
+    for (size_t i = 0; i < 2; ++i) {
+        files[AC_GROUP] = fragments[i];
+        ac_issue first = ac_diagnose_files(files, 1, 1, 2, &list);
+        WARD_CHECK(first.error == AC_LIST && first.line == 3 - i);
+        WARD_CHECK(list.count == 2 && !list.truncated && equal(first, list.items[0]));
+        WARD_CHECK(HAS(AC_MEMBER_MISMATCH, AC_GSHADOW, 3, 4));
+        WARD_CHECK(!HAS(AC_MEMBER_MISMATCH, AC_GSHADOW, 2, 4));
+    }
+    return 0;
+}
+
 static int differential(void)
 {
     const char mutations[] = {':', ',', '\0', '\n', '\r', '0', 'x', 127};
@@ -228,6 +259,7 @@ int main(void)
 {
     WARD_CHECK(!faults());
     WARD_CHECK(!joins());
+    WARD_CHECK(!member_diagnostics());
     WARD_CHECK(!differential());
     WARD_CHECK(!limits());
     WARD_CHECK(!invalid());

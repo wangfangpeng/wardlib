@@ -122,9 +122,10 @@ static int diagnostics(ac_cmd_tool tool)
     ac_usage_message m;
     const char *name = tool == AC_TOOL_PWCK ? "pwck" : "grpck";
     const ac_issue none = {0}, problem = {AC_NUMBER, AC_SHADOW, 3, 4};
-    const ac_error errors[] = {AC_ARGUMENT,  AC_LIMIT, AC_EMPTY,     AC_SEPARATOR,
-                               AC_COLUMNS,   AC_NAME,  AC_NUMBER,    AC_LIST,
-                               AC_DUPLICATE, AC_ROOT,  AC_REFERENCE, AC_DISABLED};
+    const ac_error errors[] = {AC_ARGUMENT,       AC_LIMIT, AC_EMPTY,     AC_SEPARATOR,
+                               AC_COLUMNS,        AC_NAME,  AC_NUMBER,    AC_LIST,
+                               AC_DUPLICATE,      AC_ROOT,  AC_REFERENCE, AC_DISABLED,
+                               AC_MEMBER_MISMATCH};
     const acct_rc statuses[] = {ACCT_INVALID, ACCT_LIMIT,       ACCT_FORMAT,   ACCT_NOT_FOUND,
                                 ACCT_DENIED,  ACCT_UNSUPPORTED, ACCT_CONFLICT, ACCT_BUSY,
                                 ACCT_IO,      ACCT_RECOVERY,    ACCT_UNKNOWN};
@@ -144,6 +145,8 @@ static int diagnostics(ac_cmd_tool tool)
                        expected);
             WARD_CHECK(m.kind == AC_MESSAGE_ERROR && m.size == strlen(m.text) &&
                        strstr(m.text, " error  gshadow line ") && strstr(m.text, " field "));
+            if (issue.error == AC_MEMBER_MISMATCH)
+                WARD_CHECK(strstr(m.text, "Group and gshadow member sets differ."));
             WARD_CHECK(ac_usage_format(tool, quiet, expected, issue, AC_USAGE_TRUNCATED, &m) ==
                        expected);
             WARD_CHECK(m.size == strlen(m.text) && strstr(m.text, " Diagnostic list truncated.\n"));

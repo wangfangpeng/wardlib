@@ -82,7 +82,7 @@ static ac_issue add(ac_scratch *s, ac_kind table, const ac_record *r, size_t lin
             if (group == AC_ROWS)
                 return (ac_issue){AC_REFERENCE, table, line, 1};
             if (s->rows[AC_GROUP][group].member_bits != ref.member_bits)
-                return (ac_issue){AC_REFERENCE, table, line, 4};
+                return (ac_issue){AC_MEMBER_MISMATCH, table, line, 4};
         }
     }
     s->rows[table][s->used[table]++] = ref;

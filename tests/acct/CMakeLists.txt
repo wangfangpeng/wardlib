@@ -58,7 +58,8 @@ endforeach()
 if(WARD_DEV02_PREVIEW)
     acct_model_test(storage "${model}/storage.c")
     acct_model_test(journal "${model}/journal.c" "${model}/transaction.c" "${model}/storage.c")
-    foreach(name IN ITEMS storage journal)
+    acct_model_test(home_stage "${model}/home_stage.c" "${model}/storage.c")
+    foreach(name IN ITEMS storage journal home_stage)
         target_link_libraries(acct_${name} PRIVATE dev02_common dev01_common Threads::Threads)
         set_tests_properties(acct.${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
         if(APPLE)
@@ -67,6 +68,7 @@ if(WARD_DEV02_PREVIEW)
     endforeach()
     include(faults.cmake)
     include(storage_faults.cmake)
+    include(home_stage_faults.cmake)
 endif()
 
 if(WARD_DEV06_PREVIEW)
@@ -120,7 +122,7 @@ set(acct_sources "${model}/verify.c" "${model}/domain_internal.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/files.c" "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/defaults.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/user_defaults.c")
 foreach(module IN ITEMS records identity inventory diagnose defaults image policy failure transaction
-        domain storage journal executor ledger credential batch command dispatch failcmd preflight chpasswd usage user_defaults age_display sort home)
+        domain storage home_stage journal executor ledger credential batch command dispatch failcmd preflight chpasswd usage user_defaults age_display sort home)
     list(APPEND acct_sources "${model}/${module}.c" "${model}/${module}.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/${module}.c")
 endforeach()

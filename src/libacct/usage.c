@@ -202,6 +202,8 @@ static const char *reason(ac_error issue)
         return "Invalid root account.";
     case AC_REFERENCE:
         return "Inconsistent reference.";
+    case AC_MEMBER_MISMATCH:
+        return "Group and gshadow member sets differ.";
     case AC_DISABLED:
         return "Disabled table contains records.";
     default:

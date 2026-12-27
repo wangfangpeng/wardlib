@@ -24,10 +24,131 @@ static acct_rc current(void *ctx, acct_execution *out)
 
 static int empty(const ac_migration_report *r)
 {
-    return r->blocked && !r->issues.count && !r->history_rows && !r->inventory.blocked_count &&
-           !r->inventory.counts[AC_MARKED] && !r->inventory.counts[AC_RECOGNIZED] &&
-           !r->history_entries && !r->unsupported_entries && !r->unknown_entries &&
-           !r->first_bad_history;
+    for (size_t i = 0; i < AC_ISSUE_CAP; ++i) {
+        const ac_issue *item = &r->issues.items[i];
+        if (item->error || item->table || item->line || item->field)
+            return 0;
+    }
+    for (size_t i = 0; i < AC_CATEGORIES; ++i)
+        if (r->inventory.counts[i])
+            return 0;
+    for (size_t i = 0; i < AC_ROWS; ++i)
+        if (r->inventory.blocked_lines[i])
+            return 0;
+    return r->blocked && !r->issues.count && !r->issues.truncated && !r->history_rows &&
+           !r->inventory.blocked_count && !r->history_entries && !r->unsupported_entries &&
+           !r->unknown_entries && !r->first_bad_history;
+}
+
+static int member_issue(const acct_view *v, const ac_migration_input *in, ac_kind table,
+                        ac_error error)
+{
+    ac_migration_report r;
+    WARD_CHECK(acct_preflight(v, in, 1, &r) == ACCT_FORMAT && r.blocked);
+    WARD_CHECK(r.issues.count == 1 && !r.issues.truncated && !r.history_rows &&
+               !r.inventory.counts[AC_RECOGNIZED]);
+    const ac_issue *issue = &r.issues.items[0];
+    WARD_CHECK(issue->error == error && issue->table == table && issue->line == 2 &&
+               issue->field == 4);
+    return 0;
+}
+
+/* Reuse the observed member fields, independently of CLI acceptance. Treat the
+ * four letter codes as synthetic account names and isolate each affected pair. */
+static int observed_members(const acct_view *v, ac_migration_input in)
+{
+    static const struct {
+        const char *setup;
+        const char *pair[2][2];
+    } cases[] = {
+#define GROUP(id, var, code, result, base, aux, extra, m, h, n, s, files, ...)                     \
+    {#var, {{m, h}, {n, s}}},
+#include "group_vectors.inc"
+#undef GROUP
+    };
+    size_t mismatches = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        if (!strcmp(cases[i].setup, "SINGLE"))
+            continue;
+        for (size_t j = 0; j < 2; ++j) {
+            const char *const *pair = cases[i].pair[j];
+            if (strspn(pair[0], pair[1]) == strlen(pair[0]) &&
+                strspn(pair[1], pair[0]) == strlen(pair[1]))
+                continue;
+            char files[2][32] = {"root:x:0:\nteam:x:2:", "root:!::\nteam:!:d:"};
+            for (size_t k = 0; k < 2; ++k) {
+                size_t used = strlen(files[k]);
+                for (size_t n = 0; pair[k][n]; ++n) {
+                    WARD_CHECK(used + 2 <= sizeof(files[k]));
+                    if (n)
+                        files[k][used++] = ',';
+                    files[k][used++] = pair[k][n];
+                }
+                in.tables[k ? AC_GSHADOW : AC_GROUP] = (ac_span){files[k], used};
+            }
+            WARD_CHECK(!member_issue(v, &in, AC_GSHADOW, AC_MEMBER_MISMATCH));
+            ++mismatches;
+        }
+    }
+    WARD_CHECK(mismatches == 27);
+    return 0;
+}
+
+static int group_members(const acct_view *v, ac_migration_input in, acct_config cfg, monitor *m)
+{
+    ac_migration_report r;
+    in.gshadow = 1;
+    in.tables[AC_PASSWD] =
+        S("root:x:0:0:::\nalice:x:1:0:::\na:x:2:0:::\nb:x:3:0:::\nc:x:4:0:::\nd:x:5:0:::");
+    in.tables[AC_SHADOW] = S(RECORDS "\na:!:::::::\nb:!:::::::\nc:!:::::::\nd:!:::::::");
+    WARD_CHECK(!observed_members(v, in));
+
+    /* The member set is independent of both ordering and the admin field. */
+    in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:a,b");
+    in.tables[AC_GSHADOW] = S("root:!::\nteam:!:d:b,a");
+    WARD_CHECK(!acct_preflight(v, &in, 0, &r) && !r.blocked && r.history_entries == 1);
+    in.split = 1;
+    in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:a\nteam:x:2:b");
+    WARD_CHECK(!acct_preflight(v, &in, 0, &r) && !r.blocked && !r.issues.count);
+    in.tables[AC_GSHADOW] = S("root:!::\nteam:!:d:a");
+    WARD_CHECK(!member_issue(v, &in, AC_GSHADOW, AC_MEMBER_MISMATCH));
+    in.split = 0;
+    in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:");
+    WARD_CHECK(!member_issue(v, &in, AC_GSHADOW, AC_MEMBER_MISMATCH));
+    in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:b");
+    WARD_CHECK(!member_issue(v, &in, AC_GSHADOW, AC_MEMBER_MISMATCH));
+    in.tables[AC_GSHADOW] = S("root:!::\nteam:!:d:");
+    WARD_CHECK(!member_issue(v, &in, AC_GSHADOW, AC_MEMBER_MISMATCH));
+    acct_domain *bad = NULL;
+    ++cfg.key.id;
+    cfg.gshadow = 1;
+    WARD_CHECK(acct_open(&cfg, in.tables, &bad) == ACCT_FORMAT && !bad);
+
+    in.tables[AC_GSHADOW] = S("root:!::\nteam:!:d:missing");
+    WARD_CHECK(!member_issue(v, &in, AC_GSHADOW, AC_REFERENCE));
+    in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:missing");
+    in.tables[AC_GSHADOW] = S("root:!::\nteam:!:d:a");
+    WARD_CHECK(!member_issue(v, &in, AC_GROUP, AC_REFERENCE));
+
+    /* One row differs in each direction. Reversing table order also checks
+     * that the reported physical lines belong to the companion table. */
+    in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:a\nextra:x:3:");
+    in.tables[AC_GSHADOW] = S("extra:!::b\nroot:!::\nteam:!:d:");
+    WARD_CHECK(acct_preflight(v, &in, 2, &r) == ACCT_FORMAT && r.blocked && r.issues.count == 2 &&
+               !r.issues.truncated);
+    for (size_t i = 0; i < 2; ++i) {
+        const ac_issue *item = &r.issues.items[i];
+        WARD_CHECK(item->error == AC_MEMBER_MISMATCH && item->table == AC_GSHADOW &&
+                   item->line == 1 + 2 * i && item->field == 4);
+    }
+    WARD_CHECK(acct_preflight(v, &in, 1, &r) == ACCT_LIMIT && empty(&r));
+    WARD_CHECK(acct_preflight(v, &in, 0, &r) == ACCT_LIMIT && empty(&r));
+    memset(&r, 0x55, sizeof(r));
+    m->revoke_at = m->calls + 2;
+    WARD_CHECK(acct_preflight(v, &in, 2, &r) == ACCT_DENIED && empty(&r));
+    WARD_CHECK(m->calls == m->revoke_at);
+    m->revoke_at = 0;
+    return 0;
 }
 
 static int history_binding(const acct_view *v, ac_migration_input in)
@@ -156,6 +277,7 @@ int main(void)
     WARD_CHECK(acct_issue_op(d, 1, ACCT_ACCOUNTS, 8, &id) == ACCT_DENIED);
     WARD_CHECK(!acct_preflight(v, &in, 8, &r) && !r.blocked && r.history_rows == 1 &&
                r.history_entries == 1 && r.inventory.counts[AC_RECOGNIZED] == 1);
+    WARD_CHECK(!group_members(v, in, cfg, &m));
     WARD_CHECK(!history_binding(v, in));
     WARD_CHECK(!history_methods(v, in));
     m.revoke_at = m.calls + 2;

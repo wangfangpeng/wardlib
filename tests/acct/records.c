@@ -125,7 +125,7 @@ static int joins(void)
         {AC_GROUP, SPAN("root:x:0:u,root\nother:x:2:"), AC_REFERENCE, 0},
         {AC_GSHADOW, SPAN("root:!:missing:u,root"), AC_REFERENCE, 0},
         {AC_GSHADOW, SPAN("root:!:root,root:u,root"), AC_DUPLICATE, 0},
-        {AC_GSHADOW, SPAN("root:!::u"), AC_REFERENCE, 0},
+        {AC_GSHADOW, SPAN("root:!::u"), AC_MEMBER_MISMATCH, 0},
         {AC_GSHADOW, SPAN("other:!::u,root"), AC_REFERENCE, 0},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {

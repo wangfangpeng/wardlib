@@ -31,6 +31,10 @@ typedef struct {
     struct stat info;
 } ward_blob_t;
 
+/* Compare object, ownership, permissions, size and modification/change times.
+ * A matching version alone is not a content or mount identity proof. */
+int ward_fs_same_version(const struct stat *a, const struct stat *b);
+
 /* On success the caller owns the fd and closes it exactly once. Use the
  * same fd for mapping and read fallback. The fallback rewinds but does not
  * close the exclusive fd. The convenience wrapper handles both steps.

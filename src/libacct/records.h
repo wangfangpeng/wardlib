@@ -20,7 +20,8 @@ typedef enum {
     AC_DUPLICATE,
     AC_ROOT,
     AC_REFERENCE,
-    AC_DISABLED
+    AC_DISABLED,
+    AC_MEMBER_MISMATCH /* Both member lists resolve, but their sets differ. */
 } ac_error;
 
 typedef struct {

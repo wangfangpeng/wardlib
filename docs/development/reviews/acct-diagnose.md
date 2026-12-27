@@ -6,7 +6,11 @@
 
 [测试](../../../tests/acct/diagnose.c)遍历 65 种容量，覆盖空行、嵌入 NUL、CR、列数、数值、缺 root、重名、重复 UID 或 GID、主组、拆分成员、管理员引用、禁用 gshadow 和扫描上限。对四表 111 个位置各做 8 种单字节替换，共 888 组与原校验器对照首错。另逐字节核对报告清空。真实权限由上层执行端验证。
 
-严格 C11、ASan 加 UBSan、TSan、LSan、clang-tidy、cppcheck 和源码检查通过。llvm-cov 仅统计 diagnose.c，行覆盖 186/186，分支覆盖 164/164。未完成 Antigravity 复审。
+## AG-01 成员诊断
+
+[单错校验](../../../src/libacct/verify.c)与多错诊断把可解析但集合不同的情况统一定位到 gshadow 第 4 字段，私有错误为 `AC_MEMBER_MISMATCH`。引用不存在的用户仍报 `AC_REFERENCE`。管理员字段不参加普通成员比较。启用拆分后，已损坏分片的名称只用于抑制该组的不完整集合推断。无论坏行排在其他分片之前还是之后，原格式错误保留，其他完整组照常诊断。
+
+Antigravity 已复核这项区分及[迁移预检](acct-preflight.md)的报告边界。现行静态分析、检测器和逐文件覆盖数据见[宿主复验](acct-host.md)。下列命令只复测独立诊断。
 
 ```sh
 mkdir -p build/ac-failure
