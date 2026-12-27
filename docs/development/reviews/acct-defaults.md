@@ -13,6 +13,8 @@
 | ENCRYPT_METHOD、SHA_CRYPT_MIN/MAX_ROUNDS、SM3_CRYPT_ROUNDS | 接受 SM3、SHA512、SHA256 的配置标识，轮数 1000 至 999999999。按产品缺省填入 SM3、SM3 轮数和 SHA 下界 5000，不推测 SHA 上界。未执行密码计算 |
 | UMASK、HOME_MODE、CREATE_HOME、USERGROUPS_ENAB、MAX_MEMBERS_PER_GROUP | 权限字段限定以 0 起始的八进制，布尔值用 yes 或 no。拆分组成员限制取 0 至当前 HOST 列表上限 64 |
 
+[建号配置补测](acct-home.md)覆盖 UMASK、HOME_MODE、CREATE_HOME 的重复定义。当前 HOST 配置解析返回 `AC_DEF_DUPLICATE`，`other_line` 定位首次定义，`line` 定位第一次重复，输出配置清空。按 [AH-04 已选方案 A](../compatibility.md)，同值、显式覆盖和禁止创建也须拒绝。
+
 受支持的显式值保存快照来源 ID 和行号，产品缺省与未设置分别标记。重复键和相互冲突的上下界给出相关键和双方行号，产品缺省以第 0 行表示。其他已知键和另一个 TCB 拼写明确返回不支持。未识别的规范键累计告警数和首行。歧义数字、非法分隔符、嵌入 NUL 和超限拒绝，输出清空。模型限单份配置 65535 字节。实际设备仍须核对文件可信性、支持的发行版选项、命令覆盖与 `/etc/default/useradd`、缺省和错误语义。
 
 ## 分配

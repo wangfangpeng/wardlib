@@ -23,7 +23,9 @@ typedef enum {
     BASE_DIR,
     LOCK_USER,
     RANGE_KEY,
+    SKEL,
     LIST,
+    MAKE_HOME,
     NO_LOG_INIT,
     GROUP_FORCE,
     GROUP_APPEND,
@@ -50,6 +52,7 @@ typedef struct {
     ac_cmd_tool cmd;
     ac_span target;
     ac_cmd_binding *binding;
+    int planning;
     option opts[OPTIONS];
 } parsed;
 
@@ -298,9 +301,19 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
             break;
         }
     }
+    /* These two keys are never recognized by an executable request.
+     * A repeated -m is idempotent. Each -k must be valid before the
+     * last value can replace it, regardless of option order. */
+    if (p->planning && p->cmd == AC_TOOL_USERADD && k == OPTIONS) {
+        ac_span spelling = {token.data + 2, end - 2};
+        if (long_form ? equals(spelling, "create-home") : token.data[1] == 'm')
+            k = MAKE_HOME;
+        else if (long_form ? equals(spelling, "skel") : token.data[1] == 'k')
+            k = SKEL;
+    }
     if (k == OPTIONS)
         return ACCT_UNSUPPORTED;
-    if (p->opts[k].present)
+    if (p->opts[k].present && k != MAKE_HOME && k != SKEL)
         return ACCT_FORMAT;
     ac_span value = {0};
     if (k < LIST) {
@@ -318,6 +331,8 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
     }
     if (k == RANGE_KEY)
         return range_key(p, value);
+    if (k == SKEL && !ac_account_path(value))
+        return ACCT_FORMAT;
     p->opts[k] = (option){1, value};
     return ACCT_OK;
 }
@@ -630,8 +645,8 @@ acct_rc ac_cmd_parse(const ac_span *argv, size_t argc, ac_cmd_request *out)
     return ac_cmd_parse_bound(argv, argc, out, NULL);
 }
 
-acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,
-                           ac_cmd_binding *binding)
+static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                             ac_cmd_binding *binding, ac_home_intent *home)
 {
     if (binding)
         *binding = (ac_cmd_binding){0};
@@ -652,14 +667,44 @@ acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out
             return ACCT_FORMAT;
         left -= argv[i].size;
     }
-    parsed p = {.binding = binding};
+    if (home && !equals(argv[0], "useradd"))
+        return ACCT_UNSUPPORTED;
+    parsed p = {.binding = binding, .planning = home != NULL};
     acct_rc rc = parse_tokens(argv, argc, &p);
+    if (!rc && home &&
+        ((p.opts[MAKE_HOME].present && p.opts[NO_HOME].present) ||
+         (p.opts[SKEL].present && !p.opts[MAKE_HOME].present)))
+        rc = ACCT_FORMAT;
     if (rc == ACCT_OK)
         rc = translate(&p, out);
     if (rc != ACCT_OK) {
         *out = (ac_cmd_request){0};
         if (binding)
             *binding = (ac_cmd_binding){0};
+    } else if (home) {
+        *home = (ac_home_intent){.name = p.target,
+                                 .directory = p.opts[HOME_PATH].value,
+                                 .base = p.opts[BASE_DIR].value,
+                                 .skel = p.opts[SKEL].value,
+                                 .make_home = p.opts[MAKE_HOME].present,
+                                 .no_home = binding->no_home,
+                                 .system = binding->system};
     }
     return rc;
+}
+
+acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                           ac_cmd_binding *binding)
+{
+    return parse_request(argv, argc, out, binding, NULL);
+}
+
+acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_home_intent){0};
+    ac_cmd_request request;
+    ac_cmd_binding binding;
+    return parse_request(argv, argc, &request, &binding, out);
 }

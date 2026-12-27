@@ -75,7 +75,12 @@ def parse_options(cmd, header, batch, defaults, usage):
     keys = [field.strip() for field in fields.split(",")]
     check(keys[-1] == "OPTIONS" and len(keys) == len(set(keys)), "key enum")
     required(cmd, "if (k < LIST)", "if (k == OPTIONS) return ACCT_UNSUPPORTED;",
-             "if (p->opts[k].present) return ACCT_FORMAT;",
+             "if (p->opts[k].present && k != MAKE_HOME && k != SKEL) return ACCT_FORMAT;",
+             "if (p->planning && p->cmd == AC_TOOL_USERADD && k == OPTIONS)",
+             """equals(spelling, "create-home") : token.data[1] == 'm') k = MAKE_HOME;""",
+             """equals(spelling, "skel") : token.data[1] == 'k') k = SKEL;""",
+             "if (k == SKEL && !ac_account_path(value)) return ACCT_FORMAT;",
+             "return parse_request(argv, argc, out, binding, NULL);",
              "return ac_cmd_parse_bound(argv, argc, out, NULL);",
              "if (!opt[UID].present || !opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
              "if (!opt[GID].present) { if (!p->binding) return ACCT_UNSUPPORTED;",
@@ -84,6 +89,8 @@ def parse_options(cmd, header, batch, defaults, usage):
              "if (p->opts[SORT].present) { r->kind = AC_CMD_EDIT; r->sort = 1;",
              "if (!p->opts[LOCK_USER].present) return ACCT_UNSUPPORTED;",
              "return r->count ? ACCT_OK : ACCT_UNSUPPORTED;")
+    check(keys.index("SKEL") < keys.index("LIST") < keys.index("MAKE_HOME"),
+          "creation planner option arity")
     tools = only(r"typedef\s+enum\s*\{([^{}]+)\}\s*ac_cmd_tool\s*;", header)
     names = only(r"names\[AC_TOOL_BOUND\]\s*=\s*\{([^{}]*)\}", cmd)
     commands = re.findall(r'"([a-z]+)"', names)
@@ -311,7 +318,15 @@ def check_home_observations(rows):
     samples = list(csv.DictReader(text.splitlines(), delimiter="\t", strict=True))
     check([s["sample"] for s in samples] == [f"h{i:02}" for i in range(1, 31)],
           "missing useradd home case")
+    vectors = Path(__file__).with_name("home_vectors.inc").read_text(encoding="ascii").splitlines()
+    check(len(vectors) == len(samples), "review useradd planning vector count")
     for i, s in enumerate(samples, 1):
+        line = vectors[i - 1]
+        quoted = re.findall(r'"([^"]*)"', line)
+        check(line.startswith("HOME_CASE(") and quoted[:5] ==
+              [s[k] for k in ("sample", "create_home", "umask", "home_mode", "preset")] and
+              "./tools/" + " ".join(quoted[7:]) == s["command"],
+              f"check planner against captured arguments h{i:02}")
         refused = i in (6, 7, 8, 9, 17)
         existing = i in (14, 15, 24, 25, 26, 27, 29, 30)
         diagnostic = refused or i in (14, 15, 24, 25, 26)
@@ -333,6 +348,31 @@ def check_home_observations(rows):
                     0o777 & ~int(s["umask"], 8))
             check(nodes.split(";")[0] == f"{home[6:]}:d:1001:1000:{mode:04o}",
                   f"created directory mismatch {i}")
+
+
+def check_home_overrides():
+    """Do not infer a product precedence rule from successful upstream exits."""
+    text = Path(__file__).with_name("home_overrides.tsv").read_text(encoding="ascii")
+    digest = "28b4e45915f705d3c334ac17ef5e34ca7f942cef7bffa4646ce735e595d922c1"
+    check(hashlib.sha256(text.encode("ascii")).hexdigest() == digest,
+          "review duplicate settings against isolated guest captures")
+    records = list(csv.DictReader(text.splitlines(), delimiter="\t", strict=True))
+    check([r["sample"] for r in records] == [f"c{i:02}" for i in range(1, 17)],
+          "incomplete duplicate-setting observations")
+    repeated = set()
+    for r in records:
+        check(r["exit"] == r["stdout_bytes"] == r["stderr_bytes"] == "0",
+              f"unexpected duplicate-setting diagnostic {r['sample']}")
+        for source in ("useradd", "login_defs"):
+            initial = {p.split("=")[0] for p in r["initial_" + source].split(";")}
+            if r["append_" + source] == "-":
+                continue
+            for item in r["append_" + source].split(";"):
+                key = item.split("=")[0]
+                check(key in initial, "expected repeat within a single source")
+                repeated.add(key)
+    check(repeated == {"SKEL", "HOME", "HOME_MODE", "UMASK", "CREATE_HOME"},
+          "review duplicate-setting scope")
 
 
 def table(rows):
@@ -363,6 +403,7 @@ def audit(check_review=True):
     check_rejections(rows)
     check_group_paths(rows)
     check_home_observations(rows)
+    check_home_overrides()
     # Confirm the named paths exist. C tests own runtime and authorization assertions.
     required(source("dispatch.c"), "AC_CMD_LIST_AGE", "AC_CMD_CHECK_USERS", "AC_CMD_CHECK_GROUPS",
              "AC_CMD_QUERY_FAILURE", "AC_CMD_RESET_FAILURE", "acct_apply(",

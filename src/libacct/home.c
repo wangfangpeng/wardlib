@@ -82,6 +82,13 @@ static int image_matches(const ac_home_sample *s, int install, int applied)
            node_matches(&s->final, j, j->destination, install && applied);
 }
 
+ac_home_io ac_home_staged_sample(const ac_home_sample *s, const ac_home_grant *g)
+{
+    if (!s || !g || g->access.use != AC_HOME_FINISH || !authorized(s, g))
+        return AC_HOME_REVOKED;
+    return image_matches(s, 0, 0) ? AC_HOME_IO_OK : AC_HOME_REPLACED;
+}
+
 static int no_proof(const ac_home_proof *p)
 {
     return p->outcome == AC_HOME_UNCERTAIN && !p->attempt && !p->marker && !p->ticket &&

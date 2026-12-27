@@ -63,6 +63,14 @@ typedef struct {
 } ac_cmd_binding;
 acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,
                            ac_cmd_binding *binding);
+/* Separate, non-executable projection for useradd. These spans borrow argv.
+ * No edit request, permissions, filesystem handles or issued ID are returned. */
+typedef struct {
+    ac_span name, directory, base, skel;
+    int make_home, no_home, system;
+} ac_home_intent;
+acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *out);
+
 /* Attach a validated, nonempty default expiry to a creation request
  * after checking that an explicit expiry was not present. */
 acct_rc ac_cmd_add_expiry(ac_cmd_request *r, ac_span text);

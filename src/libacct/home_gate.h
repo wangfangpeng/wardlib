@@ -1,0 +1,50 @@
+#ifndef WARD_ACCT_HOME_GATE_H
+#define WARD_ACCT_HOME_GATE_H
+
+#include "home.h"
+#include "home_plan.h"
+#include "home_stage.h"
+#include "journal.h"
+
+/* Private HOST bridge. The trusted monitor selects one isolated fixture
+ * under its exclusive lock. The per-operation, non-reusable ticket binds the
+ * full request, logical names, mounts, and the task reservation. Use that
+ * ticket as the manifest token in ac_journal_plan. Never derive
+ * a fixture path from the command. plan is the authorized projection and
+ * live is independently resolved from the current immutable snapshots. */
+typedef struct {
+    ac_tx_request owner;
+    ac_home_stage_plan stage;
+    uint64_t ticket;
+    const ac_home_plan *plan;
+} ac_home_route;
+
+typedef struct ac_home_hold ac_home_hold;
+typedef struct {
+    ac_home_stage_state state;
+    ac_home_hold *hold;
+} ac_home_gate;
+
+/* Require a live reservation and a creation request. The caller handles
+ * no-create without invoking this interface. The gate never applies,
+ * cancels or allocates an account transaction. Fresh, disjoint output. */
+ward_err_t ac_home_gate_prepare(ac_journal *j, const ac_home_route *route, const ac_home_plan *live,
+                                ac_home_gate *out);
+/* Recheck under the same lock just before the synthetic account decision.
+ * An invalid route or missing input is INVALID. A changed live projection
+ * (including no longer requesting creation) is CONCURRENT_MOD. */
+ward_err_t ac_home_gate_check(ac_journal *j, const ac_home_route *route, const ac_home_plan *live,
+                              const ac_home_gate *gate);
+
+/* Only initial dispatch and proven NO_EFFECT retries. The trusted provider
+ * must independently authenticate the task, identities, seal, target binding,
+ * hold and authorization, and compare the full sample at save. A post-install
+ * report needs different evidence. This function never marks a task DONE.
+ * Single-generation fixture: any later account commit invalidates the
+ * evidence. Re-admission across generations requires a separate design. */
+ac_home_rc ac_home_gate_step(ac_journal *j, const ac_home_gate *gate, const ac_home_store *store,
+                             ac_home_report *out);
+/* Release process-local evidence only. No implicit rollback or delivery. */
+void ac_home_gate_drop(ac_home_gate *gate);
+
+#endif

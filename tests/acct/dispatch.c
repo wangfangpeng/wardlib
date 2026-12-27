@@ -502,6 +502,80 @@ static int provisioned(void)
     return 0;
 }
 
+/* A home plan cannot be executed as a partial account-only edit. Exercise
+ * the writable dispatcher with valid IDs, grants and both pinned sources. */
+static int home_write_boundary(void)
+{
+    const ac_span options[][3] = {
+        {S("-m")},
+        {S("--create-home")},
+        {S("-k"), S("/alt")},
+        {S("-k/alt")},
+        {S("--skel"), S("/alt")},
+        {S("--skel=/alt")},
+        {S("-m"), S("-k"), S("/alt")},
+        {S("--skel=/alt"), S("--create-home")},
+        {S("-M"), S("-k/alt")},
+        {S("-M"), S("-m")},
+        {S("-m"), S("-M")},
+        {S("--no-create-home"), S("--create-home")},
+        {S("--create-home"), S("--no-create-home")},
+        {S("-M"), S("--create-home")},
+        {S("--create-home"), S("-M")},
+        {S("--no-create-home"), S("-m")},
+        {S("-m"), S("--no-create-home")},
+        {{0}} /* With CREATE_HOME=yes even the implicit request must stop. */
+    };
+    const ac_span settings[] = {S("UID_MIN 100\nUID_MAX 105\nCREATE_HOME no\n"),
+                                S("UID_MIN 100\nUID_MAX 105\nCREATE_HOME yes\n")};
+    for (size_t enabled = 0; enabled < 2; ++enabled) {
+        fixture f;
+        WARD_CHECK(!start(&f));
+        ac_creation_policy cfg = {.grant = f.actor.grant,
+                                  .ceiling = 1000,
+                                  .row_limit = 20,
+                                  .probe_limit = 20,
+                                  .user_source = 91,
+                                  .file =
+                                      S("GROUP=users\nHOME=/data\nSKEL=/template\nLOG_INIT=no\n"),
+                                  .mail_default = AC_UD_MAIL_NO};
+        WARD_CHECK(!ac_defaults_parse(settings[enabled], 7, &cfg.login, NULL));
+        f.profile.creation = &cfg;
+        ac_dispatch_result out;
+        for (size_t i = 0; i < sizeof(options) / sizeof(*options); ++i) {
+            if (!enabled && !options[i][0].data)
+                continue;
+            ac_span args[7] = {S("useradd"), S("-u100"), S("-g10")};
+            size_t count = 3;
+            for (size_t j = 0; j < 3 && options[i][j].data; ++j)
+                args[count++] = options[i][j];
+            args[count++] = S("sample");
+            memset(&out, 0x55, sizeof(out));
+            WARD_CHECK(ac_dispatch_run(&f.profile, args, count, 1, 500, &out) == ACCT_UNSUPPORTED);
+            WARD_CHECK(!out.id.request && !out.id.number.number && !out.receipt.id.number &&
+                       out.receipt.outcome == AC_TX_EMPTY && !out.receipt.epoch &&
+                       !out.receipt.pending && !f.deliveries);
+        }
+        acct_view *view = NULL;
+        acct_summary summary;
+        uint32_t uid, gid;
+        WARD_CHECK(!acct_snapshot(f.profile.domain, NULL, &view));
+        WARD_CHECK(!acct_status(view, &summary) && summary.epoch == 1 && summary.accounts == 2 &&
+                   summary.group_rows == 2);
+        WARD_CHECK(acct_find(view, S("sample"), &uid, &gid) == ACCT_NOT_FOUND);
+        acct_view_drop(&view);
+        /* The untouched request and first operation number are still usable. */
+        if (enabled)
+            WARD_CHECK(!RUN(1, S("useradd"), S("-u100"), S("-g10"), S("-M"), S("sample")));
+        else
+            WARD_CHECK(!RUN(1, S("useradd"), S("-u100"), S("-g10"), S("sample")));
+        WARD_CHECK(out.id.number.number == 1 && f.deliveries == 1 &&
+                   out.receipt.outcome == AC_TX_NEW && out.receipt.epoch == 2);
+        acct_close(&f.profile.domain);
+    }
+    return 0;
+}
+
 static int special_creation(void)
 {
     fixture f;
@@ -1458,6 +1532,7 @@ int main(void)
     WARD_CHECK(!ordered());
     WARD_CHECK(!consistent_dates());
     WARD_CHECK(!ownership());
+    WARD_CHECK(!home_write_boundary());
     WARD_CHECK(!special_creation());
     ac_dispatch_result out;
     WARD_CHECK(!ac_dispatch_run(NULL, (ac_span[]){S("useradd"), S("--help")}, 2, 0, 0, &out));

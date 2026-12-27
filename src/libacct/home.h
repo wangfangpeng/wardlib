@@ -94,6 +94,11 @@ typedef struct {
     int pending, restricted;
 } ac_home_report;
 
+/* For the private staging adapter, after a successful grant lookup only.
+ * Reject stale authority before checking independent journal or tree state.
+ * Require the complete initial image, even for an uncertain attempt. */
+ac_home_io ac_home_staged_sample(const ac_home_sample *s, const ac_home_grant *g);
+
 /* Only the trusted HOST monitor supplies this store. The operation ID is
  * the only request input. No side effects outside the supplied memory.
  * Report action NONE on every error. Uncertain results require a new read,

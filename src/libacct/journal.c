@@ -1,6 +1,7 @@
 #include "journal.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -120,7 +121,7 @@ static int encode(unsigned char *frame, uint64_t seq, ac_storage_value base, con
 static int unpack(const unsigned char *frame, uint64_t w[WORDS])
 {
     for (size_t i = 0; i < PAGE; ++i)
-        if (frame[i + PAGE] != (unsigned char)~frame[i])
+        if ((unsigned)frame[i + PAGE] + frame[i] != UCHAR_MAX)
             return 0;
     for (size_t i = 0; i < WORDS; ++i)
         if (ward_load_le(frame, PAGE, i * 8, 8, &w[i]) ||
