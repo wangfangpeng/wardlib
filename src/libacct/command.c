@@ -137,6 +137,11 @@ static ac_cmd_tool command(ac_span s)
     return AC_TOOL_BOUND;
 }
 
+static int append_users(ac_cmd_tool cmd, ac_span flag)
+{
+    return cmd == AC_TOOL_GROUPMOD && equals(flag, "-aU");
+}
+
 int ac_cmd_takes_next(ac_span tool, ac_span flag)
 {
     if (!tool.data || !flag.data || flag.size < 2 || flag.data[0] != '-')
@@ -145,6 +150,8 @@ int ac_cmd_takes_next(ac_span tool, ac_span flag)
         return equals(flag, "-c") || equals(flag, "--crypt-method") || equals(flag, "-s") ||
                equals(flag, "--sha-rounds");
     ac_cmd_tool cmd = command(tool);
+    if (append_users(cmd, flag))
+        return 1;
     for (size_t i = 0; i < sizeof(accepted) / sizeof(accepted[0]); ++i) {
         if (accepted[i].cmd != cmd || accepted[i].k >= LIST)
             continue;
@@ -286,8 +293,12 @@ static acct_rc range_key(parsed *p, ac_span pair)
 
 static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t argc, size_t *i)
 {
-    /* Only these two exact, read-only spellings combine flags. They
-     * still use the normal conflict, target and authorization checks. */
+    /* Only the observed spellings combine options. Reuse the usual -U
+     * parsing, including its duplicate-list and missing-value checks. */
+    if (append_users(p->cmd, token)) {
+        p->opts[GROUP_APPEND].present = 1;
+        token = (ac_span){"-U", 2};
+    }
     if (p->cmd == AC_TOOL_CHAGE && (equals(token, "-il") || equals(token, "-li"))) {
         if (p->opts[LIST].present || p->opts[ISO].present)
             return ACCT_FORMAT;
@@ -321,7 +332,7 @@ static acct_rc consume(parsed *p, ac_span token, const ac_span *argv, size_t arg
     }
     if (k == OPTIONS)
         return ACCT_UNSUPPORTED;
-    if (p->opts[k].present && k != MAKE_HOME && k != SKEL)
+    if (p->opts[k].present && k != MAKE_HOME && k != SKEL && k != GROUP_APPEND)
         return ACCT_FORMAT;
     ac_span value = {0};
     if (k < LIST) {
@@ -463,9 +474,14 @@ static acct_rc numeric_edits(const parsed *p, ac_cmd_request *r)
     return ACCT_OK;
 }
 
-/* Require an unambiguous local group name for force and append. */
-static int ordinary_group_name(ac_span name)
+/* A positional group name is never a GID. Existing names retain leading
+ * zeroes, while groupadd cannot introduce an all-digit name. */
+enum group_spelling { GROUP_OTHER, GROUP_DIGITS, GROUP_ORDINARY };
+
+static enum group_spelling group_spelling(ac_span name)
 {
+    if (!name.size)
+        return GROUP_OTHER;
     int numeric = 1;
     for (size_t i = 0; i < name.size; ++i) {
         unsigned char c = (unsigned char)name.data[i];
@@ -475,9 +491,9 @@ static int ordinary_group_name(ac_span name)
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i && c == '-') ||
             (i && c == '$' && i + 1 == name.size))
             continue;
-        return 0;
+        return GROUP_OTHER;
     }
-    return !numeric;
+    return numeric ? GROUP_DIGITS : GROUP_ORDINARY;
 }
 
 static acct_rc edits(const parsed *p, ac_cmd_request *r)
@@ -486,13 +502,18 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
     if (p->cmd == AC_TOOL_USERDEL || p->cmd == AC_TOOL_GROUPDEL)
         return append(
             r, (ac_change){.kind = p->cmd == AC_TOOL_USERDEL ? AC_USER_DROP : AC_GROUP_DROP});
+    enum group_spelling spelling = GROUP_OTHER;
+    if (p->cmd == AC_TOOL_GROUPADD || opt[GROUP_APPEND].present)
+        spelling = group_spelling(p->target);
+    if (p->cmd == AC_TOOL_GROUPADD && spelling == GROUP_DIGITS)
+        return ACCT_FORMAT;
     if (opt[GROUP_APPEND].present &&
-        (!opt[MEMBERS].present || !opt[MEMBERS].value.size || !ordinary_group_name(p->target)))
+        (!opt[MEMBERS].present || !opt[MEMBERS].value.size || spelling == GROUP_OTHER))
         return ACCT_FORMAT;
     if (opt[GROUP_FORCE].present) {
         if (!p->binding || opt[SYSTEM].present)
             return ACCT_UNSUPPORTED;
-        if (!ordinary_group_name(p->target))
+        if (spelling != GROUP_ORDINARY)
             return ACCT_FORMAT;
         if (equals(p->target, "root"))
             return ACCT_DENIED;
@@ -599,9 +620,15 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
     }
     /* All earlier edits address the original name. */
     if (opt[RENAME].present) {
-        rc = name_ok(opt[RENAME].value);
+        ac_span name = opt[RENAME].value;
+        rc = name_ok(name);
         if (rc != ACCT_OK)
             return rc;
+        /* A same-name edit preserves an existing spelling. It cannot
+         * create a new all-digit key or change its leading zeroes. */
+        if (p->cmd == AC_TOOL_GROUPMOD && group_spelling(name) == GROUP_DIGITS &&
+            (name.size != p->target.size || memcmp(name.data, p->target.data, name.size)))
+            return ACCT_FORMAT;
         return append(r,
                       (ac_change){.kind = p->cmd == AC_TOOL_USERMOD ? AC_USER_NAME : AC_GROUP_NAME,
                                   .value = opt[RENAME].value});

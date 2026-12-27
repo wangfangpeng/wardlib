@@ -800,9 +800,17 @@ static int ownership(void)
     WARD_CHECK(RUN(8, S("userdel"), S("missing")) == ACCT_NOT_FOUND);
     acct_close(&f.profile.domain);
 
-    WARD_CHECK(!start(&f));
+    /* Import a legacy numeric name, distinct from the group with GID 10. */
+    ac_span legacy[AC_TABLES];
+    memcpy(legacy, files, sizeof(legacy));
+    legacy[AC_GROUP] = S("root:x:0:\nusers:x:10:a\n10:x:202:");
+    legacy[AC_GSHADOW] = S("users:!:a:a\nroot:!::\n10:!::");
+    WARD_CHECK(!start_with(&f, legacy, 0, 0));
     f.profile.creation = &cfg;
-    WARD_CHECK(!RUN(1, S("groupadd"), S("-g202"), S("10")));
+    WARD_CHECK(RUN(1, S("groupadd"), S("-g202"), S("10")) == ACCT_FORMAT);
+    WARD_CHECK(!f.deliveries && !out.id.request);
+    WARD_CHECK(RUN(1, S("groupadd"), S("010")) == ACCT_FORMAT);
+    WARD_CHECK(!f.deliveries && !out.id.request);
     WARD_CHECK(RUN(2, S("usermod"), S("-g10"), S("a")) == ACCT_CONFLICT);
     WARD_CHECK(RUN(3, S("useradd"), S("-g10"), S("new")) == ACCT_CONFLICT);
     WARD_CHECK(RUN(4, S("useradd"), S("-g010"), S("new")) == ACCT_FORMAT);
@@ -1162,6 +1170,9 @@ static int append_members(void)
     WARD_CHECK(!start_with(&f, member_files, 0, 1));
     f.profile.edit_tools = BIT(AC_TOOL_GROUPMOD);
     f.profile.edit_mask = BIT(AC_GROUP_MEMBERS) | BIT(AC_GROUP_ADD_MEMBER);
+    WARD_CHECK(RUN(1, S("groupmod"), S("-aU"), S("b"), S("users")) == ACCT_UNSUPPORTED);
+    WARD_CHECK(RUN(1, S("groupmod"), S("--append"), S("-aU"), S("b"), S("users")) ==
+               ACCT_UNSUPPORTED);
     WARD_CHECK(RUN(1, S("groupmod"), S("-a"), S("-Ub"), S("users")) == ACCT_UNSUPPORTED);
     f.profile.edit_mask = BIT(AC_GROUP_APPEND_MEMBERS);
     WARD_CHECK(RUN(1, S("groupmod"), S("-Ub"), S("users")) == ACCT_UNSUPPORTED);
@@ -1174,6 +1185,7 @@ static int append_members(void)
     f.profile.edit_tools = BIT(AC_TOOL_GROUPMOD);
     f.actor.role = ACCT_INSPECT;
     WARD_CHECK(RUN(1, S("groupmod"), S("-a"), S("-Ub"), S("users")) == ACCT_DENIED);
+    WARD_CHECK(RUN(1, S("groupmod"), S("-aU"), S("b"), S("users")) == ACCT_DENIED);
     WARD_CHECK(!f.deliveries && !out.id.request);
     f.actor.role = ACCT_ADMIN;
 

@@ -7,7 +7,26 @@
 /* No system accounts, paths, command execution or environment-dependent data. */
 #define S(s) ((ac_span){(s), sizeof(s) - 1})
 #define BIT(k) (UINT32_C(1) << (k))
-enum variant { STD, REVERSE, EMPTY, SINGLE, NARROW, FULL };
+enum variant {
+    STD,
+    REVERSE,
+    EMPTY,
+    SINGLE,
+    NARROW,
+    FULL,
+    RNG_STD,
+    RNG_EDGE,
+    RNG_FULL,
+    RNG_SYSTEM,
+    RNG_SYSFULL,
+    NUM_NONE = 16,
+    NUM_GID = NUM_NONE | 1,
+    NUM_NAME = NUM_NONE | 2,
+    NUM_BOTH = NUM_GID | NUM_NAME,
+    NUM_PADDED = NUM_NONE | 4,
+    NUM_ALIASES = NUM_BOTH | 8,
+    NUM_ALL = NUM_ALIASES | NUM_PADDED
+};
 typedef struct {
     const char *label;
     enum variant setup;
@@ -24,6 +43,54 @@ static const example cases[] = {
 #include "group_vectors.inc"
 };
 #undef GROUP
+
+#define NUMERIC(id, var, code, ...)                                                                \
+    {.label = id,                                                                                  \
+     .setup = NUM_##var,                                                                           \
+     .reference = code,                                                                            \
+     .expected = (code) == 0   ? ACCT_OK                                                           \
+                 : (code) == 6 ? ACCT_NOT_FOUND                                                    \
+                               : ACCT_FORMAT,                                                      \
+     .base = 1000,                                                                                 \
+     .aux = 1002,                                                                                  \
+     .members = "a",                                                                               \
+     .args = {__VA_ARGS__}},
+static const example numeric[] = {
+#include "group_numeric_vectors.inc"
+};
+#define RENAME NUMERIC
+static const example renames[] = {
+#include "group_rename_vectors.inc"
+};
+#undef RENAME
+#undef NUMERIC
+
+/* The Linux result and target GID are observations, independent of the
+ * decisions below. Only accepted creations use that GID as a postcondition. */
+#define RANGE(id, var, code, gid, ...)                                                             \
+    {.label = id,                                                                                  \
+     .setup = RNG_##var,                                                                           \
+     .reference = code,                                                                            \
+     .base = 1000,                                                                                 \
+     .aux = 1002,                                                                                  \
+     .extra = gid,                                                                                 \
+     .members = "a",                                                                               \
+     .added = "",                                                                                  \
+     .args = {__VA_ARGS__}},
+static const example ranges[] = {
+#include "group_range_vectors.inc"
+};
+#undef RANGE
+
+/* Place possible decimal/octal interpretations before the exact names. */
+static const struct {
+    enum variant mask;
+    unsigned gid;
+    const char *name, *users, *before, *appended;
+} targets[] = {{NUM_GID, 42, "decimal", "cara", "c", "bc"},
+               {NUM_ALIASES, 34, "octal", "alice", "a", "ab"},
+               {NUM_NAME, 1004, "42", "alice", "a", "ab"},
+               {NUM_PADDED, 1005, "042", "alice,cara", "ac", "abc"}};
 
 static acct_rc current(void *ctx, acct_execution *actor)
 {
@@ -59,6 +126,39 @@ static int open_fixture(enum variant v, int paired, acct_domain **out, ac_creati
         defs = S("GID_MIN 1000\nGID_MAX 1002\n");
     else if (v == FULL)
         defs = S("GID_MIN 1002\nGID_MAX 1002\n");
+    if (v == RNG_STD || v == RNG_EDGE || v == RNG_FULL)
+        defs =
+            v == RNG_FULL ? S("GID_MIN 1005\nGID_MAX 1005\n") : S("GID_MIN 1000\nGID_MAX 1010\n");
+    if (v == RNG_EDGE || v == RNG_FULL) {
+        files[AC_GROUP] = S("root:x:0:\nbase:x:1000:\naux:x:1002:alice\nedge:x:1005:\n");
+        files[AC_GSHADOW] = S("root:!::\nbase:!::\naux:!:dan:alice\nedge:!::\n");
+    } else if (v == RNG_SYSTEM || v == RNG_SYSFULL) {
+        files[AC_GROUP] = S("root:x:0:\nbase:x:1000:\naux:x:1002:alice\nsysgrp:x:998:\n");
+        files[AC_GSHADOW] = S("root:!::\nbase:!::\naux:!:dan:alice\nsysgrp:!::\n");
+        defs = v == RNG_SYSFULL
+                   ? S("GID_MIN 1000\nGID_MAX 1010\nSYS_GID_MIN 998\nSYS_GID_MAX 998\n")
+                   : S("GID_MIN 1000\nGID_MAX 1010\nSYS_GID_MIN 995\nSYS_GID_MAX 999\n");
+    }
+    char group[256], companion[256];
+    if (v >= NUM_NONE) {
+        size_t g = files[AC_GROUP].size, h = files[AC_GSHADOW].size;
+        memcpy(group, files[AC_GROUP].data, g);
+        memcpy(companion, files[AC_GSHADOW].data, h);
+        for (size_t i = 0; i < sizeof(targets) / sizeof(*targets); ++i) {
+            if ((v & targets[i].mask) != targets[i].mask)
+                continue;
+            int a = snprintf(group + g, sizeof(group) - g, "%s:x:%u:%s\n", targets[i].name,
+                             targets[i].gid, targets[i].users);
+            int b = snprintf(companion + h, sizeof(companion) - h, "%s:!:dan:%s\n", targets[i].name,
+                             targets[i].users);
+            WARD_CHECK(a > 0 && (size_t)a < sizeof(group) - g);
+            WARD_CHECK(b > 0 && (size_t)b < sizeof(companion) - h);
+            g += (size_t)a;
+            h += (size_t)b;
+        }
+        files[AC_GROUP] = (ac_span){group, g};
+        files[AC_GSHADOW] = (ac_span){companion, h};
+    }
     if (!paired)
         files[AC_GSHADOW] = (ac_span){0};
     *policy = (ac_creation_policy){.grant = 1,
@@ -115,6 +215,42 @@ static int inspect(acct_domain *domain, const example *e, int paired)
     unsigned extra = ok ? e->extra : 0;
     const char *initial = e->setup == REVERSE ? "ca" : e->setup == EMPTY ? "" : "a";
     size_t count = 2u + (aux != 0) + (extra != 0);
+    if (e->setup == RNG_EDGE || e->setup == RNG_FULL) {
+        WARD_CHECK(!check_group(&idx, 3, S("edge"), 1005, "", ""));
+        ++count;
+    } else if (e->setup == RNG_SYSTEM || e->setup == RNG_SYSFULL) {
+        WARD_CHECK(!check_group(&idx, 3, S("sysgrp"), 998, "", ""));
+        ++count;
+    }
+    if (e->setup >= NUM_NONE) {
+        int modify = !strcmp(e->args[0], "groupmod");
+        int rename = e->label[0] == 'v';
+        size_t argc = 0;
+        while (argc < sizeof(e->args) / sizeof(*e->args) && e->args[argc])
+            ++argc;
+        WARD_CHECK(argc >= 2);
+        const char *operand = e->args[argc - 1];
+        size_t matched = 0;
+        for (size_t i = 0; i < sizeof(targets) / sizeof(*targets); ++i) {
+            if ((e->setup & targets[i].mask) != targets[i].mask)
+                continue;
+            int change = ok && !strcmp(targets[i].name, operand);
+            matched += (size_t)change;
+            if (change && !modify)
+                continue;
+            ac_span name = {targets[i].name, strlen(targets[i].name)};
+            if (change && rename) {
+                WARD_CHECK(argc == 4 && e->args[1] && e->args[2]);
+                WARD_CHECK(!strcmp(e->args[1], "-n") || !strcmp(e->args[1], "--new-name"));
+                name = (ac_span){e->args[2], strlen(e->args[2])};
+            }
+            WARD_CHECK(!check_group(&idx, count, name, targets[i].gid,
+                                    change && !rename ? targets[i].appended : targets[i].before,
+                                    "d"));
+            ++count;
+        }
+        WARD_CHECK(matched == (size_t)ok);
+    }
     WARD_CHECK(idx.used[AC_PASSWD] == 5 && idx.used[AC_GROUP] == count);
     WARD_CHECK(idx.used[AC_GSHADOW] == (paired ? count : 0));
     WARD_CHECK(idx.rows[AC_PASSWD][0].id == 0 && idx.rows[AC_PASSWD][0].primary == 0);
@@ -167,9 +303,39 @@ static int run(const example *e, int paired)
     return 0;
 }
 
+static int range_cases(void)
+{
+    /* w01..12: no force outside the effective range, even for an already
+     * used number or name. w13..24: no system force permission. */
+    static const acct_rc ordinary[] = {ACCT_OK,     ACCT_OK, ACCT_DENIED, ACCT_DENIED,
+                                       ACCT_DENIED, ACCT_OK, ACCT_OK,     ACCT_DENIED,
+                                       ACCT_DENIED, ACCT_OK, ACCT_DENIED, ACCT_LIMIT};
+    size_t different = 0;
+    WARD_CHECK(sizeof(ranges) / sizeof(*ranges) == 24);
+    for (size_t i = 0; i < sizeof(ranges) / sizeof(*ranges); ++i) {
+        example e = ranges[i];
+        e.expected = i < sizeof(ordinary) / sizeof(*ordinary) ? ordinary[i] : ACCT_UNSUPPORTED;
+        WARD_CHECK(!run(&e, 1));
+        WARD_CHECK(!run(&e, 0));
+        WARD_CHECK(!e.reference || e.expected != ACCT_OK);
+        different += (e.reference == 0) != (e.expected == ACCT_OK);
+    }
+    WARD_CHECK(different == 17);
+    return 0;
+}
+
 int main(void)
 {
+    WARD_CHECK(!range_cases());
     size_t differ = 0, stale = 0, locks = 0, shared = 0, both = 0;
+    WARD_CHECK(sizeof(numeric) / sizeof(*numeric) == 20);
+    WARD_CHECK(sizeof(renames) / sizeof(*renames) == 16);
+    for (int paired = 0; paired <= 1; ++paired) {
+        for (size_t i = 0; i < sizeof(numeric) / sizeof(*numeric); ++i)
+            WARD_CHECK(!run(&numeric[i], paired));
+        for (size_t i = 0; i < sizeof(renames) / sizeof(*renames); ++i)
+            WARD_CHECK(!run(&renames[i], paired));
+    }
     WARD_CHECK(sizeof(cases) / sizeof(*cases) == 94);
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         const example *e = &cases[i];
@@ -193,7 +359,7 @@ int main(void)
         if (e->reference && strchr(e->side_files, 'L'))
             ++locks;
     }
-    WARD_CHECK(differ == 23 && both == 50 && stale == 27 && shared == 19 && locks == 5);
+    WARD_CHECK(differ == 21 && both == 52 && stale == 27 && shared == 21 && locks == 5);
     printf("Linux and HOST decision differences %zu, Linux member set differences %zu, "
            "Linux failures with lock %zu\n",
            differ, stale, locks);

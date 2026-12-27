@@ -1,5 +1,7 @@
 #include "home_gate.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -145,29 +147,27 @@ static ac_home_io grant(void *ctx, ac_tx_id id, ac_home_grant *out)
     return status;
 }
 
-/* A stale notification mask does not describe directory completion. Match
- * the independent journal receipt, including its current pending recipients. */
-static ac_home_io verify_sample(const delivery *d, const ac_home_sample *s)
+/* Use the independent journal and local hold for the account result.
+ * Unverified directory observations cannot override a settled decision. */
+static ac_home_io decision(ac_journal *j, const ac_home_hold *h, const ac_home_job *job,
+                           ac_tx_result *out)
 {
-    ac_home_io status = ac_home_check_sample(s, &d->grant);
-    if (status != AC_HOME_IO_OK)
-        return status;
-    const ac_home_hold *h = d->hold;
-    const ac_home_job *job = &s->task.job;
     const ac_home_stage_plan *p = &h->stage;
-    if (job->ticket != h->ticket || !same_request(job->request, h->owner) ||
+    if (job->operation.domain != p->operation.domain ||
+        job->operation.number != p->operation.number || job->ticket != h->ticket ||
+        !same_request(job->request, h->owner) ||
         !same_domain(job->subject.domain, p->subject.domain) ||
         job->subject.account != p->subject.account || job->subject.serial != p->subject.serial ||
-        job->epoch != p->epoch || job->config != p->config || job->entries != h->tree.entries)
+        job->epoch != p->epoch || job->config != p->config || job->entries != h->tree.entries ||
+        !ac_home_stage_bound(&h->tree, job->parent, job->inode))
         return AC_HOME_REPLACED;
-    ac_journal *j = d->journal;
     ac_tx_result r;
     uint64_t epoch;
     if (!ac_storage_owned(&j->guard) || ac_tx_lookup(&j->store, h->owner, p->operation, &r) ||
         ac_tx_visible(&j->store, &epoch) || (r.outcome != AC_TX_NEW && r.outcome != AC_TX_OLD))
         return AC_HOME_UNAVAILABLE;
-    if (r.epoch != epoch || r.outcome != s->receipt.outcome || r.epoch != s->receipt.epoch ||
-        r.pending != s->receipt.pending)
+    if (r.id.domain != p->operation.domain || r.id.number != p->operation.number ||
+        r.epoch != epoch || epoch != p->epoch + (uint64_t)(r.outcome == AC_TX_NEW))
         return AC_HOME_REPLACED;
     /* A matching operation number alone is insufficient. The synthetic
      * journal writes the reserved ticket as the NEW manifest token. */
@@ -178,12 +178,93 @@ static ac_home_io verify_sample(const delivery *d, const ac_home_sample *s)
         if (current.operation != p->operation.number || current.token != h->ticket)
             return AC_HOME_REPLACED;
     }
+    *out = r;
+    return AC_HOME_IO_OK;
+}
+
+static int same_receipt(ac_tx_result a, ac_tx_result b)
+{
+    return a.id.domain == b.id.domain && a.id.number == b.id.number && a.outcome == b.outcome &&
+           a.epoch == b.epoch && a.pending == b.pending;
+}
+
+static int matches_tree(ac_journal *j, const ac_home_hold *h, const ac_home_sample *s)
+{
+    const ac_home_job *job = &s->task.job;
     ac_tree_image image = AC_TREE_STAGED;
     if (s->stage.kind == AC_HOME_ABSENT)
-        image = r.outcome == AC_TX_NEW ? AC_TREE_INSTALLED : AC_TREE_ABSENT;
-    return ac_home_stage_verify_nodes(&j->guard, p, &h->tree, job->parent, job->inode, image)
-               ? AC_HOME_REPLACED
-               : AC_HOME_IO_OK;
+        image = s->receipt.outcome == AC_TX_NEW ? AC_TREE_INSTALLED : AC_TREE_ABSENT;
+    return !ac_home_stage_verify_nodes(&j->guard, &h->stage, &h->tree, job->parent, job->inode,
+                                       image);
+}
+
+static ac_home_io verify_sample(const delivery *d, const ac_home_sample *s)
+{
+    ac_home_io status = ac_home_check_sample(s, &d->grant);
+    if (status != AC_HOME_IO_OK)
+        return status;
+    ac_tx_result r;
+    status = decision(d->journal, d->hold, &s->task.job, &r);
+    if (status != AC_HOME_IO_OK)
+        return status;
+    if (!same_receipt(r, s->receipt) || !matches_tree(d->journal, d->hold, s))
+        return AC_HOME_REPLACED;
+    return AC_HOME_IO_OK;
+}
+
+/* Only the authenticated failure path can set 12. Never echo paths,
+ * account names, authorization tokens or diagnostic text from a provider. */
+static int failure_notice(ac_home_notice *out)
+{
+    int n = snprintf(out->diagnostic, sizeof(out->diagnostic),
+                     "useradd: operation %" PRIu64 "/%" PRIu64
+                     ": account committed, access restricted, home delivery failed, "
+                     "residue isolated, compensation pending. Do not repeat useradd.\n",
+                     out->operation.domain, out->operation.number);
+    if (n < 0 || (size_t)n >= sizeof(out->diagnostic)) {
+        (void)ward_memzero(out->diagnostic, sizeof(out->diagnostic));
+        return 0;
+    }
+    out->size = (size_t)n;
+    out->exit_code = AC_HOME_EXIT_DIRECTORY;
+    return 1;
+}
+
+ac_home_rc ac_home_gate_inspect(ac_journal *j, const ac_home_gate *gate, const ac_home_store *store,
+                                ac_home_notice *out)
+{
+    if (!out)
+        return AC_HOME_INVALID;
+    *out = (ac_home_notice){.exit_code = AC_HOME_NO_EXIT};
+    if (!j || !ready(gate) || !store || !store->lookup || !store->read)
+        return AC_HOME_INVALID;
+    if (ac_storage_revalidate(&j->guard, AC_STORAGE_A))
+        return AC_HOME_UNKNOWN;
+    const ac_home_hold *h = gate->hold;
+    ac_home_sample s;
+    ac_home_progress progress;
+    if (ac_home_inspection_sample(store, h->stage.operation, &s, &progress) != AC_HOME_OK)
+        return AC_HOME_UNKNOWN;
+    ac_tx_result r;
+    if (decision(j, h, &s.task.job, &r) != AC_HOME_IO_OK)
+        return AC_HOME_UNKNOWN;
+    out->operation = r.id;
+    out->account = r.outcome;
+    out->restricted = 1;
+    /* A stale task sample may still accompany a verified account receipt.
+     * Keep the directory unresolved until both observers agree. */
+    if (!same_receipt(r, s.receipt) || progress == AC_HOME_UNRESOLVED)
+        return AC_HOME_OK;
+    if (progress == AC_HOME_COMPENSATE) {
+        if (ac_home_stage_quarantined(&j->guard, &h->stage, &h->tree, s.task.job.parent,
+                                      s.task.job.inode, s.final.inode) ||
+            !failure_notice(out))
+            return AC_HOME_OK;
+    } else if (!matches_tree(j, h, &s))
+        return AC_HOME_OK;
+    out->progress = progress;
+    out->restricted = progress != AC_HOME_COMPLETE || r.outcome == AC_TX_NEW;
+    return AC_HOME_OK;
 }
 
 static ac_home_io sample(void *ctx, ac_tx_id id, ac_home_sample *out)
@@ -215,6 +296,8 @@ ac_home_rc ac_home_gate_step(ac_journal *j, const ac_home_gate *gate, const ac_h
     *out = (ac_home_report){0};
     if (!j || !ready(gate) || !store || !store->lookup || !store->read || !store->save)
         return AC_HOME_INVALID;
+    if (ac_storage_revalidate(&j->guard, AC_STORAGE_A))
+        return AC_HOME_UNKNOWN;
     delivery d = {.journal = j, .hold = gate->hold, .provider = store};
     ac_home_store guarded = {&d, grant, sample, publish};
     return ac_home_step(&guarded, d.hold->stage.operation, out);

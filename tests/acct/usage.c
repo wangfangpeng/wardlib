@@ -73,7 +73,7 @@ static int invalid(void)
 {
     static const char large[AC_LINE_BYTES] = {'x'};
     const struct {
-        ac_span args[3];
+        ac_span args[4];
         size_t argc;
         acct_rc result;
     } cases[] = {
@@ -81,6 +81,9 @@ static int invalid(void)
         {{S("useradd"), S("--comment"), S("--help")}, 3, ACCT_NOT_FOUND},
         {{S("useradd"), S("--comment=a"), S("--help")}, 3, ACCT_FORMAT},
         {{S("chpasswd"), S("-s"), S("--help")}, 3, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-aU"), S("--help")}, 3, ACCT_NOT_FOUND},
+        {{S("groupmod"), S("-aU"), S("bob"), S("-h")}, 4, ACCT_FORMAT},
+        {{S("groupadd"), S("-aU"), S("--help")}, 3, ACCT_FORMAT},
         {{S("chpasswd"), S("--crypt-method"), S("-h")}, 3, ACCT_NOT_FOUND},
         {{S("chpasswd"), S("--sha-rounds"), S("-h")}, 3, ACCT_NOT_FOUND},
         {{S("chpasswd"), S("-c"), S("-h")}, 3, ACCT_NOT_FOUND},

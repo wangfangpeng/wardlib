@@ -126,6 +126,130 @@ static void applied(fixture *f)
         .kind = AC_HOME_ABSENT, .mount = 15, .parent = 16, .parent_birth = 17, .name = 18};
 }
 
+static int inspection_access(void)
+{
+    fixture f = initial(1);
+    ac_home_store store = {&f, lookup, read_slot, save};
+    ac_tx_id op = f.sample.task.job.operation;
+    ac_home_sample out;
+    ac_home_progress progress;
+    WARD_CHECK(ac_home_inspection_sample(&store, op, NULL, &progress) == AC_HOME_INVALID);
+    WARD_CHECK(ac_home_inspection_sample(&store, op, &out, NULL) == AC_HOME_INVALID);
+    WARD_CHECK(ac_home_inspection_sample(NULL, op, &out, &progress) == AC_HOME_INVALID);
+    WARD_CHECK(ac_home_inspection_sample(&store, (ac_tx_id){0, 9}, &out, &progress) ==
+               AC_HOME_INVALID);
+    WARD_CHECK(ac_home_inspection_sample(&store, (ac_tx_id){5, 0}, &out, &progress) ==
+               AC_HOME_INVALID);
+    store.lookup = NULL;
+    WARD_CHECK(ac_home_inspection_sample(&store, op, &out, &progress) == AC_HOME_INVALID);
+    store.lookup = lookup;
+    store.read = NULL;
+    WARD_CHECK(ac_home_inspection_sample(&store, op, &out, &progress) == AC_HOME_INVALID);
+    store.read = read_slot;
+
+    /* Neither FINISH authority nor an unreadable slot discloses a prior result. */
+#define HIDDEN(change)                                                                             \
+    do {                                                                                           \
+        f = initial(1);                                                                            \
+        f.grant.access.use = f.sample.current.use = AC_HOME_INSPECT;                               \
+        change;                                                                                    \
+        out = f.sample;                                                                            \
+        progress = AC_HOME_COMPLETE;                                                               \
+        WARD_CHECK(ac_home_inspection_sample(&store, op, &out, &progress) == AC_HOME_UNKNOWN);     \
+        WARD_CHECK(!f.writes && progress == AC_HOME_UNRESOLVED && !out.hold &&                     \
+                   !out.current.grant && out.task.phase == AC_HOME_EMPTY &&                        \
+                   out.receipt.outcome == AC_TX_EMPTY);                                            \
+    } while (0)
+    HIDDEN(f.grant.access.use = f.sample.current.use = AC_HOME_FINISH);
+    HIDDEN(f.lookup = AC_HOME_REVOKED);
+    HIDDEN(f.lookup = AC_HOME_UNAVAILABLE);
+    HIDDEN(f.grant.access.job.ticket = f.sample.current.job.ticket = f.sample.task.job.ticket =
+               f.sample.hold = 0);
+    HIDDEN(f.read = AC_HOME_UNAVAILABLE);
+    HIDDEN(f.read = AC_HOME_REPLACED);
+    HIDDEN(f.sample.current.use = AC_HOME_FINISH);
+    HIDDEN(f.sample.now = f.grant.expires);
+    HIDDEN(++f.sample.current.session);
+    HIDDEN(++f.sample.current.job.subject.serial);
+    HIDDEN(++f.sample.task.job.ticket);
+    HIDDEN(++f.sample.hold);
+#undef HIDDEN
+    return 0;
+}
+
+/* Supply a query-only copy with no save callback. The original FINISH
+ * fixture remains available for an independent transition check. */
+static int inspect(fixture f, ac_home_progress expected)
+{
+    f.grant.access.use = f.sample.current.use = AC_HOME_INSPECT;
+    ac_home_store store = {&f, lookup, read_slot, NULL};
+    ac_home_sample out = {0};
+    ac_home_progress progress = expected == AC_HOME_COMPLETE ? AC_HOME_WAITING : AC_HOME_COMPLETE;
+    WARD_CHECK(ac_home_inspection_sample(&store, f.sample.task.job.operation, &out, &progress) ==
+               AC_HOME_OK);
+    WARD_CHECK(progress == expected && out.hold == f.sample.hold &&
+               out.receipt.outcome == f.sample.receipt.outcome &&
+               out.task.phase == f.sample.task.phase && out.task.attempt == f.sample.task.attempt &&
+               out.task.completion == f.sample.task.completion &&
+               out.proof.outcome == f.sample.proof.outcome &&
+               out.proof.marker == f.sample.proof.marker);
+    return 0;
+}
+
+static int failed_delivery(void)
+{
+    fixture f = initial(1);
+    ac_home_report report;
+    WARD_CHECK(!step(&f, &report));
+    result(&f, AC_HOME_FAILED);
+    WARD_CHECK(!inspect(f, AC_HOME_COMPENSATE) && !no_action(&f, AC_HOME_REVIEW));
+#define UNRESOLVED(change)                                                                         \
+    do {                                                                                           \
+        fixture bad = f;                                                                           \
+        change;                                                                                    \
+        WARD_CHECK(!inspect(bad, AC_HOME_UNRESOLVED));                                             \
+    } while (0)
+    UNRESOLVED(bad.sample.task.phase = AC_HOME_QUEUED);
+    UNRESOLVED(bad.sample.task.phase = AC_HOME_DONE);
+    UNRESOLVED(bad.sample.task.account = AC_TX_OLD);
+    UNRESOLVED(bad.sample.task.completion = 77);
+    UNRESOLVED(bad.sample.task.attempt = bad.sample.proof.attempt = 0);
+    UNRESOLVED(bad.sample.receipt.outcome = AC_TX_PENDING);
+    UNRESOLVED(++bad.sample.receipt.id.number);
+    UNRESOLVED(++bad.sample.receipt.epoch);
+    UNRESOLVED(++bad.sample.proof.operation.domain);
+    UNRESOLVED(++bad.sample.proof.attempt);
+    UNRESOLVED(++bad.sample.proof.ticket);
+    UNRESOLVED(bad.sample.proof.action = AC_HOME_DISCARD_EMPTY);
+    UNRESOLVED(bad.sample.proof.marker = 0);
+    UNRESOLVED(++bad.sample.stage.seal);
+    UNRESOLVED(applied(&bad));
+    UNRESOLVED(bad.sample.final.kind = AC_HOME_UNVERIFIED);
+
+    /* The foreign entry proves occupancy only. Its inode must be distinct
+     * and it cannot carry any provenance, content or ownership assertion. */
+    f.sample.final.kind = AC_HOME_OTHER;
+    f.sample.final.inode = 99;
+    WARD_CHECK(!inspect(f, AC_HOME_COMPENSATE) && !no_action(&f, AC_HOME_REVIEW));
+    UNRESOLVED(bad.sample.final.inode = 0);
+    UNRESOLVED(bad.sample.final.inode = bad.sample.stage.inode);
+    UNRESOLVED(bad.sample.final.inode = bad.sample.task.job.parent);
+    UNRESOLVED(++bad.sample.final.parent_birth);
+    UNRESOLVED(++bad.sample.final.name);
+    UNRESOLVED(++bad.sample.final.birth);
+    UNRESOLVED(++bad.sample.final.seal);
+    UNRESOLVED(++bad.sample.final.entries);
+    UNRESOLVED(bad.sample.final.created_by = bad.sample.task.job.operation);
+    UNRESOLVED(bad.sample.final.owner = bad.sample.task.job.subject);
+    UNRESOLVED(bad.sample.proof = (ac_home_proof){0});
+#undef UNRESOLVED
+    f = initial(0);
+    WARD_CHECK(!step(&f, &report));
+    result(&f, AC_HOME_FAILED);
+    WARD_CHECK(!inspect(f, AC_HOME_UNRESOLVED) && !no_action(&f, AC_HOME_REVIEW));
+    return 0;
+}
+
 static int lifecycle(int install)
 {
     fixture f = initial(install);
@@ -133,15 +257,19 @@ static int lifecycle(int install)
     ac_tx_outcome account = f.sample.receipt.outcome;
     ac_home_action action = install ? AC_HOME_INSTALL : AC_HOME_DISCARD_EMPTY;
     f.sample.receipt.outcome = AC_TX_PENDING;
+    WARD_CHECK(!inspect(f, AC_HOME_UNRESOLVED));
     WARD_CHECK(!no_action(&f, AC_HOME_UNKNOWN));
     f.sample.receipt.outcome = account;
+    WARD_CHECK(!inspect(f, AC_HOME_WAITING));
     WARD_CHECK(!step(&f, &out));
     WARD_CHECK(out.account == account && out.action == action && out.pending && out.restricted &&
                out.attempt == 1 && f.writes == 1 && f.sample.task.phase == AC_HOME_IN_FLIGHT);
     WARD_CHECK(!no_action(&f, AC_HOME_UNKNOWN));
+    WARD_CHECK(!inspect(f, AC_HOME_UNRESOLVED));
     result(&f, AC_HOME_UNCERTAIN);
     WARD_CHECK(!no_action(&f, AC_HOME_REVIEW)); /* unknown with a decision marker */
     f.sample.proof.marker = 0;
+    WARD_CHECK(!inspect(f, AC_HOME_UNRESOLVED));
     WARD_CHECK(!no_action(&f, AC_HOME_UNKNOWN)); /* exact in-flight attempt */
     ac_home_proof current = f.sample.proof;
     ++f.sample.proof.operation.number;
@@ -164,6 +292,7 @@ static int lifecycle(int install)
     result(&f, AC_HOME_APPLIED);
     WARD_CHECK(!no_action(&f, AC_HOME_CHANGED)); /* marker without the post-image */
     result(&f, AC_HOME_NO_EFFECT);
+    WARD_CHECK(!inspect(f, AC_HOME_WAITING));
     WARD_CHECK(!step(&f, &out) && out.action == action && out.attempt == 2 && f.writes == 2);
     WARD_CHECK(!no_action(&f, AC_HOME_CHANGED)); /* old no-effect proof */
     applied(&f);
@@ -175,19 +304,24 @@ static int lifecycle(int install)
     WARD_CHECK(!no_action(&f, AC_HOME_CHANGED)); /* post-image contradicts no-effect */
     f.sample.proof = (ac_home_proof){0};
     WARD_CHECK(!no_action(&f, AC_HOME_UNKNOWN)); /* post-image alone proves nothing */
+    WARD_CHECK(!inspect(f, AC_HOME_UNRESOLVED));
     result(&f, AC_HOME_APPLIED);
+    WARD_CHECK(!inspect(f, AC_HOME_WAITING)); /* not yet saved */
     WARD_CHECK(!step(&f, &out) && !out.pending && out.restricted == install &&
                out.account == account && out.action == AC_HOME_NONE && out.attempt == 2);
     WARD_CHECK(f.writes == 3 && f.sample.task.phase == AC_HOME_DONE &&
                f.sample.task.completion == 77);
+    WARD_CHECK(!inspect(f, AC_HOME_COMPLETE));
     WARD_CHECK(!step(&f, &out) && !out.pending && f.writes == 3);
     ++f.sample.proof.marker;
+    WARD_CHECK(!inspect(f, AC_HOME_UNRESOLVED));
     WARD_CHECK(!no_action(&f, AC_HOME_REVIEW));
     f.sample.proof.outcome = AC_HOME_NO_EFFECT;
     WARD_CHECK(!no_action(&f, AC_HOME_REVIEW));
     f.sample.proof.outcome = AC_HOME_UNCERTAIN;
     WARD_CHECK(!no_action(&f, AC_HOME_REVIEW));
     f.sample.proof = (ac_home_proof){0};
+    WARD_CHECK(!inspect(f, AC_HOME_COMPLETE));
     WARD_CHECK(!step(&f, &out) && !out.pending && out.action == AC_HOME_NONE &&
                out.account == account && out.restricted == install && f.writes == 3);
     f.sample.final.birth++;
@@ -376,6 +510,8 @@ int main(void)
     WARD_CHECK(ac_home_step(&store, op, &out) == AC_HOME_DENIED);
     WARD_CHECK(!lifecycle(0));
     WARD_CHECK(!lifecycle(1));
+    WARD_CHECK(!inspection_access());
+    WARD_CHECK(!failed_delivery());
     WARD_CHECK(!uncertain());
     WARD_CHECK(!mutations());
     return 0;

@@ -478,7 +478,8 @@ static ac_id_result prepare_group(const ac_scratch *s, const ac_change *op, uint
     for (size_t i = 0; i < s->used[AC_GROUP]; ++i) {
         const ac_ref *r = &s->rows[AC_GROUP][i];
         if ((newid && r->id == op->id) || (create && same(op->name, r->name)) ||
-            (op->kind == AC_GROUP_NAME && same(op->value, r->name)))
+            (op->kind == AC_GROUP_NAME && same(op->value, r->name) &&
+             (!same(op->name, r->name) || *old_gid != UINT64_MAX)))
             return AC_ID_DUPLICATE;
         if (same(r->name, op->name)) {
             if (*old_gid != UINT64_MAX &&

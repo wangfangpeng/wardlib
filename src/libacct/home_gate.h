@@ -46,6 +46,22 @@ ward_err_t ac_home_gate_check(ac_journal *j, const ac_home_route *route, const a
  * evidence. Re-admission across generations requires a separate design. */
 ac_home_rc ac_home_gate_step(ac_journal *j, const ac_home_gate *gate, const ac_home_store *store,
                              ac_home_report *out);
+/* Read only. The monitor supplies an independently authorized INSPECT
+ * grant under the same exclusive fixture lock. Never calls save. OK means
+ * the account decision is known, not that directory delivery succeeded.
+ * UNKNOWN exposes no account or operation. Only a confirmed AH-06 failure
+ * supplies an exit code. This is private test data, not command output. */
+enum { AC_HOME_NO_EXIT = -1, AC_HOME_EXIT_DIRECTORY = 12, AC_HOME_NOTICE_CAP = 192 };
+typedef struct {
+    ac_tx_id operation;
+    ac_tx_outcome account;
+    ac_home_progress progress;
+    int restricted, exit_code;
+    size_t size;
+    char diagnostic[AC_HOME_NOTICE_CAP];
+} ac_home_notice;
+ac_home_rc ac_home_gate_inspect(ac_journal *journal, const ac_home_gate *gate,
+                                const ac_home_store *store, ac_home_notice *out);
 /* Release process-local evidence only. No implicit rollback or delivery. */
 void ac_home_gate_drop(ac_home_gate *gate);
 

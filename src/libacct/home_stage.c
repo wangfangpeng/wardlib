@@ -469,6 +469,54 @@ static ward_err_t after_move(const ac_storage_guard *g, ac_home_tree *tree, ac_t
     return rc;
 }
 
+int ac_home_stage_bound(const ac_home_stage_result *expected, uint64_t parent, uint64_t inode)
+{
+    if (!expected || expected->state != AC_STAGE_READY || !expected->evidence)
+        return 0;
+    const ac_home_tree *tree = expected->evidence;
+    ino_t last = tree->held ? tree->chain[tree->held - 1].pinned.st_ino : tree->root;
+    return (uint64_t)last == parent && (uint64_t)tree->nodes[0].copy.st_ino == inode;
+}
+
+static ward_err_t check_occupant(const ac_storage_guard *g, const ac_home_tree *tree,
+                                 uint64_t occupant)
+{
+    ward_err_t rc = verify_parents(g, tree);
+    if (rc)
+        return rc;
+    int fd = stage_parent(g, tree);
+    if (!occupant)
+        return absent(fd, destination, NULL, AC_STAGE_UNCLASSIFIED);
+    struct stat st;
+    if (fstatat(fd, destination, &st, AT_SYMLINK_NOFOLLOW))
+        return io_failure();
+    if (st.st_dev != tree->device || (uint64_t)st.st_ino != occupant || st.st_ino == tree->root)
+        return WARD_CONCURRENT_MOD;
+    for (size_t i = 0; i < tree->held; ++i)
+        if (st.st_ino == tree->chain[i].pinned.st_ino)
+            return WARD_CONCURRENT_MOD;
+    for (size_t i = 0; i <= tree->count; ++i)
+        if (st.st_ino == tree->nodes[i].copy.st_ino)
+            return WARD_CONCURRENT_MOD;
+    return WARD_OK;
+}
+
+ward_err_t ac_home_stage_quarantined(const ac_storage_guard *g, const ac_home_stage_plan *plan,
+                                     const ac_home_stage_result *expected, uint64_t parent,
+                                     uint64_t inode, uint64_t occupant)
+{
+    ward_err_t rc = check_plan(plan, expected);
+    if (rc)
+        return rc;
+    if (!ac_home_stage_bound(expected, parent, inode))
+        return WARD_CONCURRENT_MOD;
+    ac_home_tree *tree = expected->evidence;
+    rc = check_occupant(g, tree, occupant);
+    if (!rc)
+        rc = inspect(tree, 0, stage_parent(g, tree), 0, CHECK_STAGE, NULL);
+    return rc ? rc : check_occupant(g, tree, occupant);
+}
+
 ward_err_t ac_home_stage_verify_nodes(const ac_storage_guard *g, const ac_home_stage_plan *plan,
                                       const ac_home_stage_result *expected, uint64_t parent,
                                       uint64_t inode, ac_tree_image image)
@@ -477,8 +525,7 @@ ward_err_t ac_home_stage_verify_nodes(const ac_storage_guard *g, const ac_home_s
     if (rc)
         return rc;
     ac_home_tree *tree = expected->evidence;
-    ino_t last = tree->held ? tree->chain[tree->held - 1].pinned.st_ino : tree->root;
-    if ((uint64_t)last != parent || (uint64_t)tree->nodes[0].copy.st_ino != inode)
+    if (!ac_home_stage_bound(expected, parent, inode))
         return WARD_CONCURRENT_MOD;
     return image == AC_TREE_STAGED ? recheck(g, tree, NULL) : after_move(g, tree, image);
 }

@@ -103,6 +103,20 @@ static int group_members(const acct_view *v, ac_migration_input in, acct_config 
     in.tables[AC_SHADOW] = S(RECORDS "\na:!:::::::\nb:!:::::::\nc:!:::::::\nd:!:::::::");
     WARD_CHECK(!observed_members(v, in));
 
+    /* A split group must retain its name. Distinct names sharing a number
+     * are ambiguous even if both companion lists match their group rows. */
+    in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:a\nother:x:2:b");
+    in.tables[AC_GSHADOW] = S("root:!::\nteam:!:d:a\nother:!:d:b");
+    for (int split = 0; split <= 1; ++split) {
+        in.split = split;
+        WARD_CHECK(acct_preflight(v, &in, 1, &r) == ACCT_FORMAT && r.blocked &&
+                   r.issues.count == 1 && !r.issues.truncated);
+        const ac_issue *issue = &r.issues.items[0];
+        WARD_CHECK(issue->error == AC_DUPLICATE && issue->table == AC_GROUP && issue->line == 3 &&
+                   issue->field == 3);
+        WARD_CHECK(acct_preflight(v, &in, 0, &r) == ACCT_LIMIT && empty(&r));
+    }
+    in.split = 0;
     /* The member set is independent of both ordering and the admin field. */
     in.tables[AC_GROUP] = S("root:x:0:\nteam:x:2:a,b");
     in.tables[AC_GSHADOW] = S("root:!::\nteam:!:d:b,a");

@@ -86,6 +86,8 @@ ac_home_io ac_home_check_sample(const ac_home_sample *s, const ac_home_grant *g)
 {
     if (!s || !g || g->access.use != AC_HOME_FINISH || !authorized(s, g))
         return AC_HOME_REVOKED;
+    if (s->hold != s->task.job.ticket || !same_job(&s->task.job, &s->current.job))
+        return AC_HOME_REPLACED;
     if (image_matches(s, 0, 0))
         return AC_HOME_IO_OK;
     if (s->task.phase != AC_HOME_IN_FLIGHT && s->task.phase != AC_HOME_DONE)
@@ -122,10 +124,10 @@ static ac_home_rc decide(const ac_home_sample *s, ac_home_task *next, ac_home_re
     if (s->receipt.epoch != j->epoch + (uint64_t)install)
         return AC_HOME_CHANGED;
     ac_home_action act = install ? AC_HOME_INSTALL : AC_HOME_DISCARD_EMPTY;
-    out->account = decision;
-    out->attempt = t->attempt;
     if (s->hold != j->ticket || !same_job(j, &s->current.job))
         return AC_HOME_CHANGED;
+    out->account = decision;
+    out->attempt = t->attempt;
     if (!install && j->entries)
         return AC_HOME_REVIEW;
     int applied = 0;
@@ -154,6 +156,10 @@ static ac_home_rc decide(const ac_home_sample *s, ac_home_task *next, ac_home_re
             applied = 1;
             break;
         }
+        /* Failure evidence is for inspection only. Never start another
+         * attempt or save a completion from a reported failure. */
+        if (p->outcome == AC_HOME_FAILED)
+            return AC_HOME_REVIEW;
         if ((p->outcome != AC_HOME_NO_EFFECT && p->outcome != AC_HOME_APPLIED) ||
             !same_attempt(p, t, act) || !p->marker)
             return AC_HOME_CHANGED;
@@ -182,6 +188,65 @@ static ac_home_rc decide(const ac_home_sample *s, ac_home_task *next, ac_home_re
         next->phase = AC_HOME_IN_FLIGHT;
         ++next->attempt;
     }
+    return AC_HOME_OK;
+}
+
+/* OTHER is a foreign occupant, identified without reading or adopting
+ * it. No ownership, creation, seal or content assertion is permitted. */
+static int failed_layout(const ac_home_sample *s)
+{
+    const ac_home_job *j = &s->task.job;
+    const ac_home_node *n = &s->final;
+    if (!node_matches(&s->stage, j, j->staging, 1))
+        return 0;
+    if (n->kind != AC_HOME_OTHER)
+        return node_matches(n, j, j->destination, 0);
+    if (!n->inode || n->inode == j->inode || n->inode == j->parent)
+        return 0;
+    ac_home_node slot = *n;
+    slot.kind = AC_HOME_ABSENT;
+    slot.inode = 0;
+    return node_matches(&slot, j, j->destination, 0);
+}
+
+static ac_home_progress classify(const ac_home_sample *s)
+{
+    const ac_home_task *t = &s->task;
+    if (s->proof.outcome == AC_HOME_FAILED) {
+        if (t->phase == AC_HOME_IN_FLIGHT && t->account == AC_TX_NEW && t->attempt &&
+            !t->completion && s->receipt.outcome == AC_TX_NEW && s->proof.marker &&
+            same_id(s->receipt.id, t->job.operation) && s->receipt.epoch == t->job.epoch + 1 &&
+            same_attempt(&s->proof, t, AC_HOME_INSTALL) && failed_layout(s))
+            return AC_HOME_COMPENSATE;
+        return AC_HOME_UNRESOLVED;
+    }
+    /* Examine the normal transition without publishing it. A valid APPLIED
+     * proof still needs a saved completion before a query may report DONE. */
+    ac_home_task next = {0};
+    ac_home_report report = {.pending = 1};
+    if (decide(s, &next, &report) != AC_HOME_OK)
+        return AC_HOME_UNRESOLVED;
+    return report.pending ? AC_HOME_WAITING : AC_HOME_COMPLETE;
+}
+
+ac_home_rc ac_home_inspection_sample(const ac_home_store *store, ac_tx_id op, ac_home_sample *out,
+                                     ac_home_progress *progress)
+{
+    if (!out || !progress)
+        return AC_HOME_INVALID;
+    *out = (ac_home_sample){0};
+    *progress = AC_HOME_UNRESOLVED;
+    if (!store || !store->lookup || !store->read || !op.domain || !op.number)
+        return AC_HOME_INVALID;
+    ac_home_grant grant = {0};
+    ac_home_sample s = {0};
+    if (store->lookup(store->ctx, op, &grant) != AC_HOME_IO_OK ||
+        grant.access.use != AC_HOME_INSPECT || !valid_job(&grant.access.job, op) ||
+        store->read(store->ctx, op, &s) != AC_HOME_IO_OK || !authorized(&s, &grant) ||
+        !same_job(&s.task.job, &s.current.job) || s.hold != s.task.job.ticket)
+        return AC_HOME_UNKNOWN;
+    *out = s;
+    *progress = classify(&s);
     return AC_HOME_OK;
 }
 

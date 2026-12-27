@@ -239,6 +239,9 @@ static int groups(void)
     DO(EDIT(AC_GROUP_ADMINS, "edit", .value = S("beta")));
     DO(EDIT(AC_USER_PRIMARY, "alpha", .id = 44));
     DO(EDIT(AC_GROUP_ID, "edit", .id = 49));
+    DO(EDIT(AC_GROUP_NAME, "edit", .value = S("edit")));
+    DENY(EDIT(AC_GROUP_NAME, "root", .value = S("root")), AC_ID_PROTECTED);
+    DENY(EDIT(AC_GROUP_NAME, "missing", .value = S("missing")), AC_ID_MISSING);
     WARD_CHECK(has(AC_PASSWD, S("root:x:0:0::/:/bin/sh\nalpha:x:7:49:::\nbeta:x:9:8:Beta::\n")));
     WARD_CHECK(has(AC_GROUP, S("root:x:0:\nusers:x:8:alpha,beta\nedit:x:49:alpha,beta\n")));
     WARD_CHECK(has(AC_GSHADOW, S("users:!:alpha:beta,alpha\nroot:!::\nedit:!:beta:alpha,beta\n")));
@@ -280,6 +283,7 @@ static int boundaries(void)
         tables[0], tables[1], S("root:x:0:\nusers:x:8:alpha\nusers:x:8:beta"), {0}};
     WARD_CHECK(ac_image_import(&book, realm, source, 0, 1, &scratch) == AC_ID_OK);
     DENY(EDIT(AC_GROUP_REMOVE_MEMBER, "users", .value = S("alpha")), AC_ID_CONFLICT);
+    DENY(EDIT(AC_GROUP_NAME, "users", .value = S("users")), AC_ID_DUPLICATE);
     DENY(EDIT(AC_USER_GROUPS, "alpha", .value = S("users")), AC_ID_CONFLICT);
     DENY(EDIT(AC_GROUP_ADMINS, "users", .value = S("alpha")), AC_ID_INVALID);
     DENY(EDIT(AC_GROUP_MEMBERS, "users", .value = S("alpha")), AC_ID_CONFLICT);

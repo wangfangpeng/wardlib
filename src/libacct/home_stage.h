@@ -69,6 +69,14 @@ typedef enum { AC_TREE_STAGED, AC_TREE_INSTALLED, AC_TREE_ABSENT } ac_tree_image
 ward_err_t ac_home_stage_verify_nodes(const ac_storage_guard *guard, const ac_home_stage_plan *plan,
                                       const ac_home_stage_result *expected, uint64_t parent,
                                       uint64_t inode, ac_tree_image image);
+/* Bind a receipt to the frozen pair without drawing any conclusion about
+ * the current names. Only the subsequent physical check proves the image. */
+int ac_home_stage_bound(const ac_home_stage_result *expected, uint64_t parent, uint64_t inode);
+/* Read-only AH-06 check. A nonzero occupant is a foreign destination inode.
+ * No acceptance of such an occupant on preparation, dispatch or retry. */
+ward_err_t ac_home_stage_quarantined(const ac_storage_guard *guard, const ac_home_stage_plan *plan,
+                                     const ac_home_stage_result *expected, uint64_t parent,
+                                     uint64_t inode, uint64_t occupant);
 /* Releases the pinned descriptors and private snapshot. Never deletes files. */
 void ac_home_stage_drop(ac_home_stage_result *result);
 

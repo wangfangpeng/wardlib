@@ -48,8 +48,15 @@ typedef struct {
 
 typedef enum { AC_HOME_NONE, AC_HOME_INSTALL, AC_HOME_DISCARD_EMPTY } ac_home_action;
 /* UNCERTAIN is empty or (in flight only) an exact attempt with marker 0.
- * A definite result must carry a nonzero durable marker. */
-typedef enum { AC_HOME_UNCERTAIN, AC_HOME_NO_EFFECT, AC_HOME_APPLIED } ac_home_delivery;
+ * A definite result must carry a nonzero durable marker. FAILED is a
+ * confirmed install failure requiring compensation, never retry permission.
+ * The trusted executor seals exactly one final result per attempt. */
+typedef enum {
+    AC_HOME_UNCERTAIN,
+    AC_HOME_NO_EFFECT,
+    AC_HOME_APPLIED,
+    AC_HOME_FAILED
+} ac_home_delivery;
 typedef struct {
     ac_home_delivery outcome;
     ac_home_action action;
@@ -97,8 +104,20 @@ typedef struct {
 /* For the private staging adapter, after a successful grant lookup only.
  * Reject stale authority before checking independent journal or tree state.
  * Match a complete initial or post-action layout. This does not authenticate
- * the external result or advance the task. Only decide() interprets proof. */
+ * the external result or advance the task. */
 ac_home_io ac_home_check_sample(const ac_home_sample *s, const ac_home_grant *g);
+
+/* Read-only query path. Validation of the external receipt, the local
+ * journal and the physical image are separate requirements. The returned
+ * projection is internal and is not an account decision or an exit status. */
+typedef enum {
+    AC_HOME_UNRESOLVED,
+    AC_HOME_WAITING,
+    AC_HOME_COMPLETE,
+    AC_HOME_COMPENSATE
+} ac_home_progress;
+ac_home_rc ac_home_inspection_sample(const ac_home_store *store, ac_tx_id op,
+                                     ac_home_sample *sample, ac_home_progress *progress);
 
 /* Only the trusted HOST monitor supplies this store. The operation ID is
  * the only request input. No side effects outside the supplied memory.

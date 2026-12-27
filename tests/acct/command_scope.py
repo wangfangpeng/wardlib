@@ -76,7 +76,10 @@ def parse_options(cmd, header, batch, defaults, usage):
     keys = [field.strip() for field in fields.split(",")]
     check(keys[-1] == "OPTIONS" and len(keys) == len(set(keys)), "key enum")
     required(cmd, "if (k < LIST)", "if (k == OPTIONS) return ACCT_UNSUPPORTED;",
-             "if (p->opts[k].present && k != MAKE_HOME && k != SKEL) return ACCT_FORMAT;",
+             "if (p->opts[k].present && k != MAKE_HOME && k != SKEL && k != GROUP_APPEND) return ACCT_FORMAT;",
+             'return cmd == AC_TOOL_GROUPMOD && equals(flag, "-aU");',
+             'if (append_users(cmd, flag)) return 1;',
+             'if (append_users(p->cmd, token)) { p->opts[GROUP_APPEND].present = 1; token = (ac_span){"-U", 2}; }',
              "if (p->planning && p->cmd == AC_TOOL_USERADD && k == OPTIONS)",
              """equals(spelling, "create-home") : token.data[1] == 'm') k = MAKE_HOME;""",
              """equals(spelling, "skel") : token.data[1] == 'k') k = SKEL;""",
@@ -305,6 +308,82 @@ def check_group_paths(rows):
     check(len(inventory) == 6 and len(aliases) == 12, "missing group directory aliases")
 
 
+def group_numeric_vectors(data):
+    """Reconstruct the guest evidence without treating an operand as a GID."""
+    reader = csv.DictReader(data.decode("ascii").splitlines(), delimiter="\t", strict=True)
+    columns = ("sample preset command operand exact_name_gid gid42_name gid34_name exit "
+               "changed_files group_before_rows group_after_rows gshadow_before_rows "
+               "gshadow_after_rows group_backup_sha256 gshadow_backup_sha256 stdout_bytes "
+               "stderr_bytes stderr_sha256 stderr_note")
+    check(reader.fieldnames == columns.split(), "numeric group capture columns")
+    rows = list(reader)
+    check(len(rows) == 20, "numeric group capture count")
+    fixtures = {"none": (), "gid": ("decimal",), "name": ("42",),
+                "both": ("decimal", "42"), "padded": ("042",),
+                "aliases": ("decimal", "octal", "42"), "all": ("decimal", "octal", "42", "042")}
+    gids = {"decimal": "42", "octal": "34", "42": "1004", "042": "1005"}
+    members = {"decimal": "cara", "octal": "alice", "42": "alice", "042": "alice,cara"}
+    # The TSV omits these invariant rows. Each backup covers the entire original table.
+    prefixes = {"group": "root:x:0:\nbase:x:1000:\naux:x:1002:alice\n",
+                "gshadow": "root:!::\nbase:!::\naux:!:dan:alice\n"}
+    lines = []
+    for i, r in enumerate(rows, 1):
+        case = f"n{i:02}"
+        check(None not in r and all(r.values()) and r["sample"] == case and
+              r["preset"] in fixtures, f"numeric group fixture {case}")
+        names = fixtures[r["preset"]]
+        operand = r["operand"]
+        tool = "groupmod" if i <= 9 else "groupdel" if i <= 15 else "groupadd"
+        args = [tool, "-a", "-U", "bob", operand] if tool == "groupmod" else [tool, operand]
+        check(operand in ("42", "042") and r["command"] == "./tools/" + " ".join(args),
+              f"numeric group command {case}")
+        check(r["exact_name_gid"] == (gids[operand] if operand in names else "-") and
+              r["gid42_name"] == ("decimal" if "decimal" in names else "-") and
+              r["gid34_name"] == ("octal" if "octal" in names else "-"),
+              f"numeric group name and GID bindings {case}")
+        if tool == "groupadd":
+            code, note = "3", f"groupadd: '{operand}' is not a valid group name"
+        elif operand not in names:
+            code, note = "6", f"{tool}: group '{operand}' does not exist"
+        else:
+            code, note = "0", "-"
+        error = (note + "\n").encode("ascii") if code != "0" else b""
+        check(r["exit"] == code and r["stdout_bytes"] == "0" and r["stderr_note"] == note and
+              r["stderr_bytes"] == str(len(error)) and
+              r["stderr_sha256"] == (hashlib.sha256(error).hexdigest() if error else "-"),
+              f"numeric group diagnostics {case}")
+        changed = [".pwd.lock"] if code == "0" else []
+        for table, prefix in prefixes.items():
+            before = {name: (f"{name}:x:{gids[name]}:" if table == "group" else f"{name}:!:dan:")
+                      + members[name] for name in names}
+            after = dict(before)
+            if code == "0" and tool == "groupdel":
+                del after[operand]
+            elif code == "0" and table == "group":
+                # In these captures groupmod -a -U did not update gshadow.
+                after[operand] += ",bob"
+            backup = "-"
+            if before != after:
+                changed.extend((table, table + "-"))
+                original = prefix + "".join(line + "\n" for line in before.values())
+                backup = hashlib.sha256(original.encode("ascii")).hexdigest()
+            check(r[table + "_before_rows"] == (";".join(before.values()) or "-") and
+                  r[table + "_after_rows"] == (";".join(after.values()) or "-") and
+                  r[table + "_backup_sha256"] == backup, f"numeric group {table} {case}")
+        check(r["changed_files"] == (",".join(changed) or "-"), f"numeric group effects {case}")
+        fields = [json.dumps(case), r["preset"].upper(), code, *map(json.dumps, args)]
+        lines.append("NUMERIC(" + ", ".join(fields) + ")\n")
+    return "".join(lines).encode("ascii")
+
+
+def check_group_numeric():
+    data = Path(__file__).with_name("group_numeric.tsv").read_bytes()
+    digest = "832af1f22b1732dbf4f1d07f1b47bddfcc3c11418213a3be578a84a3f895e575"
+    check(hashlib.sha256(data).hexdigest() == digest, "review numeric group captures")
+    vectors = Path(__file__).with_name("group_numeric_vectors.inc").read_bytes()
+    check(vectors == group_numeric_vectors(data), "review numeric group invocation vectors")
+
+
 def check_home_observations(rows):
     """The capture is an upstream baseline. It never grants HOST option coverage."""
     forms = {r["case_id"]: r["form"] for r in rows}
@@ -479,6 +558,173 @@ def table(rows):
     return "\n".join(lines)
 
 
+def group_range_vectors(data):
+    """Bind the frozen groupadd -f observations to argv, without a HOST verdict."""
+    reader = csv.DictReader(data.decode("ascii").splitlines(), delimiter="\t", strict=True)
+    columns = ("sample preset command gid_min gid_max sys_gid_min sys_gid_max requested_gid "
+               "requested_gid_owner name_gid_before exit name_gid_after changed_files "
+               "group_added gshadow_added group_backup_sha256 gshadow_backup_sha256 "
+               "stdout_bytes stderr_bytes stderr_sha256 stderr_note")
+    check(reader.fieldnames == columns.split(), "group range capture columns")
+    rows = list(reader)
+    check(len(rows) == 24, "group range capture count")
+    presets = ["std"] * 9 + ["edge", "edge", "full", "std", "std"] + ["system"] * 9 + ["sysfull"]
+    # Automatic choices in these fixtures, including fallback on an occupied
+    # explicit GID. In w15/18/20, 998 is taken but 999 is still free.
+    allocated = {1: "1003", 2: "1005", 4: "1005", 10: "1006",
+                 13: "999", 15: "997", 18: "997", 20: "997"}
+    existing = {3: "aux", 9: "aux", 11: "edge", 14: "aux", 22: "sysgrp", 23: "aux"}
+    lines = []
+    for i, (r, preset) in enumerate(zip(rows, presets), 1):
+        case = f"w{i:02}"
+        check(None not in r and all(r.values()) and r["sample"] == case and
+              r["preset"] == preset, f"group range fixture {case}")
+        # These columns describe login.defs, before the command's -K override.
+        regular = ("1005", "1005") if preset == "full" else ("1000", "1010")
+        system = {"system": ("995", "999"), "sysfull": ("998", "998")}.get(preset, ("-", "-"))
+        check((r["gid_min"], r["gid_max"]) == regular and
+              (r["sys_gid_min"], r["sys_gid_max"]) == system, f"group range limits {case}")
+        args = ["groupadd", "-f"] if i <= 12 else (
+            ["groupadd", "-f", "-r"] if i <= 14 else ["groupadd", "-r", "-f"])
+        if 2 <= i <= 11:
+            args.extend(("-K", "GID_MIN=1005"))
+        gid = r["requested_gid"]
+        if gid != "-":
+            check(re.fullmatch(r"[1-9][0-9]*", gid), f"group range explicit GID {case}")
+            args.extend(("-g", gid))
+        target = existing.get(i, "extra")
+        args.append(target)
+        check(r["command"] == "./tools/" + " ".join(args), f"group range invocation {case}")
+        groups = {"root": "0", "base": "1000", "aux": "1002"}
+        if preset in ("edge", "full"):
+            groups["edge"] = "1005"
+        if preset in ("system", "sysfull"):
+            groups["sysgrp"] = "998"
+        owner = next((name for name, value in groups.items() if value == gid), "-")
+        old = groups.get(target, "-")
+        check(r["requested_gid_owner"] == owner and r["name_gid_before"] == old,
+              f"group range initial binding {case}")
+        full = i in (12, 24)
+        create = not full and old == "-"
+        if create:
+            # Unused explicit GIDs survived even outside the requested interval.
+            check((i in allocated) == (gid == "-" or owner != "-"), f"group range choice {case}")
+            final = allocated.get(i, gid)
+            check(final != "-" and final not in groups.values(), f"group range new GID {case}")
+        else:
+            final = old
+        code = "4" if full else "0"
+        note = "groupadd: Can't get unique GID (no more available GIDs)" if full else "-"
+        error = (note + "\n").encode("ascii") if full else b""
+        check(r["name_gid_after"] == final and r["exit"] == code and r["stdout_bytes"] == "0" and
+              r["stderr_note"] == note and r["stderr_bytes"] == str(len(error)) and
+              r["stderr_sha256"] == (hashlib.sha256(error).hexdigest() if error else "-"),
+              f"group range result {case}")
+        changed = ".pwd.lock,group,group-,gshadow,gshadow-" if create else ".pwd.lock" if full else "-"
+        check(r["changed_files"] == changed and
+              r["group_added"] == (f"extra:x:{final}:" if create else "-") and
+              r["gshadow_added"] == ("extra:!::" if create else "-"), f"group range writes {case}")
+        for table in ("group", "gshadow"):
+            backup = "-"
+            if create:
+                original = "".join(
+                    f"{name}:x:{value}:{'alice' if name == 'aux' else ''}\n" if table == "group"
+                    else f"{name}:!:{'dan:alice' if name == 'aux' else ':'}\n"
+                    for name, value in groups.items())
+                backup = hashlib.sha256(original.encode("ascii")).hexdigest()
+            check(r[table + "_backup_sha256"] == backup, f"group range {table} backup {case}")
+        fields = [json.dumps(case), preset.upper(), code, "0" if final == "-" else final,
+                  *map(json.dumps, args)]
+        lines.append("RANGE(" + ", ".join(fields) + ")\n")
+    return "".join(lines).encode("ascii")
+
+
+def check_group_ranges():
+    data = Path(__file__).with_name("group_ranges.tsv").read_bytes()
+    digest = "6c49e1e123d77ed76ded8edb428b9086dd81306652b3bb11662580e7b0a0600e"
+    check(hashlib.sha256(data).hexdigest() == digest, "review group range captures")
+    vectors = Path(__file__).with_name("group_range_vectors.inc").read_bytes()
+    check(vectors == group_range_vectors(data), "review group range invocation vectors")
+
+
+def group_rename_vectors(data):
+    """Keep the existing source name separate from a requested new spelling."""
+    reader = csv.DictReader(data.decode("ascii").splitlines(), delimiter="\t", strict=True)
+    columns = ("sample preset command source_name requested_name source_gid_before "
+               "requested_gid_before exit changed_files group_before_rows group_after_rows "
+               "gshadow_before_rows gshadow_after_rows group_backup_sha256 gshadow_backup_sha256 "
+               "stdout_bytes stderr_bytes stderr_sha256 stderr_note")
+    check(reader.fieldnames == columns.split(), "group rename capture columns")
+    rows = list(reader)
+    check(len(rows) == 16, "group rename capture count")
+    presets = "none gid name all none name padded all all gid none gid name all none all".split()
+    prefixes = {"group": "root:x:0:\nbase:x:1000:\n", "gshadow": "root:!::\nbase:!::\n"}
+    lines = []
+    for i, (r, preset) in enumerate(zip(rows, presets), 1):
+        case = f"v{i:02}"
+        check(None not in r and all(r.values()) and r["sample"] == case and
+              r["preset"] == preset, f"group rename fixture {case}")
+        old, new = r["source_name"], r["requested_name"]
+        if 11 <= i <= 15:
+            check(old == "-" and new in ("42", "042"), f"numeric creation target {case}")
+            args = ["groupadd", *(["-g", "1009"] if i == 15 else ["-f"]), new]
+            code, note = "3", f"groupadd: '{new}' is not a valid group name"
+        else:
+            check(old in ("aux", "42", "042") and new in ("42", "042", "43", "renamed"),
+                  f"group rename operands {case}")
+            flags = {5: ["--new-name=" + new], 9: ["--new-name", new],
+                     16: ["-aU", "bob", "-n", new]}.get(i, ["-n", new])
+            args = ["groupmod", *flags, old]
+            if i == 10:
+                code, note = "6", f"groupmod: group '{old}' does not exist"
+            elif i in (6, 8, 9):
+                code, note = "0", "-"
+            else:
+                code, note = "3", f"groupmod: invalid group name '{new}'"
+        check(r["command"] == "./tools/" + " ".join(args), f"group rename argv {case}")
+        error = (note + "\n").encode("ascii") if code != "0" else b""
+        check(r["exit"] == code and r["stdout_bytes"] == "0" and r["stderr_note"] == note and
+              r["stderr_bytes"] == str(len(error)) and
+              r["stderr_sha256"] == (hashlib.sha256(error).hexdigest() if error else "-"),
+              f"group rename diagnostic {case}")
+        # The TSV preserves order and all rows after root/base. Same-name v06
+        # made a group backup despite leaving both current tables unchanged.
+        group = [line.split(":") for line in r["group_before_rows"].split(";")]
+        gids = {name: gid for name, _, gid, _ in group}
+        check(gids.get(old, "-") == r["source_gid_before"] and
+              gids.get(new, "-") == r["requested_gid_before"] and
+              (old in gids) == (args[0] == "groupmod" and i != 10), f"group rename IDs {case}")
+        changed = [".pwd.lock"] if code == "0" else []
+        for table, prefix in prefixes.items():
+            before = r[table + "_before_rows"].split(";")
+            check([line.partition(":")[0] for line in before] == list(gids),
+                  f"group rename paired rows {case}")
+            after = dict(line.split(":", 1) for line in before)
+            if code == "0" and old != new:
+                check(new not in after, f"group rename destination {case}")
+                after[new] = after.pop(old)
+                changed.append(table)
+            backup = "-"
+            if code == "0" and (old != new or table == "group"):
+                changed.append(table + "-")
+                original = prefix + "\n".join(before) + "\n"
+                backup = hashlib.sha256(original.encode("ascii")).hexdigest()
+            check(r[table + "_after_rows"] == ";".join(k + ":" + v for k, v in after.items()) and
+                  r[table + "_backup_sha256"] == backup, f"group rename {table} {case}")
+        check(r["changed_files"] == (",".join(changed) or "-"), f"group rename effects {case}")
+        fields = [json.dumps(case), preset.upper(), code, *map(json.dumps, args)]
+        lines.append("RENAME(" + ", ".join(fields) + ")\n")
+    return "".join(lines).encode("ascii")
+
+
+def check_group_rename():
+    data = Path(__file__).with_name("group_rename.tsv").read_bytes()
+    digest = "8408c80501e693768fd04454a55de0b92d6a619d6abb99ec48a95b038b358ff4"
+    check(hashlib.sha256(data).hexdigest() == digest, "review group rename captures")
+    vectors = Path(__file__).with_name("group_rename_vectors.inc").read_bytes()
+    check(vectors == group_rename_vectors(data), "review group rename invocation vectors")
+
+
 def audit(check_review=True):
     cmd = source("command.c")
     rows = catalog()
@@ -486,6 +732,9 @@ def audit(check_review=True):
                                  source("user_defaults.c"), source("usage.c")))
     check_rejections(rows)
     check_group_paths(rows)
+    check_group_numeric()
+    check_group_rename()
+    check_group_ranges()
     check_home_observations(rows)
     check_home_overrides()
     check_home_parents()

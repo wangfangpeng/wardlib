@@ -142,9 +142,9 @@ GROUP("m16", EMPTY, 0, OK, 1000, 1002, 0, "cb", "", "", "", "LG",
       "groupmod", "-a", "-U", "cara,bob", "aux")
 GROUP("m17", STD, 0, OK, 1000, 1002, 0, "a", "a", "", "", "LG",
       "groupmod", "-a", "-U", "alice", "aux")
-GROUP("m18", STD, 0, FORMAT, 1000, 1002, 0, "ab", "a", "", "", "LG",
+GROUP("m18", STD, 0, OK, 1000, 1002, 0, "ab", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob", "-a", "aux")
-GROUP("m19", STD, 6, FORMAT, 1000, 1002, 0, "a", "a", "", "", "",
+GROUP("m19", STD, 6, NOT_FOUND, 1000, 1002, 0, "a", "a", "", "", "",
       "groupmod", "-a", "-U", "bob", "42")
 GROUP("m20", STD, 0, FORMAT, 1000, 1002, 0, "abc", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob,,cara", "aux")
@@ -156,7 +156,7 @@ GROUP("m23", STD, 0, OK, 1000, 1002, 0, "abc", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob,cara", "aux")
 GROUP("m24", STD, 0, FORMAT, 1000, 1002, 0, "ac", "a", "", "", "LG",
       "groupmod", "-a", "-U", "bob", "-U", "cara", "aux")
-GROUP("m25", STD, 0, UNSUPPORTED, 1000, 1002, 0, "ab", "a", "", "", "LG",
+GROUP("m25", STD, 0, OK, 1000, 1002, 0, "ab", "a", "", "", "LG",
       "groupmod", "-aU", "bob", "aux")
 GROUP("m26", STD, 0, FORMAT, 1000, 1002, 0, "a", "a", "", "", "",
       "groupmod", "-a", "-h")

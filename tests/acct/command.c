@@ -373,19 +373,46 @@ static int append_members(void)
         WARD_CHECK(same(r.changes[i].name, S("g")));
     WARD_CHECK(!PARSE(S("groupmod"), S("-U"), S(""), S("g")) && r.count == 1 &&
                r.changes[0].kind == AC_GROUP_MEMBERS && !r.changes[0].value.size);
-    /* A number after -a is neither a GID argument nor a supported target. */
+    /* -a takes no argument. A sole numeric operand names an existing group. */
     REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("-a42"), S("-Uc"), S("g"));
     REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("--append=42"), S("--users=c"), S("g"));
     REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("--append="), S("-Uc"), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("42"), S("-U"), S("c"), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("--append"), S("42"), S("--users=c"), S("g"));
-    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("42"), S("-Uc"));
-    REJECT(ACCT_FORMAT, S("groupmod"), S("--users=c"), S("--append"), S("0042"));
+    WARD_CHECK(!PARSE(S("groupmod"), S("-a"), S("42"), S("-Uc")) && same(r.target, S("42")) &&
+               same(r.changes[0].name, S("42")));
+    WARD_CHECK(!PARSE(S("groupmod"), S("--users=c"), S("--append"), S("0042")) &&
+               same(r.target, S("0042")) && same(r.changes[0].name, S("0042")));
+    REJECT(ACCT_FORMAT, S("groupadd"), S("-g42"), S("42"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-n42"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("--new-name=042"), S("42"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-n"), S("42"), S("042"));
+    WARD_CHECK(!PARSE(S("groupmod"), S("--new-name=042"), S("042")));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc"), S(""));
+    REJECT(ACCT_FORMAT, S("groupadd"), S("-g42"), S("000000000000000000000000042"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("--append"), S("-U"), S(""), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("--users="), S("-a"), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("g"), S("-U"));
-    REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc"), S("--append"), S("g"));
+    WARD_CHECK(!PARSE(S("groupmod"), S("-a"), S("-Uc"), S("--append"), S("g")) && r.count == 1 &&
+               r.changes[0].kind == AC_GROUP_APPEND_MEMBERS);
+    WARD_CHECK(!PARSE(S("groupmod"), S("--append"), S("-aU"), S("c,b"), S("g")) && r.count == 1 &&
+               r.changes[0].kind == AC_GROUP_APPEND_MEMBERS && same(r.changes[0].value, S("c,b")));
+    WARD_CHECK(ac_cmd_takes_next(S("groupmod"), S("-aU")));
+    WARD_CHECK(!ac_cmd_takes_next(S("groupadd"), S("-aU")));
+    WARD_CHECK(!ac_cmd_takes_next(S("usermod"), S("-aU")));
+    WARD_CHECK(!ac_cmd_takes_next(S("groupmod"), S("-aUabc")));
+    WARD_CHECK(!PARSE(S("groupmod"), S("-aU"), S("c"), S("-a"), S("g")) && r.count == 1 &&
+               r.changes[0].kind == AC_GROUP_APPEND_MEMBERS && same(r.changes[0].value, S("c")));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-aU"), S("a"), S("-aU"), S("b"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-aU"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-aU"), S(""), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-aU"), S("a"), S("-Ub"), S("g"));
+    REJECT(ACCT_FORMAT, S("groupmod"), S("-Ub"), S("-aU"), S("a"), S("g"));
+    REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("-aUabc"), S("g"));
+    REJECT(ACCT_UNSUPPORTED, S("groupmod"), S("--append="), S("-aU"), S("b"), S("g"));
+    REJECT(ACCT_UNSUPPORTED, S("groupadd"), S("-aU"), S("a"), S("g"));
+    REJECT(ACCT_UNSUPPORTED, S("usermod"), S("-aU"), S("a"), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("-Uc"), S("-a"), S("--users=b"), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc,b,c"), S("g"));
     REJECT(ACCT_FORMAT, S("groupmod"), S("-a"), S("-Uc,,b"), S("g"));
