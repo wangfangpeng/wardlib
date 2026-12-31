@@ -3,6 +3,7 @@
 
 /* Trusted execution boundary, never the public or installed account ABI. */
 #include <ward/acct.h>
+#include "api_force.h"
 #include "image.h"
 #include "failure.h"
 
@@ -24,13 +25,14 @@ typedef enum {
 #define AC_API_LEGACY (AC_API_ALL | AC_API_HOME)
 #define AC_API_V2 (AC_API_LEGACY | AC_API_DEFAULTS)
 #define AC_API_RESET_ALL AC_API_BIT(AC_API_ADMIN_END + 4)
+#define AC_API_SYSTEM_FORCE AC_API_BIT(AC_API_ADMIN_END + 5)
 #define AC_API_MOVE AC_API_BIT(AC_API_ADMIN_END + 2)
 #define AC_API_REMOVE AC_API_BIT(AC_API_ADMIN_END + 3)
 #define AC_API_DIRECTORIES (AC_API_HOME | AC_API_MOVE | AC_API_REMOVE)
 #define AC_API_COMMANDS (AC_API_V2 | AC_API_MOVE | AC_API_REMOVE)
 static inline int ac_api_allowed_valid(uint64_t mask)
 {
-    if (mask == AC_API_RESET_ALL)
+    if (mask == AC_API_RESET_ALL || mask == AC_API_SYSTEM_FORCE)
         return 1;
     if (mask & ~(AC_API_COMMANDS | AC_API_IMPORT))
         return 0;
@@ -96,6 +98,7 @@ struct acct_config {
     ac_fail_policy failure_policy;
     /* Borrowed through close, if supplied by the workspace monitor. */
     const struct ac_api_fail_settings *failure_settings;
+    ac_force_policy system_force; /* zero-initialized disables this authority */
     acct_rc (*clock)(void *context, ac_fail_time *out);
     acct_rc (*compare)(void *context, ac_scheme scheme, ac_span encoded, acct_secret_span input,
                        acct_verdict *out);
@@ -118,6 +121,11 @@ struct acct_intent {
     const ac_change *changes;
     size_t count;
 };
+int ac_api_force_allowed(const acct_domain *d, const acct_actor *a);
+acct_rc ac_api_force_check(const acct_view *v, const acct_intent *in, uint64_t requested);
+acct_rc ac_api_force_noop(const acct_view *v);
+acct_rc ac_api_force_prepare(acct_domain *d, const acct_actor *a, const acct_view *v,
+                             const acct_intent *in, uint64_t requested, acct_plan **out);
 
 struct acct_failure {
     acct_id id;

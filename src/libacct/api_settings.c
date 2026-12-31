@@ -20,7 +20,7 @@ acct_rc ac_api_settings_read(const acct_view *v, ac_api_settings *out)
     if (rc)
         return rc;
     if (!v->sources || !v->image || v->who.role != ACCT_ADMIN ||
-        !(v->who.allowed & AC_API_COMMANDS))
+        !(v->who.allowed & (AC_API_COMMANDS | AC_API_SYSTEM_FORCE)))
         return ACCT_DENIED;
     const ad_sources *s = v->sources;
     ac_api_store *store = v->domain->store;
@@ -32,12 +32,14 @@ acct_rc ac_api_settings_read(const acct_view *v, ac_api_settings *out)
         (store->active.ids.version.epoch != v->summary.epoch || !ad_sources_current(store->dir, s)))
         rc = ACCT_CONFLICT;
     rc = ad_leave(store, rc);
-    if (!rc)
-        *out = (ac_api_settings){.login = span(&s->login),
-                                 .user = span(&s->user),
-                                 .has_login = !!s->login.inode,
-                                 .has_user = !!s->user.inode,
-                                 .generation = s->generation};
+    if (!rc) {
+        *out = (ac_api_settings){
+            .login = span(&s->login), .has_login = !!s->login.inode, .generation = s->generation};
+        if (v->who.allowed != AC_API_SYSTEM_FORCE) {
+            out->user = span(&s->user);
+            out->has_user = !!s->user.inode;
+        }
+    }
     return rc;
 }
 

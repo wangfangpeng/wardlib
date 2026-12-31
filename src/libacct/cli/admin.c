@@ -1,15 +1,83 @@
 #include "admin.h"
 #include "api_disk.h"
+#include "api_state.h"
 #include "settings.h"
 #include "ward_io.h"
 #include <stdio.h>
 #include <string.h>
 
 #if !ACCT_CORE
-/* File operands name a single, predefined pair in the private workspace.
- * No argv filename is opened. Sort and repair never enter this path. */
-static int candidate(acct_domain *d, const acct_actor *a, int users, char *const *args, size_t n)
+/* The verifier can identify a missing counterpart by a line in the other
+ * table. Name that table's actual source, never any field from the row. */
+static int failed(ac_issue issue, int candidate, int users)
 {
+    static const char *const names[] = {"passwd", "shadow", "group", "gshadow"};
+    static const char *const errors[] = {[AC_ARGUMENT] = "Invalid input",
+                                         [AC_LIMIT] = "Limit exceeded",
+                                         [AC_EMPTY] = "Empty input",
+                                         [AC_SEPARATOR] = "Invalid separator",
+                                         [AC_COLUMNS] = "Wrong field count",
+                                         [AC_NAME] = "Invalid name",
+                                         [AC_NUMBER] = "Invalid number",
+                                         [AC_LIST] = "Invalid list or layout",
+                                         [AC_DUPLICATE] = "Duplicate entry",
+                                         [AC_ROOT] = "Invalid root record",
+                                         [AC_REFERENCE] = "Unresolved reference",
+                                         [AC_DISABLED] = "Table disabled",
+                                         [AC_MEMBER_MISMATCH] = "Membership mismatch"};
+    if ((unsigned)issue.table >= AC_TABLES || !issue.error ||
+        (unsigned)issue.error >= sizeof(errors) / sizeof(*errors) || !errors[issue.error]) {
+        fputs(candidate ? "Candidate check unavailable.\n" : "Workspace check unavailable.\n",
+              stderr);
+        return CLI_CHECK_UNAVAILABLE;
+    }
+    int paired = (issue.table == AC_PASSWD || issue.table == AC_SHADOW) == users;
+    const char *heading = !candidate ? "Workspace table"
+                          : paired   ? "Candidate table"
+                                     : "Candidate reference to workspace table";
+    fprintf(stderr, "%s %s, line ", heading, names[issue.table]);
+    if (issue.line)
+        fprintf(stderr, "%zu", issue.line);
+    else
+        fputs("unknown", stderr);
+    fputs(", field ", stderr);
+    if (issue.field)
+        fprintf(stderr, "%zu", issue.field);
+    else
+        fputs("unknown", stderr);
+    fprintf(stderr, ". %s.\n", errors[issue.error]);
+    return CLI_CHECK_INVALID;
+}
+
+static int check(acct_domain *d, const acct_actor *a, int users, int candidate, int quiet)
+{
+    acct_view *v = NULL;
+    ac_issue issue = {0};
+    acct_rc rc = acct_snapshot(d, a, &(acct_query){0}, &v);
+    if (!rc && candidate) {
+        rc = ad_candidate(v, users, &issue);
+    } else if (!rc) {
+        acct_issues first = {0};
+        rc = cli_validate_login(v, quiet) ? ACCT_INVALID : acct_verify(v, &first);
+        if (first.count)
+            issue = (ac_issue){(ac_error)first.code, (ac_kind)first.table, first.line, first.field};
+        if ((rc == ACCT_OK || issue.error) && ac_api_view_epoch(v) != ACCT_OK) {
+            issue = (ac_issue){0};
+            rc = ACCT_CONFLICT;
+        }
+    }
+    acct_view_drop(&v);
+    if (rc || issue.error)
+        return failed(issue, candidate, users);
+    return 0;
+}
+
+/* Only -s enters the existing write path. Implicit checks never read stdin,
+ * issue an operation ID, repair a file or fall back to a different pair. */
+static int inspect(acct_domain *d, const acct_actor *a, int users, char *const *args, size_t n)
+{
+    if (n == 1 && (!strcmp(args[0], "-s") || !strcmp(args[0], "--sort")))
+        return -1;
     size_t pos = 0;
     int readonly = 0, quiet = 0;
     while (pos < n && args[pos][0] == '-') {
@@ -19,33 +87,24 @@ static int candidate(acct_domain *d, const acct_actor *a, int users, char *const
         else if (!strcmp(flag, users ? "-q" : "-S") ||
                  !strcmp(flag, users ? "--quiet" : "--silence-warnings"))
             ++quiet;
+        else if (!strcmp(flag, users ? "-rq" : "-rS") || !strcmp(flag, users ? "-qr" : "-Sr")) {
+            ++readonly;
+            ++quiet;
+        } else if (readonly && !strcmp(flag, "--") && pos == n)
+            break;
         else
-            return -1;
+            return 2;
+        if (readonly > 1 || quiet > 1)
+            return 2;
     }
     if (pos == n)
-        return -1;
-    if (readonly != 1 || quiet > 1 || n - pos != ((users || ACCT_GSHADOW) ? 2u : 1u) ||
+        return check(d, a, users, 0, quiet);
+    /* File operands name a single, predefined pair. No argv filename is opened. */
+    if (!readonly || n - pos != ((users || ACCT_GSHADOW) ? 2u : 1u) ||
         strcmp(args[pos], users ? "candidate/passwd" : "candidate/group") ||
         (n - pos == 2 && strcmp(args[pos + 1], users ? "candidate/shadow" : "candidate/gshadow")))
         return 2;
-    acct_query q = {0};
-    acct_view *v = NULL;
-    ac_issue issue = {0};
-    acct_rc rc = acct_snapshot(d, a, &q, &v);
-    if (!rc)
-        rc = ad_candidate(v, users, &issue);
-    acct_view_drop(&v);
-    if (rc)
-        return 1;
-    if (issue.error) {
-        static const char *const tables[AC_TABLES] = {"passwd", "shadow", "group", "gshadow"};
-        if ((unsigned)issue.table >= AC_TABLES)
-            return 1;
-        fprintf(stderr, "Table %s, line %zu, field %zu, check %u failed.\n", tables[issue.table],
-                issue.line, issue.field, (unsigned)issue.error);
-        return 2;
-    }
-    return 0;
+    return check(d, a, users, 1, quiet);
 }
 #endif
 
@@ -53,7 +112,7 @@ int cli_admin(acct_domain *d, const acct_actor *a, const char *tool, char *const
 {
 #if !ACCT_CORE
     if (!strcmp(tool, "pwck") || !strcmp(tool, "grpck")) {
-        int rc = candidate(d, a, !strcmp(tool, "pwck"), args, n);
+        int rc = inspect(d, a, !strcmp(tool, "pwck"), args, n);
         if (rc >= 0)
             return rc;
     }

@@ -18,13 +18,15 @@ def exercise(bindir, root, core, gshadow):
     def state():
         return {name: (space / name).read_bytes() for t in tables for name in (t, t + "-")}
 
-    def run(tool, *args, code=0):
+    def run(tool, *args, code=0, diagnostic=None):
         nonlocal count
         count += 1
         old = state() if code else None
         p = subprocess.run([bindir / tool, "--workspace", space, *args], cwd=root,
                            input=b"", capture_output=True, timeout=10)
         require(p.returncode == code, f"{tool} case {count} expected {code} got {p.returncode}")
+        if diagnostic is not None:
+            require(p.stderr == diagnostic, f"wrong split diagnostic {count}")
         if code:
             require(p.stderr and not p.stdout and old == state(), f"partial change {count}")
         elif tool != "acct-fsck":
@@ -122,14 +124,18 @@ def exercise(bindir, root, core, gshadow):
         # A newly configured width cannot reinterpret a persisted source.
         template = b"board:x:2030:"
         fragments = [line for line in previous.splitlines(True) if line.startswith(template)]
-        for replacement in (template + b"member0,member2,member3\n" +
-                             template + b"renamed,member5\n",
-                             b"".join(fragments).replace(b"member3", b"member0"),
-                             b"".join(fragments).replace(b":2030:", b":2031:", 1)):
-            marked = previous.replace(b"".join(fragments), replacement)
+        joined = b"".join(fragments)
+        for replacement, expected in (
+            (template + b"member0,member2,member3\n" + template + b"renamed,member5\n",
+             b"line unknown, field 4. Invalid list or layout."),
+            (joined.replace(b"member3", b"member0"), b"line 3, field 4. Duplicate entry."),
+            (joined.replace(b":2030:", b":2031:", 1), b"line 3, field 3. Unresolved reference."),
+        ):
+            marked = previous.replace(joined, replacement)
             require(marked != previous, "unchanged malformed candidate")
             (candidate / "group").write_bytes(marked)
-            run("grpck", "-r", *pair, code=2)
+            run("grpck", "-r", *pair, code=2,
+                diagnostic=b"Candidate table group, " + expected + b"\n")
             require((candidate / "group").read_bytes() == marked, "candidate rewritten")
         (candidate / "group").write_bytes(previous)
     (space / "default").mkdir(mode=0o700)

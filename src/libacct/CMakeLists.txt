@@ -26,7 +26,7 @@ if(APPLE)
     set_source_files_properties("${common}/memory.c" PROPERTIES COMPILE_DEFINITIONS
         "__STDC_WANT_LIB_EXT1__=1;WARD_DEV01_APPLE_HOST=1")
 endif()
-set(engine api.c api_groups.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_managed.c api_home.c api_admin.c sort.c api_import.c api_secret.c
+set(engine api.c api_force.c api_groups.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_managed.c api_home.c api_admin.c sort.c api_import.c api_secret.c
     api_failure.c api_fail_settings.c failure.c api_store.c api_codec.c records.c verify.c identity.c inventory.c image.c
     api_policy.c policy.c "${PROJECT_SOURCE_DIR}/src/wardlib/utf8.c"
     "${common}/memory.c" "${common}/entropy.c" "${common}/random.c")
@@ -59,7 +59,7 @@ function(acct_check test)
     add_test(NAME workspace.${test} COMMAND ${ARGN})
     # Instrumented CLI sweeps launch hundreds of independent processes.
     set(timeout 90)
-    if(test MATCHES "^(commands|matrix|system_ids|maintenance|lifecycle|retention|prefix|candidate|fail_admin|split_groups)$" AND ward_detector)
+    if(test MATCHES "^(commands|matrix|system_ids|maintenance|lifecycle|retention|prefix|candidate|fail_admin|split_groups|read_checks|age_keys|system_force)$" AND ward_detector)
         set(timeout 300)
     endif()
     set_tests_properties(workspace.${test} PROPERTIES TIMEOUT ${timeout} LABELS "acct;workspace")
@@ -67,7 +67,7 @@ endfunction()
 acct_check(abi "${Python3_EXECUTABLE}" -B "${checks}/abi.py" ${abi})
 
 # Only the executor links internal adapters. Those symbols stay out of the ABI.
-add_library(acct_commands OBJECT cli/main.c cli/fail_admin.c cli/interactive.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
+add_library(acct_commands OBJECT cli/main.c cli/system_force.c cli/fail_admin.c cli/interactive.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
     command.c cli/settings.c api_path.c)
 acct_flags(acct_commands)
 target_compile_definitions(acct_commands PRIVATE ACCT_PASSWORD=1)
@@ -82,7 +82,7 @@ if(ENABLE_GSHADOW)
     list(APPEND cli_args --gshadow)
 endif()
 foreach(tool IN LISTS tools)
-    add_executable(acct_tool_${tool} $<TARGET_OBJECTS:acct_commands> ${objects})
+    add_executable(acct_tool_${tool} cli/entry.c $<TARGET_OBJECTS:acct_commands> ${objects})
     set_target_properties(acct_tool_${tool} PROPERTIES OUTPUT_NAME "${tool}")
     acct_flags(acct_tool_${tool})
 endforeach()
@@ -98,12 +98,14 @@ foreach(tool IN ITEMS acct-init acct-fsck acct-events acct-op)
 endforeach()
 acct_check(commands "${Python3_EXECUTABLE}" -B "${checks}/cli.py" ${cli_args})
 if(CLI_PROFILE STREQUAL "standard")
+    acct_check(read_checks "${Python3_EXECUTABLE}" -B "${checks}/read_checks.py" ${cli_args})
     acct_check(candidate "${Python3_EXECUTABLE}" -B "${checks}/candidate.py" ${cli_args})
 endif()
 acct_check(lifecycle "${Python3_EXECUTABLE}" -B "${checks}/lifecycle.py" ${cli_args})
 acct_check(retention "${Python3_EXECUTABLE}" -B "${checks}/retention.py" --bin "${stage}/bin")
 acct_check(split_groups "${Python3_EXECUTABLE}" -B "${checks}/split_groups.py" ${cli_args})
 acct_check(fail_admin "${Python3_EXECUTABLE}" -B "${checks}/fail_admin.py" ${cli_args})
+acct_check(age_keys "${Python3_EXECUTABLE}" -B "${checks}/age_keys.py" --bin "${stage}/bin")
 acct_check(inventory "${Python3_EXECUTABLE}" -B "${checks}/inventory.py" --bin "${stage}/bin")
 acct_check(prefix "${Python3_EXECUTABLE}" -B "${checks}/prefix.py" ${cli_args})
 acct_check(maintenance "${Python3_EXECUTABLE}" -B "${checks}/maintenance.py" ${cli_args})
@@ -119,6 +121,10 @@ add_executable(acct_api_tests "${api_tests}/api.c" "${api_tests}/api_consumer.c"
     "${api_tests}/api_failure.c" "${api_tests}/api_policy.c" ${objects})
 acct_fixture(acct_api_tests)
 acct_check(api acct_api_tests)
+add_executable(acct_system_force "${checks}/system_force.c" $<TARGET_OBJECTS:acct_commands> ${objects})
+acct_fixture(acct_system_force)
+acct_check(system_force "${Python3_EXECUTABLE}" -B "${checks}/isolated.py" $<TARGET_FILE:acct_system_force>)
+
 add_executable(acct_group_pages "${checks}/group_pages.c" ${objects})
 acct_fixture(acct_group_pages)
 acct_check(group_pages acct_group_pages)

@@ -186,6 +186,8 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
         FIELD(r->changes);
         FIELD(r->tables);
         int all = r->scope.mask == AC_API_RESET_ALL;
+        int force = r->scope.mask == AC_API_SYSTEM_FORCE;
+        uint64_t groups = (1u << AC_GROUP) | (s->gshadow ? (1u << AC_GSHADOW) : 0u);
         if (all)
             FIELD(r->failure_basis);
         r->phase = (acct_phase)limited(w, (uint64_t)r->phase, ACCT_NEW);
@@ -199,6 +201,7 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
             r->keep_until < r->scope.until || !ac_api_allowed_valid(r->allowed) ||
             !ac_api_scope_valid(r->scope.mask) || r->changes > (all ? AC_ROWS : AC_API_BATCH) ||
             ((r->tables == AD_FAILURES) != (all && r->phase == ACCT_NEW)) ||
+            (force && r->phase == ACCT_NEW && (r->changes > 2 || r->tables != groups)) ||
             (r->tables > AD_DEFAULTS && r->tables != AD_FAILURES) ||
             ((r->tables == AD_DEFAULTS) !=
              (r->phase == ACCT_NEW && r->scope.mask == AC_API_DEFAULTS)) ||

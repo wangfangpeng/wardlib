@@ -28,7 +28,7 @@ TARGET = "shadow-4.14.3"
 ORIGINAL = "A3-arm64-noPAM-shadowgrp-noSELinux-noNLS"
 SOURCES = {
     "reference": "6b21898acfe7db994f3afed04b3bcff5ff40af172c94ed3699da46dc1a35d182",
-    "host": "db48d3258ea95d58b8e8db941e5677eccea4069f378376f684507f0cda57146e",
+    "host": "acf332232fa88db330301e875b64970b0c715b42c0c1e820c412bd958cd8a7a3",
 }
 BATCHES = {
     "AC-09b": ("groupadd", "groupmod", "groupdel"),

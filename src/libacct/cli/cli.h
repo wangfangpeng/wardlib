@@ -4,6 +4,7 @@
 #include "age_adapter.h"
 #include "image.h"
 #include "user_defaults.h"
+#include "api_force.h"
 
 /* Only this projection crosses from the command grammar into the new executor.
  * No domain, authority, reservation or private command object crosses with it. */
@@ -23,6 +24,7 @@ typedef struct {
     ac_defaults login;
     ac_user_source source;
     ac_user_defaults user;
+    const ac_force_policy *force;
 } cli_config;
 typedef enum {
     CLI_EDIT,
@@ -45,6 +47,8 @@ typedef struct {
     char days[6][20];
     char members[AC_MEMBERS * (AC_ID_NAME_MAX + 1)];
     char home[4096], shell[4096];
+    uint64_t requested_gid;
+    int system_force;
 } cli_request;
 
 int cli_home_path(ac_span value, int skel);

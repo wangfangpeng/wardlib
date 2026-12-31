@@ -1,4 +1,5 @@
 #include "cli.h"
+#include "executor.h"
 #include "admin.h"
 #include "api_home.h"
 #include "interactive.h"
@@ -26,11 +27,11 @@ static const struct {
     {"groupadd", "[-r | [-f] [-K KEY=VALUE]] [-g GID] [-U USERS] GROUP"},
     {"groupmod", "[-g GID] [-n NEW] [-a] [-U USERS] GROUP"},
     {"groupdel", "GROUP"},
-    {"useradd",
-     "[-u UID] [-g GROUP | -U] [-G GROUPS] [-c TEXT] [-b BASE] [-d HOME] [-s SHELL] [-M] [-e DAY] "
-     "[-f DAYS] [-r] [-m [-k /etc/LEAF]] USER | -D [-b BASE] [-e DAY] [-f DAYS] [-g "
-     "GROUP] [-s "
-     "SHELL]"},
+    {"useradd", "[-u UID] [-g GROUP | -U] [-G GROUPS] [-K KEY=VALUE] [-c TEXT] [-b BASE] [-d HOME] "
+                "[-s SHELL] [-M] [-e DAY] "
+                "[-f DAYS] [-r] [-m [-k /etc/LEAF]] USER | -D [-b BASE] [-e DAY] [-f DAYS] [-g "
+                "GROUP] [-s "
+                "SHELL]"},
     {"usermod", "[-u UID] [-g GROUP] [-l NEW] [-a|-r] [-G GROUPS] [-c TEXT] [-d HOME] [-s SHELL] "
                 "[-e DAY] [-f DAYS] "
                 "USER | (-L|-U) USER | -m -d /home/LEAF USER"},
@@ -54,12 +55,14 @@ static const struct {
 #else
     {"gpasswd", "(-a USER | -d USER | -M USERS) GROUP"},
 #endif
-    {"pwck", "-r [-q] [candidate/passwd candidate/shadow] | -s"},
-    {"grpck", "-r [-S] [candidate/group"
+    {"pwck", "[-q] [-r [candidate/passwd candidate/shadow]] | -s\n"
+             "Default check is read-only. No repair. -s sorts the active workspace."},
+    {"grpck", "[-S] [-r [candidate/group"
 #if ACCT_GSHADOW
               " candidate/gshadow"
 #endif
-              "] | -s"},
+              "]] | -s\n"
+              "Default check is read-only. No repair. -s sorts the active workspace."},
 #endif
 };
 
@@ -159,8 +162,8 @@ int cli_uncertain(const acct_id *id)
     return 1;
 }
 
-static int commit(acct_domain *domain, const acct_actor *actor, const cli_request *request,
-                  uint64_t expected, uint64_t generation)
+int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *request,
+               uint64_t expected, uint64_t generation)
 {
     int defaults = request->mode == CLI_EDIT_DEFAULTS;
     acct_scope scope = {.until = actor->expires, .mask = defaults ? AC_API_DEFAULTS : 0};
@@ -179,8 +182,11 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
     }
     if (ward_rand_bytes(&scope.request, sizeof(scope.request)) != WARD_OK || !scope.request)
         return 1;
-    for (size_t i = 0; i < request->count; ++i)
-        scope.mask |= AC_API_BIT(request->changes[i].kind);
+    if (request->system_force)
+        scope.mask = AC_API_SYSTEM_FORCE;
+    else
+        for (size_t i = 0; i < request->count; ++i)
+            scope.mask |= AC_API_BIT(request->changes[i].kind);
 
     acct_query query = {0};
     if (acct_issue_op(domain, actor, &scope, &query.id) != ACCT_OK)
@@ -200,7 +206,10 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
     if (acct_snapshot(domain, actor, &query, &view) == ACCT_OK &&
         acct_status(view, &live) == ACCT_OK && live.epoch == expected &&
         cli_same_settings(view, generation)) {
-        if (defaults)
+        if (request->system_force)
+            prepared =
+                ac_api_force_prepare(domain, actor, view, &intent, request->requested_gid, &plan);
+        else if (defaults)
             prepared = ac_api_defaults_plan(view, request->rendered, &plan);
         else if (request->home_op == CLI_HOME_CREATE)
             prepared = ac_api_prepare_home(domain, actor, view, &intent, request->skel, &plan);
@@ -222,9 +231,13 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
     return 0;
 }
 
-static int execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
-                   char *const *args, size_t n)
+int cli_execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
+                char *const *args, size_t n)
 {
+    if (!domain || !actor || !tool || (!args && n))
+        return 2;
+    if (actor->allowed == AC_API_SYSTEM_FORCE)
+        return !prefix && !strcmp(tool, "groupadd") ? cli_system_force(domain, actor, args, n) : 2;
     int admin = cli_admin(domain, actor, tool, args, n);
     if (admin >= 0)
         return admin;
@@ -275,7 +288,7 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
             code = fwrite(text, 1, request.rendered.size, stdout) != request.rendered.size ||
                    fflush(stdout);
     } else if (!code && (request.mode == CLI_EDIT || request.mode == CLI_EDIT_DEFAULTS))
-        code = commit(domain, actor, &request, summary.epoch, cfg.generation);
+        code = cli_commit(domain, actor, &request, summary.epoch, cfg.generation);
     free(text);
     return code;
 }
@@ -319,7 +332,7 @@ static int prefix_code(const char *tool)
     return 0;
 }
 
-int main(int argc, char **argv)
+int cli_main(int argc, char **argv)
 {
     if (argc < 1 || !argv || !argv[0])
         return report(2);
@@ -363,7 +376,7 @@ int main(int argc, char **argv)
         return report(2);
 #endif
     int accounting = !strcmp(tool, "faillock");
-    if (!password && !accounting && argc == 3)
+    if (!password && !accounting && argc == 3 && strcmp(tool, "pwck") && strcmp(tool, "grpck"))
         return report(2);
     time_t now = time(NULL);
     if (now <= 0)
@@ -418,11 +431,13 @@ int main(int argc, char **argv)
     }
 #endif
     if (!code)
-        code = execute(domain, &actor, tool, prefix, argv + 3, (size_t)argc - 3);
+        code = cli_execute(domain, &actor, tool, prefix, argv + 3, (size_t)argc - 3);
     acct_close(&domain);
     if (code == 3 && !strcmp(tool, "useradd")) {
         fputs("Invalid defaults value.\n", stderr);
         return 3;
     }
+    if (code == CLI_CHECK_UNAVAILABLE || code == CLI_CHECK_INVALID)
+        return code == CLI_CHECK_UNAVAILABLE ? 1 : 2;
     return code ? report(code) : 0;
 }

@@ -53,7 +53,7 @@ typedef struct {
     ac_span target;
     ac_cmd_binding *binding;
     ac_cmd_list *list;
-    int planning, group_usage;
+    int planning, group_usage, workspace;
     option opts[OPTIONS];
 } parsed;
 
@@ -300,7 +300,32 @@ static acct_rc age_value(key k, ac_span raw, ac_cmd_request *r, ac_span *out)
     return rc;
 }
 
-/* Narrow only one ordinary allocation range. No general login.defs input. */
+/* The allow-list is separate from login.defs. A zero is explicit. Only
+ * maximum age supports the same disabled sentinel as chage -M. */
+static acct_rc age_key(ac_cmd_binding *b, ac_span name, ac_span value)
+{
+    static const char *const keys[] = {"PASS_MIN_DAYS", "PASS_MAX_DAYS", "PASS_WARN_AGE"};
+    for (unsigned j = 0; j < 3; ++j) {
+        if (!equals(name, keys[j]))
+            continue;
+        if ((b->age_keys & (1u << j)) || !value.size || (value.size > 1 && value.data[0] == '0'))
+            return ACCT_FORMAT;
+        if (j == 1 && equals(value, "-1"))
+            b->age[j] = -1;
+        else {
+            uint64_t n;
+            acct_rc rc = decimal(value, INT64_MAX, &n);
+            if (rc)
+                return rc;
+            b->age[j] = (int64_t)n;
+        }
+        b->age_keys |= 1u << j;
+        return ACCT_OK;
+    }
+    return ACCT_UNSUPPORTED;
+}
+
+/* The legacy parser only narrows one ordinary allocation range. */
 static acct_rc range_key(parsed *p, ac_span pair)
 {
     if (!p->binding)
@@ -311,14 +336,16 @@ static acct_rc range_key(parsed *p, ac_span pair)
     size_t n = (size_t)(eq - pair.data);
     ac_span name = {pair.data, n};
     int user = p->cmd == AC_TOOL_USERADD;
+    ac_span value = {eq + 1, pair.size - n - 1};
     uint32_t *bound;
     if (equals(name, user ? "UID_MIN" : "GID_MIN"))
         bound = &p->binding->range_min;
     else if (equals(name, user ? "UID_MAX" : "GID_MAX"))
         bound = &p->binding->range_max;
+    else if (user && p->workspace)
+        return age_key(p->binding, name, value);
     else
         return ACCT_UNSUPPORTED;
-    ac_span value = {eq + 1, pair.size - n - 1};
     if (*bound || !value.size || value.data[0] == '0')
         return ACCT_FORMAT;
     uint64_t number;
@@ -622,7 +649,7 @@ static acct_rc edits(const parsed *p, ac_cmd_request *r)
             return ACCT_DENIED;
         p->binding->group_force = 1;
     }
-    if (p->binding && (p->binding->range_min || p->binding->range_max)) {
+    if (p->binding && (p->binding->range_min || p->binding->range_max || p->binding->age_keys)) {
         if (opt[SYSTEM].present ||
             (p->binding->range_max && p->binding->range_min > p->binding->range_max))
             return ACCT_FORMAT;
@@ -785,9 +812,9 @@ acct_rc ac_cmd_parse(const ac_span *argv, size_t argc, ac_cmd_request *out)
     return ac_cmd_parse_bound(argv, argc, out, NULL);
 }
 
-static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *out,
-                             ac_cmd_binding *binding, ac_home_intent *home, ac_cmd_list *list,
-                             ac_group_error *error)
+static acct_rc parse_mode(int workspace, const ac_span *argv, size_t argc, ac_cmd_request *out,
+                          ac_cmd_binding *binding, ac_home_intent *home, ac_cmd_list *list,
+                          ac_group_error *error)
 {
     if (error)
         *error = AC_GERR_NONE;
@@ -803,7 +830,7 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
         return checked;
     if (home && !equals(argv[0], "useradd"))
         return ACCT_UNSUPPORTED;
-    parsed p = {.binding = binding, .list = list, .planning = home != NULL};
+    parsed p = {.binding = binding, .list = list, .planning = home != NULL, .workspace = workspace};
     acct_rc rc = parse_tokens(argv, argc, &p);
     if (rc && p.group_usage && error)
         *error = AC_GERR_USAGE;
@@ -829,6 +856,22 @@ static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *o
                                  .system = binding->system};
     }
     return rc;
+}
+
+static acct_rc parse_request(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                             ac_cmd_binding *binding, ac_home_intent *home, ac_cmd_list *list,
+                             ac_group_error *error)
+{
+    return parse_mode(0, argv, argc, out, binding, home, list, error);
+}
+
+acct_rc ac_cmd_workspace_creation(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                                  ac_cmd_binding *binding, ac_cmd_list *list, ac_home_intent *home)
+{
+    if (!binding || !home)
+        return ACCT_INVALID;
+    *home = (ac_home_intent){0};
+    return parse_mode(1, argv, argc, out, binding, home, list, NULL);
 }
 
 acct_rc ac_cmd_parse_bound(const ac_span *argv, size_t argc, ac_cmd_request *out,

@@ -6,8 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Fixed synthetic ranges only. No platform reservation, system group force
- * permission, implicit home I/O or alternate root is granted here. */
+/* Fixed synthetic ranges only. Neither an argument nor a settings file
+ * grants a system group force permission. */
 _Static_assert(CLI_BATCH == (int)ACCT_BATCH_MAX, "the projection must hold a full batch");
 
 static ac_span text(const char *s)
@@ -109,8 +109,22 @@ static int creation(const cli_config *cfg, const ac_cmd_binding *b, const ac_scr
 {
     ac_kind table = c->kind == AC_USER_CREATE ? AC_PASSWD : AC_GROUP;
     /* AG-05.2. Ordinary force never authorizes a system-group override. */
-    if (b->system && (b->group_force || b->range_min || b->range_max))
+    if (b->system && (b->range_min || b->range_max))
         return 2;
+    if (cfg->force || (b->system && b->group_force)) {
+        if (!cfg->force || table != AC_GROUP || !b->system || !b->group_force)
+            return 2;
+        out->system_force = 1;
+        out->requested_gid = b->next ? UINT64_MAX : c->id;
+        int unchanged;
+        ac_def_rc rc = ac_force_choose(cfg->force, &cfg->login, index, c->name, out->requested_gid,
+                                       &c->id, &unchanged);
+        if (rc)
+            return rc == AC_DEF_CONFLICT || rc == AC_DEF_ARGUMENT ? 2 : 4;
+        if (unchanged)
+            out->mode = CLI_UNCHANGED;
+        return 0;
+    }
     const ac_def_value *pair = bounds(cfg, table, b->system);
     uint64_t lo = b->range_min ? b->range_min : pair[0].value;
     uint64_t hi = b->range_max ? b->range_max : pair[1].value;
@@ -252,9 +266,21 @@ static int user_defaults(const ac_cmd_request *request, const ac_cmd_binding *bi
     if (d->inactive >= 0 && !specified(request, AC_USER_AGE, 7) &&
         add_days(out, 7, (uint64_t)d->inactive))
         return 2;
+    int64_t days[3];
     for (unsigned j = 0; j < 3; ++j)
-        if (add_days(out, 4 + j, cfg->login.values[AC_DEF_PASS_MIN + j].value))
+        days[j] = (binding->age_keys & (1u << j))
+                      ? binding->age[j]
+                      : (int64_t)cfg->login.values[AC_DEF_PASS_MIN + j].value;
+    /* Check the complete pair, independent of argv ordering. */
+    if (days[1] >= 0 && days[0] > days[1])
+        return 2;
+    for (unsigned j = 0; j < 3; ++j) {
+        if (days[j] < 0) {
+            if (append(out, (ac_change){.kind = AC_USER_AGE, .field = 4 + j}))
+                return 2;
+        } else if (add_days(out, 4 + j, (uint64_t)days[j]))
             return 2;
+    }
     return 0;
 }
 
@@ -444,8 +470,7 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
     ac_group_error error;
     if (!strcmp(tool, "useradd")) {
         ac_home_intent home;
-        if (ac_cmd_parse_creation(argv, n + 1, &request, &binding, &list) ||
-            ac_cmd_home_options(argv, n + 1, &home))
+        if (ac_cmd_workspace_creation(argv, n + 1, &request, &binding, &list, &home))
             return 2;
         if (!cfg)
             return 2;

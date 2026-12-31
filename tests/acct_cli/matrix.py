@@ -57,10 +57,10 @@ SUPPORTED = {
     "groupadd": [0, 1, 2, 4, 10], "groupdel": [0], "gpasswd": [1, 2, 7, 8],
     "useradd": [0, 2, 3, 4, 6, 7, 9, 10, 13, 16, 17, 23, 24, 25],
     "userdel": [0], "usermod": [1, 3, 4, 5, 6, 7, 8, 9, 14, 17, 18],
-    "pwck": [3, 4], "grpck": [2, 5], "faillock": [0, 1],
+    "pwck": [0, 3, 4], "grpck": [0, 2, 5], "faillock": [0, 1],
 }
-UNCHANGED = {"chage.04", "chage.06", "groupadd.01", "pwck.03", "pwck.04",
-             "grpck.02", "grpck.05", "FL01", "FL02"}
+UNCHANGED = {"chage.04", "chage.06", "groupadd.01", "pwck.00", "pwck.03", "pwck.04",
+             "grpck.00", "grpck.02", "grpck.05", "FL01", "FL02"}
 
 HEADER = ("编号 批次 工具 PRE05规格 条件 core 档位 gshadow 观测 范围或原因 退出码 标准表变化 "
           "stdout字节 stderr字节 映像SHA256 证据范围").split()
@@ -350,6 +350,8 @@ def observe(folder, sandbox, core, gshadow):
         elif key == "useradd.05":
             require(b"HOME=/home\n" in p.stdout and b"GROUP=1000\n" in p.stdout and
                     b"LOG_INIT=no\n" in p.stdout, key + " defaults")
+        elif tool in ("pwck", "grpck") and status == "只读":
+            require(not p.stdout, key + " unexpected read-only output")
         elif key == "FL01":
             require(p.stdout.startswith(b"count=0 locked=0"), key + " state query")
         elif key == "FL03" and not core:

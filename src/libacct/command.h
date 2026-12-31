@@ -58,6 +58,9 @@ typedef struct {
     int next, default_group;
     int system, no_home, no_group, own_group, base, no_log_init, group_force;
     uint32_t range_min, range_max; /* Zero means no command override, never an ID. */
+    /* Filled only for workspace creation, never for archive dispatch. */
+    unsigned age_keys;
+    int64_t age[3];
     size_t length;
     char group[AC_ID_NAME_MAX];
 } ac_cmd_binding;
@@ -84,6 +87,10 @@ typedef struct {
     ac_span name, directory, base, skel;
     int make_home, no_home, system;
 } ac_home_intent;
+/* Parse the private workspace creation request and its home options in
+ * a single pass. Only this consumer applies per-request aging defaults. */
+acct_rc ac_cmd_workspace_creation(const ac_span *argv, size_t argc, ac_cmd_request *out,
+                                  ac_cmd_binding *binding, ac_cmd_list *list, ac_home_intent *home);
 acct_rc ac_cmd_home_options(const ac_span *argv, size_t argc, ac_home_intent *out);
 
 /* Attach a validated, nonempty default expiry to a creation request

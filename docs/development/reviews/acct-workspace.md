@@ -6,7 +6,7 @@
 
 按持续开发安排，在 HOST 构建树交付能链接的候选库、命令、操作号和崩溃恢复测试。`WARD_ACCT_PREVIEW` 默认关闭，与早期 `WARD_ACCT_MODEL` 的夹具域独立。模型与候选的同名函数有不同签名。不得混用两种头文件、对象、归档或测试结论。候选不安装，不注册为系统命令，不处理宿主机账号，不能承担系统认证。对照 [SRS](../../requirements_specification.md) 和 [E06](acct-e06.md) 另验正式准入。
 
-**本轮覆盖**　standard 开启 gshadow 时，[139 项固定矩阵](acct-workspace-coverage.md)中 56 项受限账号写入、5 项配置写回、9 项只读、2 项保持原值、1 项定向清除、1 项全域清除、10 项帮助。其余含 50 项一般拒绝、4 项缺参和 1 项空输入。专项测试另覆盖明确指定的候选文件、七条命令的前缀和目录交付。矩阵保留原来的错误前缀样本，不用额外正例替换。不同项的工作量和限制不同，不能据此计算完成百分比。见 [Linux 对照记录](acct-workspace-linux.md)。
+**本轮覆盖**　standard 开启 gshadow 时，[139 项固定矩阵](acct-workspace-coverage.md)中 56 项受限账号写入、5 项配置写回、11 项只读、2 项保持原值、1 项定向清除、1 项全域清除、10 项帮助。其余含 48 项一般拒绝、4 项缺参和 1 项空输入。专项测试另覆盖明确指定的候选文件、七条命令的前缀和目录交付。矩阵保留原来的错误前缀样本，不用额外正例替换。不同项的工作量和限制不同，不能据此计算完成百分比。见 [Linux 对照记录](acct-workspace-linux.md)。
 
 ## 从源码复现
 
@@ -58,6 +58,9 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 - [家目录](../../../src/libacct/api_home.c) 只处理私有根下的合成普通账号。预建同设备、本人所有且权限 0700 的 `home`、`etc` 与选中模板。目标限定 `/home/单个名称`，模板限定 `/etc/单个名称`。[复制器](../../../src/libacct/api_tree.c) 支持 64 项、8 层、总计 1 MiB 的目录和普通文件，禁止链接、跨挂载、特殊文件与占用已有目标。新目录默认 0700，显式 HOME_MODE 优先于 UMASK，要求属主可读写执行，拒绝其他写权限和特殊位。子项保留允许的模式与内容，属主仍为运行夹具的用户。决定记录绑定稳定身份、父目录及树摘要。重放不覆盖发生碰撞的目录，决定前已有可信准备记录的非空副本以 inode 命名隔离，无准备记录的残留须人工核实。
 - [托管目录](../../../src/libacct/api_managed.c) 从首次交付开始记录身份序号、原操作号、树信息、路径与根 inode。仅允许 `usermod -m -d /home/新名称 用户` 对未变化的托管树做同卷移动。`userdel -r 用户` 将同一目录移到工作区根下的 `.acct.retired.操作号`，保留内容，不清除历史，不递归删除。普通改字段或删账号解除绑定并保留原目录，重用同名或 UID 不取得旧树。V1 和 V2 留下的旧目录没有托管证明，重放旧决定也不自动授予托管权。
 - [只读清单](../../../tests/acct_cli/inventory.py) 用 `acct-fsck --workspace DIR --homes` 复核托管和隔离树。正常时标准输出为代次及 active、retired、unmatched 计数。存在无法确认的对象时返回 2，摘要改走标准错误。打不开或需要先恢复时返回 1。不打印路径、不修复、不创建回执。不带 `--homes` 的常规检查仍会执行恢复。
+- [创建期限](../../../tests/acct_cli/age_keys.py) 支持普通 `useradd` 在单次调用中使用 `-K` 或 `--key` 覆盖 `PASS_MIN_DAYS`、`PASS_MAX_DAYS` 和 `PASS_WARN_AGE`。按本次全部覆盖值验证最短及最长天数。0 为显式值，最大期限 -1 表示清空。禁止重复键、歧义数字、系统账号和配置编辑混用。未变更既有账号或配置文件。与原版的差异按[逐项对照](../../../tests/acct_cli/age_keys_4143.tsv)登记。
+- [系统组独立授权](../../../src/libacct/api_force.c) 仅供私有执行端。普通命令继续拒绝 `groupadd -r -f`。受信监控端需要单独绑定域、服务、会话、授权号和 995～999 内的有效子区间，校验保留号与探测、行数预算。在写入前用快照重新选号。同名成功不留写回执。见[56 项向量与撤权测试](../../../tests/acct_cli/system_force.c)。
+- [只读检查](../../../tests/acct_cli/read_checks.py) 在 standard 下允许 `pwck` 和 `grpck` 无参数核对本域。显式候选仍限 `-r` 和固定文件组合。按首错提供已知表、行、列及错误种类，隐藏原记录。无损坏修复或自动替换权限。
 - [配置](../../../src/libacct/api_settings.c) 在快照和提交时复核 `login.defs`、`default/useradd`、目录及组索引。建号可使用配置的号段、期限和主组。显式配置文件下创建账号须禁用当前没有提供方的邮箱与登录记录副作用。变更只作用于后续建号，不改变既有账号的失败计数策略。
 - [配置写回](../../../src/libacct/api_config_io.c) 须预建 0700 的 `default`，源与备份需同属主、0600、单链接，最多 65,535 字节。允许修改 HOME、EXPIRE、INACTIVE、GROUP、SHELL。保留无关行和注释。真实变更先交付前版 `useradd-`，再交付 `useradd` 和新状态，表掩码为 32，原账号表与同代备份保持原 inode。同值请求不轮换备份。非协作写入可能使恢复停在原决定，须保留现场。
 - [交互期限](../../../src/libacct/cli/interactive.c) 支持 `chage NAME` 的六项输入。空行沿用当前值，输入不完整或并发变更时不会用旧答案覆盖现值。
@@ -73,11 +76,11 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 | 构建 | 命令与表 | 实测范围 |
 | --- | --- | --- |
 | 默认关闭 | core，gshadow 关 | 43/43，包含拒绝错误组合与无安装检查 |
-| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 466/466，含 25 个候选测试组，保留既有阶段一与账号模型回归 |
-| 候选单开，静态及动态 | standard，gshadow 开 | 68/68，含 25 个候选测试组及 43 个工程检查 |
-| ASan，仅静态 | core，gshadow 关 | 24/24 |
-| UBSan，仅动态 | standard，gshadow 关 | 25/25 |
-| TSan，静态和动态 | core，gshadow 开 | 24/24 |
+| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 469/469，含 28 个候选测试组，保留既有阶段一与账号模型回归 |
+| 候选单开，静态及动态 | standard，gshadow 开 | 71/71，含 28 个候选测试组及 43 个工程检查 |
+| ASan，仅静态 | core，gshadow 关 | 本次定向 3/3，分行版本 24/24 |
+| UBSan，仅动态 | standard，gshadow 关 | 本次定向 5/5，分行版本 25/25 |
+| TSan，静态和动态 | core，gshadow 开 | 本次定向 3/3，分行版本 24/24 |
 
 首轮 TSan 的系统号段测试在 90 秒超时。为带检测器的多进程测试单独设置 300 秒上限，保留进程数及原有断言，重跑通过。
 

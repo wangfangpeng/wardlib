@@ -8,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-_Static_assert(AC_API_ADMIN_END + 4 < 64, "the operation mask must cover every edit");
+_Static_assert(AC_API_ADMIN_END + 5 < 64, "the operation mask must cover every edit");
 _Static_assert(sizeof(acct_id) == 16, "IDs are opaque 16-byte values");
 
 static void discard(void *data, size_t size)
@@ -58,6 +58,7 @@ static acct_rc sample(acct_domain *d, const acct_actor *claimed, acct_actor *who
     d->clock = who->now;
     if (!who->grant || !who->session || !who->service || who->role < ACCT_INSPECT ||
         who->role > ACCT_FAIL_RESET || !ac_api_allowed_valid(who->allowed) ||
+        (who->allowed == AC_API_SYSTEM_FORCE && !ac_api_force_allowed(d, who)) ||
         ((who->role == ACCT_FAIL_RESET) != (who->allowed == AC_API_RESET_ALL)) ||
         (who->role == ACCT_FAIL_LIST && who->allowed) ||
         (who->role == ACCT_DELIVER ? !who->recipient || who->recipient > d->cfg.recipients
@@ -128,6 +129,8 @@ acct_rc acct_open(const acct_config *cfg, acct_domain **out)
     acct_rc rc = sample(d, NULL, &who);
     if (rc == ACCT_OK)
         rc = ac_api_store_open(&d->cfg, &d->store);
+    if (!rc && who.allowed == AC_API_SYSTEM_FORCE && !ac_api_force_allowed(d, &who))
+        rc = ACCT_DENIED;
     if (rc != ACCT_OK) {
         ac_api_store_close(&d->store);
         discard(d, sizeof(*d));
@@ -680,7 +683,7 @@ static unsigned differences(const ac_image *a, const ac_image *b)
     return mask;
 }
 
-static acct_rc rewrite(const acct_view *v, const acct_intent *in, acct_plan *plan)
+static acct_rc rewrite(const acct_view *v, const acct_intent *in, uint64_t edits, acct_plan *plan)
 {
     const ac_image *src = v->image;
     ac_scratch *scratch = calloc(1, sizeof(*scratch));
@@ -693,7 +696,7 @@ static acct_rc rewrite(const acct_view *v, const acct_intent *in, acct_plan *pla
             rc = ACCT_INVALID;
             break;
         }
-        if (!(v->scope.mask & AC_API_BIT(step->kind))) {
+        if (!(edits & AC_API_BIT(step->kind))) {
             rc = ACCT_DENIED;
             break;
         }
@@ -719,14 +722,17 @@ acct_rc acct_prepare(acct_domain *d, const acct_actor *a, const acct_view *v, co
     return ac_api_prepare_home(d, a, v, in, (ac_span){0}, out);
 }
 
-acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view *v,
-                            const acct_intent *in, ac_span selected, acct_plan **out)
+static acct_rc prepare_changes(acct_domain *d, const acct_actor *a, const acct_view *v,
+                               const acct_intent *in, ac_span selected, const uint64_t *force,
+                               acct_plan **out)
 {
     if (!out)
         return ACCT_INVALID;
     *out = NULL;
     if (!d || !a || !v || !in || !in->changes || !in->count)
         return ACCT_INVALID;
+    if ((v->scope.mask == AC_API_SYSTEM_FORCE) != (force != NULL))
+        return ACCT_DENIED;
     if ((selected.data || selected.size) &&
         (!(v->scope.mask & AC_API_HOME) || !ac_api_home_path(selected, 1)))
         return ACCT_INVALID;
@@ -749,10 +755,17 @@ acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view
     rc = reservation(d, &who, &v->id, &v->scope, NULL);
     if (rc != ACCT_OK)
         return rc;
+    uint64_t edits = v->scope.mask;
+    if (force) {
+        rc = ac_api_force_check(v, in, *force);
+        if (rc != ACCT_OK)
+            return rc;
+        edits = AC_API_BIT(AC_GROUP_CREATE) | AC_API_BIT(AC_GROUP_MEMBERS);
+    }
     acct_plan *plan = calloc(1, sizeof(*plan));
     if (!plan)
         return ACCT_LIMIT;
-    rc = rewrite(v, in, plan);
+    rc = rewrite(v, in, edits, plan);
     if (!rc)
         rc = ac_api_config_pin(v, plan);
     if (rc == ACCT_OK && (v->scope.mask & AC_API_HOME))
@@ -774,6 +787,18 @@ acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view
     ++d->children;
     *out = plan;
     return ACCT_OK;
+}
+
+acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view *v,
+                            const acct_intent *in, ac_span selected, acct_plan **out)
+{
+    return prepare_changes(d, a, v, in, selected, NULL, out);
+}
+
+acct_rc ac_api_force_prepare(acct_domain *d, const acct_actor *a, const acct_view *v,
+                             const acct_intent *in, uint64_t requested, acct_plan **out)
+{
+    return prepare_changes(d, a, v, in, (ac_span){0}, &requested, out);
 }
 
 int ac_api_plan_unchanged(const acct_plan *p)

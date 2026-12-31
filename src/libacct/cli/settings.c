@@ -36,7 +36,7 @@ static int ranges(ac_defaults *defs)
     return !ac_defaults_consistent(defs);
 }
 
-int cli_settings(const acct_view *view, const ac_scratch *index, cli_config *out)
+static int settings(const acct_view *view, const ac_scratch *index, cli_config *out, int quiet)
 {
     *out = (cli_config){0};
     ac_api_settings files;
@@ -53,7 +53,7 @@ int cli_settings(const acct_view *view, const ac_scratch *index, cli_config *out
     }
     if (ranges(&out->login))
         return 1;
-    if (out->login.warnings)
+    if (!quiet && out->login.warnings)
         fprintf(stderr, "login.defs: %zu unknown settings, first at line %zu\n",
                 out->login.warnings, out->login.first_unknown);
     if (!index)
@@ -77,6 +77,17 @@ int cli_settings(const acct_view *view, const ac_scratch *index, cli_config *out
         fprintf(stderr, "default/useradd: %zu unknown settings, first at line %zu\n",
                 out->user.warnings, out->user.first_unknown);
     return 0;
+}
+
+int cli_settings(const acct_view *view, const ac_scratch *index, cli_config *out)
+{
+    return settings(view, index, out, 0);
+}
+
+int cli_validate_login(const acct_view *view, int quiet)
+{
+    cli_config cfg;
+    return settings(view, NULL, &cfg, quiet);
 }
 
 int cli_same_settings(const acct_view *view, uint64_t generation)

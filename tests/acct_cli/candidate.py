@@ -108,7 +108,7 @@ def exercise(bindir, root, gs):
     if gs:
         old = side.read_bytes()
         side.write_bytes(b"")
-        run("grpck", "-r", *groups, code=2, diagnostic=b"gshadow, line 0")
+        run("grpck", "-r", *groups, code=2, diagnostic=b"gshadow, line unknown")
         side.write_bytes(old)
     else:
         side.touch(mode=0o600)

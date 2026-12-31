@@ -47,7 +47,7 @@ read -r private <<< "$(pkg-config --static --libs-only-other libacct)"
 gcc "${flags[@]}" -I"$source_root/src/wardlib" -c "$source_root/src/wardlib/utf8.c" \
     "$engine"/{api,api_tree,api_managed,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
     "$engine"/{api_config_io,api_settings,api_fail_settings,defaults,user_defaults}.c \
-    "$engine"/{api_policy,policy,records,verify,identity,inventory,image,api_groups}.c \
+    "$engine"/{api_policy,policy,records,verify,identity,inventory,image,api_groups,api_force}.c \
     "$common"/{memory,entropy,random}.c
 objects=(*.o)
 gcc "${flags[@]}" -c "$engine/api_disk.c"
@@ -281,9 +281,15 @@ for gs in 0 1; do
     echo "PASS receipt capacity gshadow=$gs"
     bin="$run_dir/bin-$gs"
     mkdir "$bin"
-    gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 \
-        "$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin}.c \
-        "$engine"/{age_display,command,api_path}.c "$archive" -o "$bin/cli"
+    cli=("$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin,system_force}.c
+         "$engine"/{age_display,command,api_path}.c)
+    gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$engine/cli/entry.c" \
+        "${cli[@]}" "$archive" -o "$bin/cli"
+    gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$checks/system_force.c" \
+        "${cli[@]}" "$archive" -o force-check
+    mkdir "force-$gs"
+    (cd "force-$gs" && ../force-check)
+    echo "PASS scoped system group replay gshadow=$gs"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/maintain.c" \
         "$engine/api_path.c" "$archive" -o "$bin/maintain"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/preflight.c" \
@@ -347,6 +353,13 @@ for gs in 0 1; do
         # neither a valid pair nor a cross-table error changes the source.
         mkdir "$fixture/candidate"
         cp "$fixture/.acct.state" "$bin/before"
+        printf 'yes\n' | run_tool pwck
+        printf 'yes\n' | run_tool grpck -S
+        code=0
+        run_tool pwck -r candidate/passwd candidate/shadow > out 2> err || code=$?
+        [[ $code == 1 && ! -s out ]]
+        printf 'Candidate check unavailable.\n' > expected-error
+        cmp expected-error err
         for file in passwd shadow group gshadow; do
             cp -p "$fixture/$file" "$fixture/candidate/$file"
         done
@@ -357,8 +370,21 @@ for gs in 0 1; do
         code=0
         run_tool pwck -r candidate/passwd candidate/shadow > out 2> err || code=$?
         [[ $code == 2 && ! -s out ]]
-        grep -q 'Table passwd, line ' err
+        printf 'Candidate table passwd, line 2, field 4. Unresolved reference.\n' > expected-error
+        cmp expected-error err
         cmp "$bin/projection" "$fixture/candidate/passwd"
+        sed 's/:2500:/:4444:/' "$fixture/group" > "$fixture/candidate/group"
+        code=0
+        run_tool grpck -S -r candidate/group candidate/gshadow > out 2> err || code=$?
+        [[ $code == 2 && ! -s out ]]
+        printf 'Candidate reference to workspace table passwd, line 2, field 4. Unresolved reference.\n' > expected-error
+        cmp expected-error err
+        : > "$fixture/candidate/gshadow"
+        code=0
+        run_tool grpck -S -r candidate/group candidate/gshadow > out 2> err || code=$?
+        [[ $code == 2 && ! -s out && ! -s $fixture/candidate/gshadow ]]
+        printf 'Candidate table gshadow, line unknown, field unknown. Empty input.\n' > expected-error
+        cmp expected-error err
         cmp "$bin/before" "$fixture/.acct.state"
         for file in passwd shadow group gshadow; do cmp "$fixture/$file" "$fixture/$file-"; done
         run_tool pwck -s
@@ -516,6 +542,7 @@ group_case k01 2 unchanged groupmod -g 1000 -g 1004 base
 group_case k17 2 unchanged groupadd -g 1004 -g 1007 extra
 group_case k18 2 unchanged groupadd -g 1004 --gid=1004 extra
 bash "$checks/linux_defaults.sh" "$bin" "$run_dir"
+bash "$checks/linux_age_keys.sh" "$bin" "$run_dir"
 bash "$checks/linux_home.sh" "$bin" "$run_dir"
 bash "$checks/linux_managed.sh" "$bin" "$run_dir"
 echo WARD-ACCT-LINUX-PASS
