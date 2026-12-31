@@ -33,6 +33,21 @@ typedef enum {
     CLI_FAIL_CLEAR
 } cli_mode;
 typedef enum { CLI_HOME_NONE, CLI_HOME_CREATE, CLI_HOME_MOVE, CLI_HOME_REMOVE } cli_home_op;
+/* A bounded error detail for ordinary group commands. Never carry a span
+ * from the account tables or a pointer into argv across monitor callbacks. */
+typedef enum {
+    CLI_GROUP_NONE,
+    CLI_GROUP_DUPLICATE,
+    CLI_GROUP_MISSING,
+    CLI_GROUP_MEMBER,
+    CLI_GROUP_OCCUPIED,
+    CLI_GROUP_EXHAUSTED
+} cli_group_cause;
+typedef struct {
+    uint64_t gid;
+    cli_group_cause cause;
+    char name[65];
+} cli_group_issue;
 typedef struct {
     cli_mode mode;
     cli_home_op home_op;
@@ -46,6 +61,7 @@ typedef struct {
     uint64_t requested_gid;
     int system_force;
     int no_log_init;
+    cli_group_issue issue;
 } cli_request;
 
 int cli_home_path(ac_span value, int skel);
@@ -53,7 +69,8 @@ int cli_member_command(char *const *args, size_t n, ac_change *change);
 
 /* Parse against one read snapshot (NULL only for targeted failure operations).
  * On success keep argv and out alive
- * and fixed in memory through preparation. Discard all output on failure. */
+ * and fixed in memory through preparation. Only issue is meaningful on
+ * failure and must be reauthorized before issuing a diagnostic. */
 int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *index,
               const cli_config *config, cli_request *out);
 #endif

@@ -104,6 +104,32 @@ static int report(int code)
     return code;
 }
 
+/* Only cli_main, after matching the fixed tool table, requests the ordinary
+ * administrator's bounded diagnostics. Private/delegated calls never do. */
+static int group_report(const char *tool, const cli_group_issue *issue, int code)
+{
+    switch (issue->cause) {
+    case CLI_GROUP_DUPLICATE:
+        cli_message(stderr, "%s: group '%s' already exists\n", tool, issue->name);
+        break;
+    case CLI_GROUP_MISSING:
+        cli_message(stderr, "%s: group '%s' does not exist\n", tool, issue->name);
+        break;
+    case CLI_GROUP_MEMBER:
+        cli_message(stderr, "Invalid member username %s\n", issue->name);
+        break;
+    case CLI_GROUP_OCCUPIED:
+        cli_message(stderr, "%s: GID '%" PRIu64 "' already exists\n", tool, issue->gid);
+        break;
+    case CLI_GROUP_EXHAUSTED:
+        fputs("groupadd: Can't get unique GID (no more available GIDs)\n", stderr);
+        break;
+    case CLI_GROUP_NONE:
+        return report(code);
+    }
+    return code;
+}
+
 int cli_home_path(ac_span value, int skel)
 {
     return ac_api_home_path(value, skel);
@@ -234,8 +260,8 @@ int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *
     return 0;
 }
 
-int cli_execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
-                char *const *args, size_t n)
+static int execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
+                   char *const *args, size_t n, cli_group_issue *issue)
 {
     if (!domain || !actor || !tool || (!args && n))
         return 2;
@@ -284,21 +310,35 @@ int cli_execute(acct_domain *domain, const acct_actor *actor, const char *tool, 
     /* The prefix anchors account files, not a home-delivery parent. */
     if (!code && prefix && request.home_op)
         code = 2;
-    if (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS)) {
+    int detail =
+        code && issue && !prefix && request.issue.cause != CLI_GROUP_NONE &&
+        actor->role == ACCT_ADMIN && actor->allowed == AC_API_COMMANDS &&
+        (!strcmp(tool, "groupadd") || !strcmp(tool, "groupmod") || !strcmp(tool, "groupdel"));
+    if (detail || (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS))) {
         /* No reservation. Reconfirm the generation of both inputs and
          * authorization before returning a no-op or printing defaults. */
         acct_summary current = {0};
-        code = acct_snapshot(domain, actor, &query, &view) != ACCT_OK ||
-               acct_status(view, &current) != ACCT_OK || current.epoch != summary.epoch ||
-               !cli_same_settings(view, cfg.generation);
+        int stale = acct_snapshot(domain, actor, &query, &view) != ACCT_OK ||
+                    acct_status(view, &current) != ACCT_OK || current.epoch != summary.epoch ||
+                    !cli_same_settings(view, cfg.generation);
         acct_view_drop(&view);
-        if (!code && defaults)
+        if (stale)
+            code = 1;
+        else if (detail)
+            *issue = request.issue;
+        else if (defaults)
             code = fwrite(text, 1, request.rendered.size, stdout) != request.rendered.size ||
                    fflush(stdout);
     } else if (!code && (request.mode == CLI_EDIT || request.mode == CLI_EDIT_DEFAULTS))
         code = cli_commit(domain, actor, &request, summary.epoch, cfg.generation);
     free(text);
     return code;
+}
+
+int cli_execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
+                char *const *args, size_t n)
+{
+    return execute(domain, actor, tool, prefix, args, n, NULL);
 }
 
 static int help_flag(const char *value)
@@ -438,8 +478,9 @@ int cli_main(int argc, char **argv)
         return code;
     }
 #endif
+    cli_group_issue issue = {0};
     if (!code)
-        code = cli_execute(domain, &actor, tool, prefix, argv + 3, (size_t)argc - 3);
+        code = execute(domain, &actor, tools[pos].tool, prefix, argv + 3, (size_t)argc - 3, &issue);
     acct_close(&domain);
     if (code == 3 && !strcmp(tool, "useradd")) {
         fputs("Invalid defaults value.\n", stderr);
@@ -447,5 +488,5 @@ int cli_main(int argc, char **argv)
     }
     if (code == CLI_CHECK_UNAVAILABLE || code == CLI_CHECK_INVALID)
         return code == CLI_CHECK_UNAVAILABLE ? 1 : 2;
-    return code ? report(code) : 0;
+    return code ? group_report(tools[pos].tool, &issue, code) : 0;
 }

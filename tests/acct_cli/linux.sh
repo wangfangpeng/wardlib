@@ -555,26 +555,29 @@ for gs in 0 1; do
     echo "PASS synthetic CLI core=$((1-gs)) gshadow=$gs"
 done
 
-# Reproduce only the candidate side of 15 frozen shadow observations.
+# Replay group commands in the standard profile. The first 15 cases also
+# have a separate comparison of primary GIDs and table contents.
 # Use a new standard-profile workspace per command. Do not consult system
 # groups, print account rows, or assume the reference tools are installed.
 bin="$run_dir/bin-1"
 check_projection() {
-    local gid=1000 name=aux number=1002 members=alice extra=
+    local gid=1000 base=base name=aux number=1002 members=alice extra=
     case $1 in
         unchanged) ;;
         new1003|new1007) extra=${1#new} ;;
         append) members=alice,bob ;;
         rename) members=alice,bob; name=extra; number=1004 ;;
         primary) gid=1004 ;;
+        empty-team) name=team; members= ;;
+        mainteam) base=mainteam; gid=1004 ;;
         *) return 1 ;;
     esac
     {
-        printf 'root:x:0:\nbase:x:%s:\n%s:x:%s:%s\n' "$gid" "$name" "$number" "$members"
+        printf 'root:x:0:\n%s:x:%s:\n%s:x:%s:%s\n' "$base" "$gid" "$name" "$number" "$members"
         if [[ -n $extra ]]; then printf 'extra:x:%s:\n' "$extra"; fi
     } > expected-group
     {
-        printf 'root:!::\nbase:!::\n%s:!:dan:%s\n' "$name" "$members"
+        printf 'root:!::\n%s:!::\n%s:!:dan:%s\n' "$base" "$name" "$members"
         if [[ -n $extra ]]; then printf 'extra:!::\n'; fi
     } > expected-gshadow
     cmp expected-group "$fixture/group"
@@ -585,6 +588,31 @@ check_projection() {
     for table in passwd shadow group gshadow; do
         cmp "$fixture/$table" "$fixture/$table-"
     done
+}
+
+# Compare case IDs and stderr hashes against the checked-in 4.14.3
+# observations. Usage, the protected primary user and forced deletion are
+# deliberate differences. The eight prefix/chroot rows use other fixtures.
+group_diagnostic() {
+    local id=$1 rc=$2 original bytes digest actual match=0
+    awk -F '\t' -v id="$id" '$1==id {print $2,$4,$5}' "$tests/group_errors.tsv" > group-reference
+    read -r original bytes digest < group-reference
+    [[ $digest =~ ^[[:xdigit:]]{64}$ ]]
+    actual=$(sha256sum err | cut -d' ' -f1)
+    if [[ $digest == "$actual" ]]; then
+        [[ $(wc -c < err) == "$bytes" ]]
+        match=1
+    fi
+    if [[ $id == d08 ]]; then [[ $original == 6 && $rc == 2 ]]; else [[ $rc == "$original" ]]; fi
+    case "$id" in
+        d03|d08|f13|m04|m05|m21|m22|m29|m39)
+            [[ $match == 0 ]]
+            if grep -q 'alice' err; then return 1; fi ;;
+        *) [[ $match == 1 ]] ;;
+    esac
+    printf 'GERR %s exit=%s/%s bytes=%s/%s match=%s\n' \
+        "$id" "$original" "$rc" "$bytes" "$(wc -c < err)" "$match"
+    printf '%s\n' "$id" >> observed-errors
 }
 
 group_case() {
@@ -601,10 +629,17 @@ group_case() {
     run_tool groupmod -U alice aux
     run_tool gpasswd -A dan aux
     check_projection unchanged
+    if [[ $id == f20 ]]; then
+        printf 'GID_MIN 1002\nGID_MAX 1002\n' > "$fixture/login.defs"
+    fi
     cp "$fixture/.acct.state" before
     run_tool "$@" > out 2> err || rc=$?
     [[ $rc == "$expected" && ! -s out && ! -e $fixture/.pwd.lock ]]
     if ((rc)); then [[ -s err ]]; else [[ ! -s err ]]; fi
+    case "$id" in
+        d02|d03|d08|f06|f07|f13|f17|f20|f29|m04|m05|m08|m13|m19|m21|m22|m29|m34|m35|m36|m39)
+            group_diagnostic "$id" "$rc" ;;
+    esac
     check_projection "$shape"
     if [[ $shape == unchanged ]]; then
         cmp before "$fixture/.acct.state"
@@ -633,6 +668,49 @@ group_case d04 2 unchanged groupdel -f base
 group_case k01 2 unchanged groupmod -g 1000 -g 1004 base
 group_case k17 2 unchanged groupadd -g 1004 -g 1007 extra
 group_case k18 2 unchanged groupadd -g 1004 --gid=1004 extra
+# Four of these 21 negative cases (d03, f06, f07, f17) already ran above.
+group_case d02 6 unchanged groupdel missing
+group_case d08 2 unchanged groupdel -f missing
+group_case f13 2 unchanged groupadd -N -U bob extra
+group_case f20 4 unchanged groupadd -f -g 1002 extra
+group_case f29 10 unchanged groupadd -f -g 1000 -U unknown extra
+group_case m04 2 unchanged groupmod -a 42 -U bob aux
+group_case m05 2 unchanged groupmod --append=42 -U bob aux
+group_case m08 10 unchanged groupmod -a -U bob,unknown aux
+group_case m13 6 unchanged groupmod -a -U bob missing
+group_case m19 6 unchanged groupmod -a -U bob 42
+group_case m21 2 unchanged groupmod -a42 -U bob aux
+group_case m22 2 unchanged groupmod --append 42 --users=bob aux
+group_case m29 2 unchanged groupmod -N -U bob aux
+group_case m34 9 unchanged groupmod -a -U bob -n base aux
+group_case m35 4 unchanged groupmod -a --users=bob -g 1000 aux
+group_case m36 10 unchanged groupmod -Ua -a aux
+group_case m39 2 unchanged groupmod -a -U bob -N aux
+[[ $(wc -l < observed-errors) == 21 && $(sort -u observed-errors | wc -l) == 21 ]]
+
+# No-list append, empty append, comma-only append and explicit replacement.
+# Reuse one fresh fixture per row. Preserve a true zero-length argument.
+count=0
+while IFS=$'\t' read -r id command original remainder; do
+    if [[ $id == sample ]]; then continue; fi
+    [[ $original == 0 && $command == './tools/groupmod '* ]]
+    read -r -a options <<< "${command#./tools/groupmod }"
+    for i in "${!options[@]}"; do
+        if [[ ${options[i]} == '<empty>' ]]; then options[i]=''; fi
+    done
+    case "$id" in
+        q04) code=0; shape=primary ;;
+        q08) code=0; shape=empty-team ;;
+        q12) code=0; shape=mainteam ;;
+        q01|q02|q03|q05|q06|q07|q09|q10|q11) code=2; shape=unchanged ;;
+        *) exit 1 ;;
+    esac
+    group_case "$id" "$code" "$shape" groupmod "${options[@]}"
+    printf '%s\n' "$id" >> observed-combinations
+    count=$((count + 1))
+done < "$tests/group_combined.tsv"
+[[ $count == 12 && $(sort -u observed-combinations | wc -l) == 12 ]]
+echo "PASS 21 negative group cases and 12 combined edits"
 gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$checks/linux_age_probe.c" \
     "${cli[@]}" "$archive" -o age-display-check
 count=0

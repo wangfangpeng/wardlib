@@ -58,8 +58,20 @@ static int in_range(const cli_config *cfg, ac_kind table, uint64_t id, int syste
     return id >= pair[0].value && id <= pair[1].value;
 }
 
-static int allocate(const ac_scratch *index, ac_kind table, uint64_t lo, uint64_t hi, int system,
-                    int groupadd, uint64_t *id)
+/* The caller supplies the exact argument or a single grammar-checked list
+ * item, never the account row that proved the conflict. Reject unprintable
+ * names and punctuation outside the ordinary group identifier grammar. */
+static void group_name(cli_request *out, cli_group_cause cause, ac_span operand)
+{
+    if (operand.size < sizeof(out->issue.name) && ac_cmd_group_target(operand)) {
+        memcpy(out->issue.name, operand.data, operand.size);
+        out->issue.name[operand.size] = '\0';
+        out->issue.cause = cause;
+    }
+}
+
+static ac_def_rc allocate(const ac_scratch *index, ac_kind table, uint64_t lo, uint64_t hi,
+                          int system, int groupadd, uint64_t *id)
 {
     ac_def_key k = table == AC_PASSWD ? (system ? AC_DEF_SYS_UID_MIN : AC_DEF_UID_MIN)
                                       : (system ? AC_DEF_SYS_GID_MIN : AC_DEF_GID_MIN);
@@ -87,10 +99,10 @@ static int allocate(const ac_scratch *index, ac_kind table, uint64_t lo, uint64_
         }
     }
     uint32_t candidate = 0;
-    if (ac_defaults_allocate(&defs, index, &req, &candidate))
-        return 4;
-    *id = candidate;
-    return 0;
+    ac_def_rc rc = ac_defaults_allocate(&defs, index, &req, &candidate);
+    if (!rc)
+        *id = candidate;
+    return rc;
 }
 
 static int primary(const cli_config *cfg, const ac_cmd_binding *b, const ac_scratch *index,
@@ -133,17 +145,26 @@ static int creation(const cli_config *cfg, const ac_cmd_binding *b, const ac_scr
         return 4;
     const ac_ref *old = find(index, table, c->name);
     if (old) {
-        if (!b->group_force)
+        if (!b->group_force) {
+            if (table == AC_GROUP)
+                group_name(out, CLI_GROUP_DUPLICATE, c->name);
             return 9;
+        }
         if (old->id < lo || old->id > hi)
             return 4;
         out->mode = CLI_UNCHANGED;
         return 0;
     }
     if (b->next || by_id(index, table, c->id)) {
-        if (!b->next && !b->group_force)
+        if (!b->next && !b->group_force) {
+            if (table == AC_GROUP)
+                out->issue = (cli_group_issue){.cause = CLI_GROUP_OCCUPIED, .gid = c->id};
             return 4;
-        if (allocate(index, table, lo, hi, b->system, table == AC_GROUP, &c->id))
+        }
+        ac_def_rc rc = allocate(index, table, lo, hi, b->system, table == AC_GROUP, &c->id);
+        if (table == AC_GROUP && rc == AC_DEF_EXHAUSTED)
+            out->issue.cause = CLI_GROUP_EXHAUSTED;
+        if (rc)
             return 4;
     }
     if (table == AC_GROUP)
@@ -169,8 +190,10 @@ static int members(const ac_cmd_list *list, const ac_scratch *index, cli_request
     size_t used = 0;
     for (size_t i = 0; i < list->count; ++i) {
         ac_span part = list->items[i];
-        if (!find(index, AC_PASSWD, part))
+        if (!find(index, AC_PASSWD, part)) {
+            group_name(out, CLI_GROUP_MEMBER, part);
             return 10;
+        }
         if (part.size >= sizeof(out->members) - used)
             return 2;
         if (i)
@@ -340,8 +363,11 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
     int group = request->scope == ACCT_GROUPS;
     ac_kind table = group ? AC_GROUP : AC_PASSWD;
     const ac_ref *target = find(index, table, out->target);
-    if (!target && request->tool != AC_TOOL_GROUPADD && request->tool != AC_TOOL_USERADD)
+    if (!target && request->tool != AC_TOOL_GROUPADD && request->tool != AC_TOOL_USERADD) {
+        if (request->tool == AC_TOOL_GROUPMOD || request->tool == AC_TOOL_GROUPDEL)
+            group_name(out, CLI_GROUP_MISSING, out->target);
         return 6;
+    }
     for (size_t i = 0; i < request->count; ++i) {
         ac_change c = request->changes[i];
         switch (c.kind) {
@@ -355,9 +381,13 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         case AC_GROUP_ID:
         case AC_USER_ID:
             if (!target || !in_range(cfg, table, target->id, target->id < CLI_FIRST) ||
-                !in_range(cfg, table, c.id, target->id < CLI_FIRST) ||
-                (target->id != c.id && by_id(index, table, c.id)))
+                !in_range(cfg, table, c.id, target->id < CLI_FIRST))
                 return 4;
+            if (target->id != c.id && by_id(index, table, c.id)) {
+                if (table == AC_GROUP)
+                    out->issue = (cli_group_issue){.cause = CLI_GROUP_OCCUPIED, .gid = c.id};
+                return 4;
+            }
             break;
         case AC_USER_PRIMARY:
             if (!target || primary(cfg, binding, index, target->id < CLI_FIRST, &c.id))
@@ -371,8 +401,11 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
             break;
         case AC_GROUP_NAME:
         case AC_USER_NAME:
-            if (!same(c.name, c.value) && find(index, table, c.value))
+            if (!same(c.name, c.value) && find(index, table, c.value)) {
+                if (table == AC_GROUP)
+                    group_name(out, CLI_GROUP_DUPLICATE, c.value);
                 return 9;
+            }
             break;
         case AC_GROUP_DROP:
             if (!target)

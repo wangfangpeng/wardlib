@@ -1,0 +1,93 @@
+﻿配置源,键,清单条件或来源,样例值,显示退出码,观测类别,复核入口,行为断言,可编辑选项
+login.defs,CHFN_AUTH,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,CHFN_RESTRICT,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,CHSH_AUTH,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,CONSOLE,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,CONSOLE_GROUPS,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,CREATE_HOME,–,yes,0,取值生效,useradd,未指定 -m 时仍创建工作区目录,—
+login.defs,DEFAULT_HOME,–,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,ENCRYPT_METHOD,–,SHA512,0,仅校验,useradd -D,拒绝非法值，本项不执行算法,—
+login.defs,ENVIRON_FILE,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,ENV_HZ,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,ENV_PATH,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,ENV_SUPATH,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,ENV_TZ,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,ERASECHAR,–,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,FAILLOG_ENAB,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,FAIL_DELAY,–,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,FAKE_SHELL,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,FTMP_FILE,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,GID_MAX,–,4153,0,取值生效,groupadd,高于上界返回 4,—
+login.defs,GID_MIN,–,4150,0,取值生效,groupadd,低于下界返回 4,—
+login.defs,HMAC_CRYPTO_ALGO,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,HOME_MODE,–,0710,0,取值生效,useradd,优先于 UMASK，目录模式为 0710,—
+login.defs,HUSHLOGIN_FILE,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,ISSUE_FILE,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,KILLCHAR,–,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,LASTLOG_ENAB,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,LASTLOG_UID_MAX,–,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,LOGIN_RETRIES,–,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,LOGIN_STRING,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,LOGIN_TIMEOUT,–,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,LOG_OK_LOGINS,–,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,LOG_UNKFAIL_ENAB,–,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,MAIL_CHECK_ENAB,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,MAIL_DIR,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,MAIL_FILE,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,MAX_MEMBERS_PER_GROUP,–,1,0,取值生效,groupadd,两位成员拆成同名同号两行,—
+login.defs,MD5_CRYPT_ENAB,–,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,MOTD_FILE,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,NOLOGINS_FILE,no_pam,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,NONEXISTENT,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,OBSCURE_CHECKS_ENAB,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,PASS_ALWAYS_WARN,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,PASS_CHANGE_TRIES,no_pam,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,PASS_MAX_DAYS,–,41,0,取值生效,useradd,建号时写入最长期限,—
+login.defs,PASS_MAX_LEN,no_pam,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,PASS_MIN_DAYS,–,4,0,取值生效,useradd,建号时写入最短期限,—
+login.defs,PASS_MIN_LEN,no_pam,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,PASS_WARN_AGE,–,9,0,取值生效,useradd,建号时写入警告期,—
+login.defs,PORTTIME_CHECKS_ENAB,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,QUOTAS_ENAB,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SHA_CRYPT_MAX_ROUNDS,sha_crypt,8000,0,仅校验,useradd -D,拒绝非法值，本项不执行算法,—
+login.defs,SHA_CRYPT_MIN_ROUNDS,sha_crypt,6000,0,仅校验,useradd -D,拒绝非法值，本项不执行算法,—
+login.defs,SUB_GID_COUNT,subids,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SUB_GID_MAX,subids,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SUB_GID_MIN,subids,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SUB_UID_COUNT,subids,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SUB_UID_MAX,subids,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SUB_UID_MIN,subids,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SULOG_FILE,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SU_NAME,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SU_WHEEL_ONLY,no_pam,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SYSLOG_SG_ENAB,–,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SYSLOG_SU_ENAB,–,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SYS_GID_MAX,–,997,0,取值生效,groupadd,高于上界返回 4,—
+login.defs,SYS_GID_MIN,–,996,0,取值生效,groupadd,低于下界返回 4,—
+login.defs,SYS_UID_MAX,–,997,0,取值生效,useradd,高于上界返回 4,—
+login.defs,SYS_UID_MIN,–,996,0,取值生效,useradd,低于下界返回 4,—
+login.defs,TCB_AUTH_GROUP,tcb,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,TCB_SYMLINKS,tcb,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,TTYGROUP,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,TTYPERM,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,TTYTYPE_FILE,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,UID_MAX,–,4053,0,取值生效,useradd,高于上界返回 4,—
+login.defs,UID_MIN,–,4050,0,取值生效,useradd,低于下界返回 4,—
+login.defs,ULIMIT,no_pam,1,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,UMASK,–,027,0,取值生效,useradd,无 HOME_MODE 时目录模式为 0750,—
+login.defs,USERDEL_CMD,–,fixture,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,USERGROUPS_ENAB,–,no,0,取值生效,useradd,采用默认主组，不创建私组,—
+login.defs,USE_TCB,tcb,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,SM3_CRYPT_ROUNDS,产品扩展,5100,0,仅校验,useradd -D,拒绝非法值，本项不执行算法,—
+login.defs,TCB_SYMLINK,另一拼写,yes,1,已知拒绝,useradd -D,读取时拒绝，不改动账号表或回执,—
+login.defs,WARD_UNUSED_FIXTURE,未知键样例,1,0,告警忽略,useradd -D,只提示数量和行号，显示不变,—
+default/useradd,GROUP,—,4150,0,显示及行为,useradd,主组引用,-g
+default/useradd,GROUPS,—,"4151,4152",0,显示及行为,useradd,两个附属组增加成员,—
+default/useradd,HOME,—,/other,0,显示及行为,useradd,账号家目录字段,-b
+default/useradd,INACTIVE,—,6,0,显示及行为,useradd,失效宽限期,-f
+default/useradd,EXPIRE,—,2032-02-29,0,显示及行为,useradd,闰日换算为绝对日,-e
+default/useradd,SHELL,—,/bin/sh,0,显示及行为,useradd,登录程序字段,-s
+default/useradd,SKEL,—,/etc/alt,0,显示及行为,useradd,复制工作区内的主模板标记,—
+default/useradd,USRSKEL,—,/usr/etc/alt,0,显示及行为,useradd,显示逻辑路径，显式行阻止建树,—
+default/useradd,CREATE_MAIL_SPOOL,—,no,0,显示及行为,useradd,请求创建邮箱时拒绝,—
+default/useradd,LOG_INIT,—,no,0,显示及行为,useradd,请求初始化日志时普通入口拒绝,—
