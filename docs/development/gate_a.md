@@ -4,6 +4,10 @@
 
 [产品决策单](../architecture_decisions.md) · [SRS 第 11 章](../requirements_specification.md) · [开发计划](./plan.md) · [验证设计](../design/validation.md)
 
+## A3 阶段二命令范围补充
+
+2026-12-31　[R1 已选 A](../architecture_decisions.md)。首发 `CLI_PROFILE=standard` 包含阶段二 11 个 shadow 工具及完整 `faillock`。另测 core 的全部核心能力、FL01/02 及未启用扩展的拒绝行为。`ENABLE_GSHADOW` 两种配置分别记录。此选择不改变阶段一的两套兼容库开关矩阵，不代替 A3 会签。
+
 ## A1、A2 开发基线
 
 2026-12-19 起，开发和宿主验证按以下约定推进，无需等待自研库交付。正式签署仍按第 3 节办理。A3、A4 的产品选择和签署节点保持原定安排。

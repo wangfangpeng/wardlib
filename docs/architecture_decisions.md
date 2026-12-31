@@ -1,6 +1,14 @@
 # 产品决策单
 
-**架构 v0.2　·　2026-12-27 更新**　产品负责人已确认 D02、D06、门禁 A 补充决策、12 月 20 日的七项选择、12 月 26 日的两项兼容策略、AC-00 三项产品选择、AG-01 组成员一致性方案、AH-01 和 AH-02 家目录策略、AH-04 建号配置策略、AH-05 父目录策略、AH-06 提交后交付失败的退出码，AG-05.1、AG-05.2、AG-06 组号段与身份规则，AG-02、AG-03.1、AG-03.2、AG-07 组编辑与删除规则，以及 AG-10 重复指定 GID 或新组名的处理规则。D01 仍由业务与安全团队联合选型。第三层和套件名称按 B7 分期决定。技术依据见[架构正文](./architecture_design.md)和[评审记录](./architecture_review.md)。
+**架构 v0.2　·　2026-12-31 更新**　产品负责人已确认 R1 首发命令范围、 D02、D06、门禁 A 补充决策、12 月 20 日的七项选择、12 月 26 日的两项兼容策略、AC-00 三项产品选择、AG-01 组成员一致性方案、AH-01 和 AH-02 家目录策略、AH-04 建号配置策略、AH-05 父目录策略、AH-06 提交后交付失败的退出码，AG-05.1、AG-05.2、AG-06 组号段与身份规则，AG-02、AG-03.1、AG-03.2、AG-07 组编辑与删除规则，以及 AG-10 重复指定 GID 或新组名的处理规则。D01 仍由业务与安全团队联合选型。第三层和套件名称按 B7 分期决定。技术依据见[架构正文](./architecture_design.md)和[评审记录](./architecture_review.md)。
+
+## R1 首发命令范围　2026-12-31
+
+产品负责人已选 **A，首发标准镜像采用 `CLI_PROFILE=standard`**。依据[产品化差距评审](development/reviews/acct-product-gap.md)和 [FR-B-04](requirements_specification.md)，按[开发任务清单](development/libacct-product-backlog.md)执行。
+
+- 阶段二交付 8 个核心工具（用户和组的增删改、`chage` 和非 PAM `chpasswd`），另交付 `gpasswd`、`pwck`、`grpck` 和完整 `faillock`。前 11 个以 shadow 4.14.3 为准，`faillock` 单独对照 Linux-PAM 1.5.3。
+- 独立构建 core，验证全部 P0、FL01/02 授权定向查询和清除及未选扩展的关闭行为。该验证不增加首发镜像。P2 不随 R1 启用，`ENABLE_GSHADOW` 独立核定，开关各留回归。PAM 路径和条件式 `lastlog` 仍按阶段三计划。
+- R1 纳入 A3 的交付和回归清单，不改变 HOST 预研开关或授权产品安装。R2～R4 仍需[实际产品输入](development/templates/libacct-input.md)。D01/B2 继续保留两支，IPMI 继续双关停，团队会签和 CMP-05 逐项终审分别办理。
 
 ## AG-10 重复指定 GID 或新组名　2026-12-27
 
