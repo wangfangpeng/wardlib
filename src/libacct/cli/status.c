@@ -1,5 +1,6 @@
 #include "api_path.h"
 #include "api_policy.h"
+#include "api_fail_settings.h"
 #include "failure_config.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -48,13 +49,21 @@ static int summary(int fd, ac_span name)
     acct_domain *d = NULL;
     acct_view *v = NULL;
     ac_api_life item;
-    acct_rc rc = acct_open(&cfg, &d);
+    ac_api_fail_settings *pin = NULL;
+    size_t line;
+    acct_rc rc = ac_api_fail_pin(fd, 0, &cfg.failure_policy, &pin, &line);
+    cfg.failure_settings = pin;
+    if (!rc)
+        rc = acct_open(&cfg, &d);
     if (!rc)
         rc = acct_snapshot(d, &actor, &(acct_query){0}, &v);
     if (!rc)
         rc = ac_api_lifecycle(d, &actor, v, name, &item);
     acct_view_drop(&v);
     acct_close(&d);
+    if (!rc)
+        rc = ac_api_fail_current(pin);
+    ac_api_fail_unpin(&pin);
     if (rc)
         return rc == ACCT_NOT_FOUND ? 6 : 1;
     static const char *const states[] = {"unknown", "normal",  "warning", "change",

@@ -4,7 +4,7 @@
 
 /* Frame header and digest, bounded identity rows, every receipt slot and
  * both home and failure extensions must fit simultaneously before publication. */
-_Static_assert(256 + AC_ROWS * (9 * 8 + AC_ID_NAME_MAX + AC_HISTORY_BYTES) + AD_SLOTS * 14 * 8 +
+_Static_assert(256 + AC_ROWS * (9 * 8 + AC_ID_NAME_MAX + AC_HISTORY_BYTES) + AD_SLOTS * 15 * 8 +
                        AD_HOMES_BYTES + AC_API_FAIL_BYTES <=
                    AD_WIRE,
                "metadata frame capacity");
@@ -171,6 +171,9 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
         FIELD(r->outstanding);
         FIELD(r->changes);
         FIELD(r->tables);
+        int all = r->scope.mask == AC_API_RESET_ALL;
+        if (all)
+            FIELD(r->failure_basis);
         r->phase = (acct_phase)limited(w, (uint64_t)r->phase, ACCT_NEW);
         if (!r->number || r->number > s->serial || !r->grant || !r->session || !r->service ||
             !r->scope.request || !r->scope.until || !r->scope.mask ||
@@ -180,8 +183,9 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
             (r->phase != ACCT_NEW && (r->outstanding || r->changes || r->tables)) ||
             (r->phase == ACCT_NEW && (!r->changes || !r->tables)) || (r->outstanding & ~delivery) ||
             r->keep_until < r->scope.until || !ac_api_allowed_valid(r->allowed) ||
-            !ac_api_scope_valid(r->scope.mask) || r->changes > AC_API_BATCH ||
-            r->tables > AD_DEFAULTS ||
+            !ac_api_scope_valid(r->scope.mask) || r->changes > (all ? AC_ROWS : AC_API_BATCH) ||
+            ((r->tables == AD_FAILURES) != (all && r->phase == ACCT_NEW)) ||
+            (r->tables > AD_DEFAULTS && r->tables != AD_FAILURES) ||
             ((r->tables == AD_DEFAULTS) !=
              (r->phase == ACCT_NEW && r->scope.mask == AC_API_DEFAULTS)) ||
             (w->read && duplicate(s->slots, at - 1)))

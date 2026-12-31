@@ -3,6 +3,7 @@
 #include "api_home.h"
 #include "interactive.h"
 #include "failure_config.h"
+#include "fail_admin.h"
 #include "api_path.h"
 #include "settings.h"
 #include "ward_io.h"
@@ -40,7 +41,13 @@ static const struct {
 #else
     {"chpasswd", "(credential updates unavailable)"},
 #endif
+#if ACCT_CORE
     {"faillock", "--user NAME [--reset]"},
+#else
+    {"faillock", "[--user NAME] [--reset] [--dir /etc/ward/faillock] "
+                 "[--conf /etc/security/faillock.conf]\n"
+                 "Omitting --user selects all synthetic records in this workspace."},
+#endif
 #if !ACCT_CORE
 #if ACCT_GSHADOW
     {"gpasswd", "(-a USER | -d USER | -M USERS | -A ADMINS | -r | -R) GROUP"},
@@ -150,39 +157,6 @@ int cli_uncertain(const acct_id *id)
         fprintf(stderr, "%02x", (unsigned)id->bytes[i]);
     fputc('\n', stderr);
     return 1;
-}
-
-static int failure(acct_domain *domain, const acct_actor *actor, char *const *args, size_t n)
-{
-    cli_request op;
-    if (cli_parse("faillock", args, n, NULL, NULL, &op))
-        return 2;
-    if (op.mode == CLI_FAIL_QUERY) {
-        ac_fail_view v;
-        acct_rc rc = ac_api_fail_query(domain, actor, op.target, &v);
-        if (rc != ACCT_OK)
-            return rc == ACCT_NOT_FOUND ? 6 : 1;
-        return printf("count=%" PRIu32 " locked=%u remaining=%" PRIu64
-                      " permanent=%u restricted=%u\n",
-                      v.count, (unsigned)v.locked, v.remaining, (unsigned)v.permanent,
-                      (unsigned)v.restricted) < 0 ||
-               fflush(stdout) != 0;
-    }
-    if (op.mode != CLI_FAIL_CLEAR)
-        return 2;
-    uint64_t request;
-    if (ward_rand_bytes(&request, sizeof(request)) != WARD_OK || !request)
-        return 1;
-    acct_failure event = {0};
-    acct_rc rc = ac_api_fail_reserve(domain, actor, op.target, request, actor->expires, &event);
-    if (rc != ACCT_OK)
-        return rc == ACCT_NOT_FOUND ? 6 : 1;
-    acct_result result = {0};
-    if (acct_lookup(domain, actor, &event.id, &result) != ACCT_OK || result.phase != ACCT_RESERVED)
-        return cli_uncertain(&event.id);
-    if (acct_merge_failure(domain, actor, &event, &result) != ACCT_OK || result.phase != ACCT_NEW)
-        return cli_uncertain(&event.id);
-    return 0;
 }
 
 static int commit(acct_domain *domain, const acct_actor *actor, const cli_request *request,
@@ -388,7 +362,8 @@ int main(int argc, char **argv)
     if (password)
         return report(2);
 #endif
-    if (!password && argc == 3)
+    int accounting = !strcmp(tool, "faillock");
+    if (!password && !accounting && argc == 3)
         return report(2);
     time_t now = time(NULL);
     if (now <= 0)
@@ -400,11 +375,6 @@ int main(int argc, char **argv)
                         .expires = (uint64_t)now + 300,
                         .allowed = password ? AC_API_IMPORT : AC_API_COMMANDS,
                         .role = ACCT_ADMIN};
-    int accounting = !strcmp(tool, "faillock");
-    if (accounting) {
-        actor.role = ACCT_FAIL_ADMIN;
-        actor.allowed = 0;
-    }
     int fd = ac_api_workspace(argv[2]);
     if (fd < 0)
         return report(1);
@@ -431,8 +401,12 @@ int main(int argc, char **argv)
                        .current = cli_current,
                        .retention = 86400,
                        .recipients = 1};
-    if (accounting)
-        cli_failure_config(&cfg);
+    if (accounting) {
+        int code = cli_fail_admin(&cfg, &actor, argv + 3, (size_t)argc - 3);
+        if (close(fd) && !code)
+            code = 1;
+        return code ? report(code) : 0;
+    }
     acct_domain *domain = NULL;
     acct_rc rc = acct_open(&cfg, &domain);
     int code = close(fd) || rc != ACCT_OK;
@@ -444,8 +418,7 @@ int main(int argc, char **argv)
     }
 #endif
     if (!code)
-        code = accounting ? failure(domain, &actor, argv + 3, (size_t)argc - 3)
-                          : execute(domain, &actor, tool, prefix, argv + 3, (size_t)argc - 3);
+        code = execute(domain, &actor, tool, prefix, argv + 3, (size_t)argc - 3);
     acct_close(&domain);
     if (code == 3 && !strcmp(tool, "useradd")) {
         fputs("Invalid defaults value.\n", stderr);

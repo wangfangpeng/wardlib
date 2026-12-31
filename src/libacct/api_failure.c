@@ -1,5 +1,6 @@
 #include "api_disk.h"
 #include "api_failure.h"
+#include "api_fail_settings.h"
 #include "ward_common.h"
 
 #include <string.h>
@@ -485,6 +486,55 @@ static acct_rc settle(ac_api_store *s, const acct_actor *actor, const ac_fail_po
     return ACCT_OK;
 }
 
+/* Read all initialized rows under one domain lock. A reset changes only
+ * this lock-local copy until the entire result and receipt are saved. */
+acct_rc ad_failure_rows(ac_api_store *s, const acct_actor *actor, const ac_fail_policy *policy,
+                        ac_fail_time now, ac_api_fail_report *out, int clear)
+{
+    if (!out || actor->role != (clear ? ACCT_FAIL_RESET : ACCT_FAIL_LIST))
+        return ACCT_DENIED;
+    if (clear) {
+        for (size_t i = 0; i < AC_API_FAIL_CAP; ++i) {
+            ac_api_fail_receipt *r = &s->failures.receipts[i];
+            if (r->phase != ACCT_RESERVED)
+                continue;
+            if (actor->now < r->until)
+                return ACCT_CONFLICT;
+            r->phase = ACCT_OLD;
+        }
+    }
+    for (size_t i = 0; i < s->active.ids.count; ++i) {
+        ac_fail_state *row = &s->failures.rows[i];
+        if (!row->owner.account)
+            continue;
+        if (!same_policy(policy, &row->policy) || (clear && row->at.boot != now.boot))
+            return ACCT_CONFLICT;
+        ac_fail_target current = target(&s->active.ids, i);
+        ac_api_fail_item *item = &out->rows[out->count];
+        acct_rc rc = status(ac_fail_query(row, &current, now, &item->view));
+        if (rc)
+            return rc;
+        item->account = current.owner.account;
+        ++out->count;
+        if (!clear)
+            continue;
+        if (item->view.restricted)
+            return ACCT_RECOVERY;
+        if (s->failures.serial >= INT64_MAX)
+            return ACCT_LIMIT;
+        ac_fail_ticket ticket = {.scope = AC_RESET_FAILURE,
+                                 .target = current,
+                                 .boot = now.boot,
+                                 .revision = item->view.revision,
+                                 .request = ++s->failures.serial,
+                                 .source = actor->service};
+        rc = status(ac_fail_clear(row, &current, now, &ticket));
+        if (rc)
+            return rc;
+    }
+    return ACCT_OK;
+}
+
 static acct_rc execute(ac_api_store *s, const acct_actor *actor, const ac_fail_policy *policy,
                        ac_fail_time now, ac_api_fail_call *call)
 {
@@ -493,6 +543,10 @@ static acct_rc execute(ac_api_store *s, const acct_actor *actor, const ac_fail_p
     if (call->expected_epoch && s->active.ids.version.epoch != call->expected_epoch)
         return ACCT_CONFLICT;
     s->watermark = actor->now;
+    if (call->action == AFAIL_LIST)
+        return ad_failure_rows(s, actor, policy, now, call->report, 0);
+    if (call->action == AFAIL_RESET_ALL)
+        return ad_reset_failures(s, actor, policy, now, call);
     if (call->action == AFAIL_LOOKUP || call->action == AFAIL_CANCEL || call->action == AFAIL_APPLY)
         return settle(s, actor, policy, now, call);
     ac_id_snapshot selected;
@@ -537,11 +591,16 @@ static acct_rc execute(ac_api_store *s, const acct_actor *actor, const ac_fail_p
 acct_rc ac_api_fail_run(ac_api_store *store, const acct_actor *actor, const ac_fail_policy *policy,
                         ac_fail_time now, ac_api_fail_call *call)
 {
-    int write = call->action != AFAIL_QUERY && call->action != AFAIL_LOOKUP;
+    int write =
+        call->action != AFAIL_QUERY && call->action != AFAIL_LOOKUP && call->action != AFAIL_LIST;
     acct_rc rc = ad_enter(store, write);
     if (rc != ACCT_OK)
         return rc;
     rc = ad_load(store, write);
+    /* Re-read fixed sources on the same pinned root under the data lock.
+     * Never call the external principal or clock provider while holding it. */
+    if (!rc && call->settings)
+        rc = ac_api_fail_current_at(call->settings, store->dir);
     if (rc == ACCT_OK)
         rc = execute(store, actor, policy, now, call);
     return ad_leave(store, rc);

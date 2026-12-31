@@ -81,6 +81,7 @@ acct_rc ac_api_lifecycle(acct_domain *d, const acct_actor *a, const acct_view *v
     if (rc != ACCT_OK)
         return rc;
     ac_api_fail_call call = {.action = AFAIL_QUERY, .name = name, .expected_epoch = result.epoch};
+    call.settings = d->cfg.failure_settings;
     rc = ac_api_fail_run(d->store, &final, &d->cfg.failure_policy, clock, &call);
     if (rc != ACCT_OK)
         return rc;

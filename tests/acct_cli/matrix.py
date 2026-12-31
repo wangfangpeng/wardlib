@@ -102,7 +102,7 @@ def cases():
     return catalog, examples
 
 
-def observation(key, tool, n, form, enabled):
+def observation(key, tool, n, form, enabled, core):
     if key in HELP:
         return "帮助", "私有目录用法，未逐字对照"
     if key == "chage.00":
@@ -148,7 +148,13 @@ def observation(key, tool, n, form, enabled):
             return "受限写入", "合成期限字段"
         return "受限写入", "合成组表，按构建联动 gshadow"
     if tool == "faillock":
-        return "拒绝", ("仅测 --dir，--conf 另见命令测试" if key == "FL05" else "无全域操作")
+        if key == "FL05":
+            return "拒绝", "未授权目录，另测固定同域 --dir 与 --conf，core 均拒绝"
+        if core:
+            return "拒绝", "core 不开放全域操作"
+        if key == "FL03":
+            return "只读", "全域列出一条合成记录"
+        return "全域清除", "独立授权，核回执及标准表不变"
     if tool == "chpasswd":
         return "拒绝", "未选受支持的受控导入模式"
     if set(form.split()) & {"-R", "-P", "-Q"} and key != "gpasswd.06":
@@ -284,7 +290,7 @@ def observe(folder, sandbox, core, gshadow):
             require(core and case["core"] == "reject", key + " missing command")
             ledger.append(prefix + ["构建关闭", "core 未生成该入口", "", "", "", "", "", "HOST 合成"])
             continue
-        status, reason = observation(key, tool, n, form, gshadow)
+        status, reason = observation(key, tool, n, form, gshadow, core)
         args = form.replace("@", subject).replace("NEW", f"{tool}x{n}").split()
         original = tables()
         receipt = state.read_bytes()
@@ -292,7 +298,7 @@ def observe(folder, sandbox, core, gshadow):
         p = invoke(tool, args, answers)
         current = tables()
         changes = [k for k, x in current.items() if x != original[k]]
-        success = key in HELP or status in ("受限写入", "只读", "未变", "定向清除", "默认值写回")
+        success = key in HELP or status in ("受限写入", "只读", "未变", "定向清除", "全域清除", "默认值写回")
         exit_code = 0 if success else (1 if key == "usermod.19" else 2)
         require(p.returncode == exit_code, key + " unexpected exit")
         expected = targets(key, tool, gshadow) if status == "受限写入" else set()
@@ -326,7 +332,8 @@ def observe(folder, sandbox, core, gshadow):
                 key + " unexpected defaults backup")
         require(defaults.read_bytes() == config and defaults.stat().st_mode & 0o7777 == 0o600,
                 key + " unexpected useradd defaults")
-        wrote_receipt = status in ("受限写入", "定向清除", "默认值写回") or key in {"usermod.10", "usermod.19"}
+        wrote_receipt = (status in ("受限写入", "定向清除", "全域清除", "默认值写回")
+                         or key in {"usermod.10", "usermod.19"})
         require((receipt != state.read_bytes()) == wrote_receipt,
                 key + " unexpected private state change")
         if not success:
@@ -345,6 +352,11 @@ def observe(folder, sandbox, core, gshadow):
                     b"LOG_INIT=no\n" in p.stdout, key + " defaults")
         elif key == "FL01":
             require(p.stdout.startswith(b"count=0 locked=0"), key + " state query")
+        elif key == "FL03" and not core:
+            require(p.stdout.startswith(b"account=") and p.stdout.count(b"\n") == 1 and
+                    b" count=0 locked=0 " in p.stdout, key + " global summary")
+        elif key == "FL04" and not core:
+            require(not p.stdout, key + " unexpected reset output")
         elif key == "usermod.09":
             subject = "theta"
         ledger.append(prefix + [status, reason, p.returncode, ",".join(changes) or "无", len(p.stdout),

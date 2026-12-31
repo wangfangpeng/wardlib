@@ -10,6 +10,14 @@ typedef struct {
     size_t size;
     char text[AC_LINE_BYTES];
 } ad_source;
+/* Fixed workspace/etc/security/faillock.conf only. Missing components have
+ * zero inode. No descriptor escapes the read and no caller selects a leaf. */
+typedef struct {
+    uint64_t device, root, etc, security;
+    ad_source conf;
+} ad_fail_file;
+int ad_fail_source(int dir, ad_fail_file *out);
+
 typedef struct {
     uint64_t device, parent, generation;
     ad_source login, user;

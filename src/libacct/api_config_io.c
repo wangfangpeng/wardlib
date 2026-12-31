@@ -47,9 +47,13 @@ static int source(int dir, const char *name, uint64_t device, ad_source *out)
     return 1;
 }
 
-static int open_parent(int dir, uint64_t device, uint64_t *inode)
+typedef enum { DIRECTORY_DEFAULT, DIRECTORY_ETC, DIRECTORY_SECURITY } directory_kind;
+static int open_directory(int dir, directory_kind which, uint64_t device, uint64_t *inode)
 {
-    int fd = openat(dir, "default", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    const char *name = which == DIRECTORY_DEFAULT ? "default"
+                       : which == DIRECTORY_ETC   ? "etc"
+                                                  : "security";
+    int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
         return -1;
     struct stat st;
@@ -62,6 +66,33 @@ static int open_parent(int dir, uint64_t device, uint64_t *inode)
     }
     *inode = (uint64_t)st.st_ino;
     return fd;
+}
+
+static int open_parent(int dir, uint64_t device, uint64_t *inode)
+{
+    return open_directory(dir, DIRECTORY_DEFAULT, device, inode);
+}
+
+int ad_fail_source(int dir, ad_fail_file *out)
+{
+    memset(out, 0, sizeof(*out));
+    struct stat st;
+    if (fstat(dir, &st) || !S_ISDIR(st.st_mode) || !st.st_nlink || (st.st_mode & 07777) != 0700 ||
+        st.st_uid != geteuid())
+        return 0;
+    if (!st.st_ino)
+        return 0;
+    out->device = (uint64_t)st.st_dev;
+    out->root = (uint64_t)st.st_ino;
+    int etc = open_directory(dir, DIRECTORY_ETC, out->device, &out->etc);
+    if (etc < 0)
+        return errno == ENOENT;
+    int security = open_directory(etc, DIRECTORY_SECURITY, out->device, &out->security);
+    int ok = (security < 0) ? errno == ENOENT
+                            : source(security, "faillock.conf", out->device, &out->conf);
+    if (security >= 0 && close(security))
+        ok = 0;
+    return close(etc) == 0 && ok;
 }
 
 /* A local drift detector, never a grant. During live publication sources

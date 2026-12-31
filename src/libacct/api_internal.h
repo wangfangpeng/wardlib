@@ -23,12 +23,15 @@ typedef enum {
 #define AC_API_DEFAULTS AC_API_BIT(AC_API_ADMIN_END + 1)
 #define AC_API_LEGACY (AC_API_ALL | AC_API_HOME)
 #define AC_API_V2 (AC_API_LEGACY | AC_API_DEFAULTS)
+#define AC_API_RESET_ALL AC_API_BIT(AC_API_ADMIN_END + 4)
 #define AC_API_MOVE AC_API_BIT(AC_API_ADMIN_END + 2)
 #define AC_API_REMOVE AC_API_BIT(AC_API_ADMIN_END + 3)
 #define AC_API_DIRECTORIES (AC_API_HOME | AC_API_MOVE | AC_API_REMOVE)
 #define AC_API_COMMANDS (AC_API_V2 | AC_API_MOVE | AC_API_REMOVE)
 static inline int ac_api_allowed_valid(uint64_t mask)
 {
+    if (mask == AC_API_RESET_ALL)
+        return 1;
     if (mask & ~(AC_API_COMMANDS | AC_API_IMPORT))
         return 0;
     if ((mask & AC_API_MOVE) && !(mask & AC_API_BIT(AC_USER_HOME)))
@@ -59,8 +62,22 @@ typedef enum {
     ACCT_MIGRATE,
     ACCT_FAIL_ADMIN,
     ACCT_FINALIZE,
-    ACCT_VERIFY_ONLY
+    ACCT_VERIFY_ONLY,
+    ACCT_FAIL_LIST,
+    ACCT_FAIL_RESET
 } acct_role;
+
+typedef struct {
+    uint64_t account;
+    ac_fail_view view;
+} ac_api_fail_item;
+typedef struct {
+    size_t count;
+    ac_api_fail_item rows[AC_ROWS];
+} ac_api_fail_report;
+acct_rc ac_api_fail_list(acct_domain *d, const acct_actor *a, ac_api_fail_report *out);
+acct_rc ac_api_fail_reset_all(acct_domain *d, const acct_actor *a, const acct_id *id,
+                              acct_result *out);
 struct acct_actor {
     uint64_t grant, session, service, now, expires, allowed, recipient;
     acct_role role;
@@ -77,6 +94,8 @@ struct acct_config {
     uint64_t retention, recipients; /* count, 1 through 64 */
     unsigned supported_schemes;     /* 1u << AC_SCHEME_*, migration only */
     ac_fail_policy failure_policy;
+    /* Borrowed through close, if supplied by the workspace monitor. */
+    const struct ac_api_fail_settings *failure_settings;
     acct_rc (*clock)(void *context, ac_fail_time *out);
     acct_rc (*compare)(void *context, ac_scheme scheme, ac_span encoded, acct_secret_span input,
                        acct_verdict *out);

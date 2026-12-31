@@ -31,11 +31,16 @@ static int safe(ac_span s)
     return 1;
 }
 
+static int same_folded(const char *a, const char *b, size_t n);
+
 int ac_api_home_path(ac_span value, int skel)
 {
     size_t n = skel ? 5u : 6u;
     return value.data && value.size > n && !memcmp(value.data, skel ? "/etc/" : "/home/", n) &&
-           safe((ac_span){value.data + n, value.size - n});
+           safe((ac_span){value.data + n, value.size - n}) &&
+           /* This workspace-owned leaf is exclusively for policy files. */
+           !(skel && value.size - n == sizeof("security") - 1 &&
+             same_folded(value.data + n, "security", sizeof("security") - 1));
 }
 
 static int valid_mode(unsigned mode)

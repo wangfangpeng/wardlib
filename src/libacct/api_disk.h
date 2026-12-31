@@ -5,12 +5,14 @@
 #include "api_failure.h"
 #include "api_managed.h"
 
+enum { AD_FAILURES = 1u << 6 };
 enum { AD_SLOTS = 1024, AD_WIRE = 1048576, AD_FILES = AC_TABLES * 2 + 1 };
 typedef struct {
     uint64_t number, grant, session, service, allowed;
     acct_scope scope;
     uint64_t epoch, keep_until, outstanding, changes, tables;
     acct_phase phase;
+    uint64_t failure_basis;
 } ad_receipt;
 
 /* Stateless between calls except for the private descriptor, domain key and
@@ -42,6 +44,10 @@ acct_rc ad_leave(ac_api_store *s, acct_rc rc);
 acct_rc ad_load(ac_api_store *s, int recover);
 /* Read-only candidate pair, closed set of literal filenames. */
 acct_rc ad_candidate(const acct_view *v, int users, ac_issue *issue);
+acct_rc ad_reset_failures(ac_api_store *s, const acct_actor *a, const ac_fail_policy *policy,
+                          ac_fail_time now, ac_api_fail_call *call);
+acct_rc ad_failure_rows(ac_api_store *s, const acct_actor *a, const ac_fail_policy *policy,
+                        ac_fail_time now, ac_api_fail_report *out, int clear);
 acct_rc ad_save(ac_api_store *s);
 acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
                    const ac_api_home *home, const ad_config *config);

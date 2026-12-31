@@ -14,7 +14,7 @@
 
 ## 开发与验证
 
-**2027-01-01　[libacct 隔离候选与运行方法](docs/development/reviews/acct-workspace.md) · [139 项命令观测](docs/development/reviews/acct-workspace-coverage.md)**　已提供静态和共享库、20 个对外符号、core 9 个与 standard 12 个命令入口，另附初始化、预检、状态、恢复、回执和通知工具。支持私有工作区配置写回与备份、模板目录交付、期限交互、固定前缀及候选表核对。仅在私有目录操作合成数据，预览默认关闭。支持范围见逐项观测，正式准入及设备验收仍待核。
+**2027-01-01　[libacct 隔离候选与运行方法](docs/development/reviews/acct-workspace.md) · [139 项命令观测](docs/development/reviews/acct-workspace-coverage.md)**　已提供静态和共享库、20 个对外符号、core 9 个与 standard 12 个命令入口，另附初始化、预检、状态、恢复、回执和通知工具。支持私有工作区配置写回与备份、模板目录交付与托管迁移、计数列举和原子清除、期限交互、固定前缀及候选表核对。仅在私有目录操作合成数据，预览默认关闭。支持范围见逐项观测，正式准入及设备验收仍待核。
 
 **2026-12-28　[libacct 事务恢复与家目录联动](docs/development/reviews/acct-integration.md) · [shadow 4.14.3 的 52 项逐项对照](docs/development/reviews/acct-command-scope.md#52-项逐项对照)**　[账号层源码](src/libacct/)与[回归用例](tests/acct/)限隔离 HOST。新增 32 项受限功能，10 项按策略拒绝，10 项按构建配置裁剪。真实 CLI、提供方、目标板和产品签署仍待完成。
 

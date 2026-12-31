@@ -31,15 +31,19 @@ typedef enum {
     AFAIL_APPLY,
     AFAIL_LOOKUP,
     AFAIL_CANCEL,
-    AFAIL_CHECKPOINT
+    AFAIL_CHECKPOINT,
+    AFAIL_LIST,
+    AFAIL_RESET_ALL
 } ac_api_fail_action;
 typedef struct {
     ac_api_fail_action action;
+    const struct ac_api_fail_settings *settings;
     ac_span name;
     uint64_t request, until, expected_epoch;
     acct_failure event;
     acct_result result;
     ac_fail_view view;
+    ac_api_fail_report *report;
 } ac_api_fail_call;
 acct_rc ac_api_fail_run(ac_api_store *store, const acct_actor *actor, const ac_fail_policy *policy,
                         ac_fail_time now, ac_api_fail_call *call);

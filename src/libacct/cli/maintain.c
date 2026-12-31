@@ -87,14 +87,18 @@ static int maintain(int fd, acct_role role, const acct_id *id, uint64_t permissi
     time_t now = time(NULL);
     if (now <= 0)
         return 1;
-    acct_actor actor = {.grant = (role == ACCT_ADMIN || role == ACCT_FAIL_ADMIN) ? 1u : 2u,
+    acct_actor actor = {.grant = role == ACCT_FAIL_RESET                           ? 3u
+                                 : (role == ACCT_ADMIN || role == ACCT_FAIL_ADMIN) ? 1u
+                                                                                   : 2u,
                         .session = 1,
                         .service = 1,
                         .now = (uint64_t)now,
                         .expires = (uint64_t)now + 300,
                         .role = role,
                         .recipient = role == ACCT_DELIVER ? 1u : 0u,
-                        .allowed = role == ACCT_ADMIN ? permissions : 0};
+                        .allowed = role == ACCT_FAIL_RESET ? AC_API_RESET_ALL
+                                   : role == ACCT_ADMIN    ? permissions
+                                                           : 0};
     acct_config config = {.fd = fd,
                           .gshadow = ACCT_GSHADOW,
                           .context = &actor,
@@ -112,7 +116,7 @@ static int maintain(int fd, acct_role role, const acct_id *id, uint64_t permissi
         result = inventory(d, &actor);
     else if (role == ACCT_DELIVER)
         result = deliver(d, &actor, id);
-    else if (role == ACCT_ADMIN || role == ACCT_FAIL_ADMIN) {
+    else if (role == ACCT_ADMIN || role == ACCT_FAIL_ADMIN || role == ACCT_FAIL_RESET) {
         result = acct_lookup(d, &actor, id, &receipt) != ACCT_OK;
         if (!result) {
             const char *phase = receipt.phase == ACCT_NEW        ? "NEW"
@@ -144,8 +148,12 @@ int main(int argc, char **argv)
         return 2;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         printf("usage: %s --workspace DIR%s\n", base,
-               events  ? " [--ack ID]"
-               : op    ? " [--import|--failure|--legacy|--v2] ID"
+               events ? " [--ack ID]"
+#if ACCT_CORE
+               : op ? " [--import|--failure|--legacy|--v2] ID"
+#else
+               : op ? " [--import|--failure|--failure-all|--legacy|--v2] ID"
+#endif
                : !init ? " [--homes]"
                        : "");
         return 0;
@@ -157,11 +165,12 @@ int main(int argc, char **argv)
     int imported = op && argc == 5 && !strcmp(argv[3], "--import");
     int v2 = op && argc == 5 && !strcmp(argv[3], "--v2");
     int legacy = op && argc == 5 && !strcmp(argv[3], "--legacy");
+    int all = !ACCT_CORE && op && argc == 5 && !strcmp(argv[3], "--failure-all");
     int failure = op && argc == 5 && !strcmp(argv[3], "--failure");
     acct_id id = {0};
-    if (argc != (ack || imported || v2 || legacy || failure ? 5
-                 : op || homes                              ? 4
-                                                            : 3) ||
+    if (argc != (ack || imported || v2 || legacy || failure || all ? 5
+                 : op || homes                                     ? 4
+                                                                   : 3) ||
         ((op || ack) && !parse_id(argv[argc - 1], &id)))
         return 2;
     int fd = ac_api_workspace(argv[2]);
@@ -170,6 +179,7 @@ int main(int argc, char **argv)
     int result = init ? ac_api_store_init(fd, ACCT_GSHADOW) != ACCT_OK
                       : maintain(fd,
                                  events    ? ACCT_DELIVER
+                                 : all     ? ACCT_FAIL_RESET
                                  : failure ? ACCT_FAIL_ADMIN
                                  : op      ? ACCT_ADMIN
                                            : ACCT_MAINTAIN,

@@ -8,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-_Static_assert(AC_API_ADMIN_END + 3 < 64, "the operation mask must cover every edit");
+_Static_assert(AC_API_ADMIN_END + 4 < 64, "the operation mask must cover every edit");
 _Static_assert(sizeof(acct_id) == 16, "IDs are opaque 16-byte values");
 
 static void discard(void *data, size_t size)
@@ -57,7 +57,9 @@ static acct_rc sample(acct_domain *d, const acct_actor *claimed, acct_actor *who
         return ACCT_DENIED;
     d->clock = who->now;
     if (!who->grant || !who->session || !who->service || who->role < ACCT_INSPECT ||
-        who->role > ACCT_VERIFY_ONLY || !ac_api_allowed_valid(who->allowed) ||
+        who->role > ACCT_FAIL_RESET || !ac_api_allowed_valid(who->allowed) ||
+        ((who->role == ACCT_FAIL_RESET) != (who->allowed == AC_API_RESET_ALL)) ||
+        (who->role == ACCT_FAIL_LIST && who->allowed) ||
         (who->role == ACCT_DELIVER ? !who->recipient || who->recipient > d->cfg.recipients
                                    : who->recipient != 0))
         return ACCT_DENIED;
@@ -466,7 +468,8 @@ acct_rc acct_issue_op(acct_domain *d, const acct_actor *a, const acct_scope *sco
     acct_scope fixed = *scope;
     scope = &fixed;
     acct_actor who;
-    acct_rc rc = ac_api_authorize(d, a, ACCT_ADMIN, &who);
+    acct_rc rc = ac_api_authorize(
+        d, a, scope->mask == AC_API_RESET_ALL ? ACCT_FAIL_RESET : ACCT_ADMIN, &who);
     if (rc != ACCT_OK)
         return rc;
     if ((scope->mask & ~who.allowed) || who.now >= scope->until || scope->until > who.expires)
@@ -485,7 +488,13 @@ static acct_rc fail_call(acct_domain *d, const acct_actor *a, ac_api_fail_call *
 {
     if (!d || !a)
         return ACCT_INVALID;
-    if (a->role != ACCT_FAIL_ADMIN && a->role != ACCT_FINALIZE)
+    if (call->action == AFAIL_LIST) {
+        if (a->role != ACCT_FAIL_LIST)
+            return ACCT_DENIED;
+    } else if (call->action == AFAIL_RESET_ALL) {
+        if (a->role != ACCT_FAIL_RESET)
+            return ACCT_DENIED;
+    } else if (a->role != ACCT_FAIL_ADMIN && a->role != ACCT_FINALIZE)
         return ACCT_DENIED;
     char pinned[AC_ID_NAME_MAX];
     int named = call->action == AFAIL_QUERY || call->action == AFAIL_RESERVE ||
@@ -499,7 +508,8 @@ static acct_rc fail_call(acct_domain *d, const acct_actor *a, ac_api_fail_call *
     acct_rc rc = ac_api_authorize(d, a, a->role, &first);
     if (rc != ACCT_OK)
         return rc;
-    if (first.allowed || (call->action == AFAIL_CHECKPOINT && first.role != ACCT_FAIL_ADMIN))
+    if (first.allowed != (call->action == AFAIL_RESET_ALL ? AC_API_RESET_ALL : 0) ||
+        (call->action == AFAIL_CHECKPOINT && first.role != ACCT_FAIL_ADMIN))
         return ACCT_DENIED;
     ac_fail_time now = {0};
     if (!d->cfg.clock)
@@ -516,12 +526,43 @@ static acct_rc fail_call(acct_domain *d, const acct_actor *a, ac_api_fail_call *
     if (rc != ACCT_OK)
         return rc;
     ac_api_fail_call local = *call;
+    local.settings = d->cfg.failure_settings;
     if (named)
         local.name.data = pinned;
     rc = ac_api_fail_run(d->store, &who, &d->cfg.failure_policy, now, &local);
     call->event = local.event;
     call->result = local.result;
     call->view = local.view;
+    return rc;
+}
+
+acct_rc ac_api_fail_list(acct_domain *d, const acct_actor *a, ac_api_fail_report *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    *out = (ac_api_fail_report){0};
+    ac_api_fail_report local = {0};
+    ac_api_fail_call call = {.action = AFAIL_LIST, .report = &local};
+    acct_rc rc = fail_call(d, a, &call);
+    if (!rc)
+        *out = local;
+    (void)ward_memzero(&local, sizeof(local));
+    return rc;
+}
+
+acct_rc ac_api_fail_reset_all(acct_domain *d, const acct_actor *a, const acct_id *id,
+                              acct_result *out)
+{
+    if (!out)
+        return ACCT_INVALID;
+    acct_id pinned = id ? *id : (acct_id){0};
+    *out = (acct_result){0};
+    if (empty(&pinned))
+        return ACCT_INVALID;
+    ac_api_fail_call call = {.action = AFAIL_RESET_ALL, .event.id = pinned};
+    acct_rc rc = fail_call(d, a, &call);
+    if (!rc)
+        *out = call.result;
     return rc;
 }
 
@@ -590,7 +631,8 @@ static acct_rc receipt(acct_domain *d, const acct_actor *a, const acct_id *op, a
         return code;
     }
     acct_actor who;
-    acct_rc rc = ac_api_authorize(d, a, ACCT_ADMIN, &who);
+    acct_rc rc = ac_api_authorize(
+        d, a, a && a->role == ACCT_FAIL_RESET ? ACCT_FAIL_RESET : ACCT_ADMIN, &who);
     if (rc != ACCT_OK)
         return rc;
     acct_result result = {0};

@@ -85,7 +85,7 @@ def exercise(bindir, root, core, gshadow):
     run("chpasswd", "-e", code=2)
     run("chpasswd", code=2)
     run("faillock", "--user", "missing", code=6)
-    run("faillock", "--reset", code=2)
+    run("faillock", "--reset", code=2 if core else 0)
     run("faillock", "--user", "missing", "--user", "root", code=2)
     receipts = (space / ".acct.state").read_bytes()
     run("faillock", "--dir", str(empty), "--user", "root", code=2)

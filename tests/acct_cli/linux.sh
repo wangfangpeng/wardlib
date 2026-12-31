@@ -46,7 +46,7 @@ read -r private <<< "$(pkg-config --static --libs-only-other libacct)"
 # Keep the real disk object separate from the interruptible one.
 gcc "${flags[@]}" -I"$source_root/src/wardlib" -c "$source_root/src/wardlib/utf8.c" \
     "$engine"/{api,api_tree,api_managed,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
-    "$engine"/{api_config_io,api_settings,defaults,user_defaults}.c \
+    "$engine"/{api_config_io,api_settings,api_fail_settings,defaults,user_defaults}.c \
     "$engine"/{api_policy,policy,records,verify,identity,inventory,image}.c \
     "$common"/{memory,entropy,random}.c
 objects=(*.o)
@@ -81,6 +81,8 @@ gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/configuration.c" "$engine/api_disk.c
     "${objects[@]}" -o config-check
 gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/managed.c" "$engine/api_disk.c" \
     "${objects[@]}" -o managed-check
+gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/all_failures.c" "$engine/api_disk.c" \
+    "${objects[@]}" -o all-failures-check
 gcc "${flags[@]}" "$checks/provider.c" "$engine/cli/password.c" "$archive" -o provider-check
 gcc "${flags[@]}" "$checks/parallel.c" "$archive" -o parallel-check
 gcc "${flags[@]}" "$checks/channel.c" "$engine"/{api_channel,executor}.c -o channel-check
@@ -90,6 +92,7 @@ gcc "${flags[@]}" "$checks/channel.c" "$engine"/{api_channel,executor}.c -o chan
 ./tree-check
 ./config-check
 ./managed-check
+./all-failures-check
 mkdir provider parallel
 (cd provider && ../provider-check)
 (cd parallel && ../parallel-check)
@@ -103,6 +106,89 @@ run_tool() {
     "$bin/$1" --workspace "$fixture" "${@:2}"
 }
 
+# Only the synthetic preview's two initialized status rows are listed.
+# Selector strings are logical names interpreted inside this workspace.
+failure_admin() {
+    local fixture f e receipt baseline event id table user form n code
+    local conf=/etc/security/faillock.conf dir=/etc/ward/faillock
+    local -a args tables=(passwd shadow group)
+    fixture=$(mktemp -d "$run_dir/ledger.XXXXXXXX")
+    if [[ $gs == 1 ]]; then tables+=(gshadow); fi
+    run_tool acct-init
+    mkdir "$fixture"/{home,etc} "$fixture"/etc/{security,skel}
+    f="$fixture/etc/security/faillock.conf"
+    printf 'dir = %s\nlock_persist = yes\ndeny = 5\nfail_interval=900\nunlock_time=300\n' "$dir" > "$f"
+    if [[ $gs == 1 ]]; then
+        run_tool faillock --conf "$conf" > out
+        [[ ! -s out ]]
+        run_tool faillock --reset
+        [[ -z $(run_tool acct-events) && $(run_tool acct-fsck) == 'stable epoch=1' ]]
+    fi
+    for user in first second; do
+        run_tool useradd -m "$user"
+        event=$(run_tool acct-events)
+        run_tool acct-events --ack "${event%% *}"
+    done
+    for table in "${tables[@]}"; do cp "$fixture/$table" "before-$table"; done
+    run_tool faillock --user second --reset
+    run_tool faillock --user first --reset
+    baseline=$(run_tool acct-fsck)
+    e=${baseline#stable epoch=}
+    [[ $e =~ ^[1-9][0-9]*$ && -z $(run_tool acct-events) ]]
+    cp "$fixture/.acct.state" ledger-state
+    if [[ $gs == 0 ]]; then
+        for form in '' '--reset' "--dir $dir --user first" "--conf $conf --user second"; do
+            IFS=' ' read -r -a args <<< "$form"
+            code=0
+            run_tool faillock "${args[@]}" > out 2> err || code=$?
+            [[ $code == 2 && ! -s out && -s err ]]
+        done
+        cmp ledger-state "$fixture/.acct.state"
+    else
+        run_tool faillock --dir "$dir" --conf="$conf" > listed
+        for n in 2 3; do
+            echo "account=$n count=0 locked=0 remaining=0 permanent=0 restricted=0"
+        done > expected-list
+        cmp expected-list listed
+        cmp ledger-state "$fixture/.acct.state"
+        run_tool faillock --conf "$conf" --dir="$dir/" --reset
+        event=$(run_tool acct-events)
+        id=${event%% *}
+        [[ $id =~ ^[0-9a-f]{32}$ && $event == "$id epoch=$((e + 1)) tables=64 changes=2" ]]
+        receipt=$(run_tool acct-op --failure-all "$id")
+        [[ $receipt == "NEW epoch=$((e + 1))" ]]
+        code=0
+        run_tool acct-op --failure "$id" > out 2> err || code=$?
+        [[ $code == 1 && ! -s out && -s err ]]
+        run_tool acct-events --ack "$id"
+        [[ -z $(run_tool acct-events) && $(run_tool acct-op --failure-all "$id") == "$receipt" ]]
+        [[ $(run_tool acct-fsck --homes) == "epoch=$((e + 1)) active=2 retired=0 unmatched=0" ]]
+        run_tool faillock > listed
+        cmp expected-list listed
+    fi
+    cp "$fixture/.acct.state" ledger-state
+    run_tool acct-status first | grep -q ' failures=0 failure_lock=0$'
+    for template in /etc/security /etc/SeCuRiTy; do
+        code=0
+        run_tool useradd -m -k "$template" reserved > out 2> err || code=$?
+        [[ $code == 2 && ! -s out && -s err && ! -e $fixture/home/reserved ]]
+    done
+    cmp ledger-state "$fixture/.acct.state"
+    printf 'deny=6\n' > "$f"
+    code=0
+    run_tool faillock --user second --reset > out 2> err || code=$?
+    [[ $code == 1 && ! -s out && -s err ]]
+    code=0
+    run_tool acct-status second > out 2> err || code=$?
+    [[ $code == 1 && ! -s out && -s err ]]
+    cmp ledger-state "$fixture/.acct.state"
+    for table in "${tables[@]}"; do
+        cmp "before-$table" "$fixture/$table"
+        cmp "before-$table" "$fixture/$table-"
+    done
+    echo "PASS synthetic ledger CLI core=$((1-gs)) gshadow=$gs"
+}
+
 for gs in 0 1; do
     profile=(-DACCT_GSHADOW="$gs" -DACCT_CORE="$((1-gs))")
     gcc "${flags[@]}" "${profile[@]}" "$checks/capacity.c" "$archive" -o capacity-check
@@ -112,7 +198,7 @@ for gs in 0 1; do
     bin="$run_dir/bin-$gs"
     mkdir "$bin"
     gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 \
-        "$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive}.c \
+        "$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin}.c \
         "$engine"/{age_display,command,api_path}.c "$archive" -o "$bin/cli"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/maintain.c" \
         "$engine/api_path.c" "$archive" -o "$bin/maintain"
@@ -124,6 +210,7 @@ for gs in 0 1; do
     if [[ $gs == 1 ]]; then tools+=(gpasswd pwck grpck); fi
     for name in "${tools[@]}"; do ln "$bin/cli" "$bin/$name"; done
     for name in acct-init acct-events acct-fsck acct-op; do ln "$bin/maintain" "$bin/$name"; done
+    failure_admin
     fixture=$(mktemp -d "$run_dir/fixture.XXXXXXXX")
     run_tool acct-init
     run_tool useradd -D | grep -q '^HOME=/home$'

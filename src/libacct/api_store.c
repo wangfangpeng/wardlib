@@ -122,6 +122,17 @@ static acct_rc bound(ac_api_store *s, const acct_actor *a, const acct_id *id, ad
     return ACCT_OK;
 }
 
+/* A failure event can change the ledger without changing the account epoch.
+ * Pin the bounded wire image as a separate drift check for reset-all. */
+static acct_rc failure_basis(ac_api_store *s, uint64_t *value)
+{
+    size_t length = 0;
+    acct_rc rc = ac_api_fail_encode(&s->failures, s->wire, sizeof(s->wire), &length);
+    if (!rc)
+        *value = ad_checksum(s->wire, length);
+    return rc;
+}
+
 acct_rc ac_api_store_reserve(ac_api_store *s, const acct_actor *a, const acct_scope *scope,
                              acct_id *out)
 {
@@ -156,6 +167,11 @@ acct_rc ac_api_store_reserve(ac_api_store *s, const acct_actor *a, const acct_sc
                          .epoch = s->active.ids.version.epoch,
                          .keep_until = deadline(s, scope->until),
                          .phase = ACCT_RESERVED};
+    if (scope->mask == AC_API_RESET_ALL) {
+        rc = failure_basis(s, &slot->failure_basis);
+        if (rc)
+            return ad_leave(s, rc);
+    }
     s->watermark = a->now;
     rc = ad_save(s);
     if (!rc)
@@ -180,6 +196,60 @@ acct_rc ac_api_store_lookup(ac_api_store *s, const acct_actor *a, const acct_id 
         *out = (acct_result){*id, r->epoch, phase};
     }
     return ad_leave(s, rc);
+}
+
+/* One metadata replacement carries all effective failure changes, the
+ * operation receipt and one notification. Account tables and administrative
+ * restrictions are not rewritten. A replay returns the existing receipt. */
+acct_rc ad_reset_failures(ac_api_store *s, const acct_actor *a, const ac_fail_policy *policy,
+                          ac_fail_time now, ac_api_fail_call *call)
+{
+    if (a->role != ACCT_FAIL_RESET || a->allowed != AC_API_RESET_ALL)
+        return ACCT_DENIED;
+    ad_receipt *r = NULL;
+    const acct_id *id = &call->event.id;
+    acct_rc rc = bound(s, a, id, &r);
+    if (rc)
+        return rc;
+    if (r->scope.mask != AC_API_RESET_ALL)
+        return ACCT_DENIED;
+    if (r->phase == ACCT_RESERVED) {
+        if (a->now >= r->scope.until)
+            r->phase = ACCT_OLD;
+        else {
+            uint64_t digest;
+            rc = failure_basis(s, &digest);
+            if (rc)
+                return rc;
+            if (r->epoch != s->active.ids.version.epoch || digest != r->failure_basis)
+                return ACCT_CONFLICT;
+            ac_api_fail_report report = {0};
+            rc = ad_failure_rows(s, a, policy, now, &report, 1);
+            size_t count = report.count;
+            (void)ward_memzero(&report, sizeof(report));
+            if (rc)
+                return rc;
+            r->phase = ACCT_OLD;
+            if (count) {
+                if (s->active.ids.version.epoch == UINT64_MAX)
+                    return ACCT_LIMIT;
+                r->epoch = ++s->active.ids.version.epoch;
+                r->phase = ACCT_NEW;
+                r->changes = count;
+                r->tables = AD_FAILURES;
+                r->outstanding =
+                    s->recipients == 64 ? UINT64_MAX : (UINT64_C(1) << s->recipients) - 1;
+            }
+        }
+        r->keep_until = deadline(s, a->now);
+        if (r->keep_until < r->scope.until)
+            r->keep_until = r->scope.until;
+        rc = ad_save(s);
+        if (rc)
+            return rc;
+    }
+    call->result = (acct_result){*id, r->epoch, r->phase};
+    return ACCT_OK;
 }
 
 static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, uint64_t expected,
