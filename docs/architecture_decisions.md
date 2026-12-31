@@ -2,6 +2,14 @@
 
 **架构 v0.2　·　2026-12-31 更新**　产品负责人已确认 R1 首发命令范围、R2～R4 产品准入执行方案、D02、D06、门禁 A 补充决策、12 月 20 日的七项选择、12 月 26 日的两项兼容策略、AC-00 三项产品选择、AG-01 组成员一致性方案、AH-01 和 AH-02 家目录策略、AH-04 建号配置策略、AH-05 父目录策略、AH-06 提交后交付失败的退出码，AG-05.1、AG-05.2、AG-06 组号段与身份规则，AG-02、AG-03.1、AG-03.2、AG-07 组编辑与删除规则，以及 AG-10 重复指定 GID 或新组名的处理规则。D01 仍由业务与安全团队联合选型。第三层和套件名称按 B7 分期决定。技术依据见[架构正文](./architecture_design.md)和[评审记录](./architecture_review.md)。
 
+## libacct 并行开发安排 A　2026-12-31
+
+根据持续开发指令，项目组采用方案 A，同时实施产品源码和 [E01～E06 补证](development/libacct-product-backlog.md)。这是本轮工作安排。用户没有逐项签署新的产品参数、验收结果或准入决定。此处 A 与门禁 A、R1 的首发选择和 B2 的代验选项分别记录。
+
+- 默认关闭的 `WARD_ACCT_PREVIEW` 单独构建库、调用者和命令。只对显式指定的隔离目录与合成数据开展 HOST 验证。`WARD_ACCT_MODEL` 继续独立保留历史对照。禁止安装、系统账号操作、特权执行和产品发布。
+- 按[批次计划](development/libacct-plan.md)先验证可链接接口与一条合成建组流程，逐项补齐文件、恢复和命令行为。开发和独立审核达成一致后可推进下一项隔离实现。未实现、未签或依赖设备的能力分别记录，禁止以宿主默认值代填。
+- [E06 首轮复核](development/reviews/acct-e06.md)关于正式 AC-00 尚未放行的结论有效。按 [SRS §9、§11](requirements_specification.md)核实全部 11 项直接条件后另行决定正式准入。D01/B2 保留两支，IPMI 继续双关停，CMP-05 按构建逐项终审。
+
 ## R1 首发命令范围　2026-12-31
 
 产品负责人已选 **A，首发标准镜像采用 `CLI_PROFILE=standard`**。依据[产品化差距评审](development/reviews/acct-product-gap.md)和 [FR-B-04](requirements_specification.md)，按[开发任务清单](development/libacct-product-backlog.md)执行。
