@@ -181,6 +181,43 @@ joint_inventory() {
     echo "PASS candidate inventory gshadow=$gs"
 }
 
+# Ordinary membership editing must resolve every input on the same
+# snapshot before allocating an operation ID. Use a closed synthetic group.
+unknown_member() {
+    local fixture flag value code table
+    fixture=$(mktemp -d "$run_dir/members.XXXXXXXX")
+    run_tool acct-init
+    run_tool groupadd -g 2020 base
+    run_tool useradd -M -g base -u 2070 player
+    run_tool useradd -M -g base -u 2071 host
+    run_tool groupadd -g 2021 -U player club
+    run_tool gpasswd -A host club
+    for table in passwd group shadow gshadow .acct.state; do
+        cp "$fixture/$table" "$bin/member-$table"
+    done
+    for flag in -a -d -A -M; do
+        case $flag in
+            -a|-d) value=unknown ;;
+            -A|-M) value=player,unknown ;;
+        esac
+        code=0
+        run_tool gpasswd "$flag" "$value" club > out 2> err || code=$?
+        [[ $code == 1 && ! -s out && -s err ]]
+        printf 'Workspace or transaction check failed.\n' > expected-error
+        cmp err expected-error
+        cmp "$bin/member-.acct.state" "$fixture/.acct.state"
+        for table in passwd group shadow gshadow; do
+            cmp "$bin/member-$table" "$fixture/$table"
+            cmp "$bin/member-$table" "$fixture/$table-"
+        done
+    done
+    run_tool gpasswd -M '' club
+    run_tool gpasswd -A '' club
+    grep -qx 'club:x:2021:' "$fixture/group"
+    grep -qx 'club:!::' "$fixture/gshadow"
+    echo "PASS membership prechecks, no reservation on unknown names"
+}
+
 # Only the synthetic preview's two initialized status rows are listed.
 # Selector strings are logical names interpreted inside this workspace.
 failure_admin() {
@@ -357,6 +394,16 @@ for gs in 0 1; do
     mkdir "delivery-$gs"
     (cd "delivery-$gs" && ../delivery-check)
     echo "PASS synthetic notification receiver gshadow=$gs"
+    # Only the private disk object in this target may emit test callbacks.
+    nm "disk-$gs.o" "$archive" > "disk-symbols-$gs"
+    if grep -Eq '[[:space:]](ac_io_(write|fsync|rename)|ac_disk_interrupt)$' "disk-symbols-$gs"; then
+        exit 1
+    fi
+    gcc "${flags[@]}" "${profile[@]}" -DACCT_DISK_TEST -DACCT_DISK_IO_TEST \
+        "$checks/io_faults.c" "$engine/api_disk.c" "${objects[@]}" -o io-faults-check
+    mkdir "disk-faults-$gs"
+    (cd "disk-faults-$gs" && ../io-faults-check)
+    echo "PASS isolated disk failure checks core=$((1-gs))"
     bin="$run_dir/bin-$gs"
     mkdir "$bin"
     cli=("$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin,system_force,self_age,delegate}.c
@@ -391,6 +438,7 @@ for gs in 0 1; do
         (cd "$probe-$gs" && "../$probe-check")
         echo "PASS $probe gshadow=$gs"
     done
+    if [[ $gs == 1 ]]; then unknown_member; fi
     joint_inventory
     failure_admin
     group_pages

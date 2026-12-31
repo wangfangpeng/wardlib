@@ -45,6 +45,30 @@ extern void ac_disk_interrupt(unsigned step);
 #define INTERRUPT(n) ((void)0)
 #endif
 
+/* The I/O fixture owns a separate disk object. The library and commands
+ * bind these calls directly to the platform, without any runtime switch. */
+#if defined(ACCT_DISK_TEST) && defined(ACCT_DISK_IO_TEST)
+extern ssize_t ac_io_write(int fd, const void *data, size_t n);
+extern int ac_io_fsync(int fd);
+extern int ac_io_rename(int from, const char *src, int to, const char *dst);
+#define disk_write ac_io_write
+#define disk_fsync ac_io_fsync
+#define disk_rename ac_io_rename
+#else
+#define disk_write write
+#define disk_fsync fsync
+#define disk_rename renameat
+#endif
+
+/* On EIO the replacement may already be visible. The caller must recover
+ * using the original request instead of retrying under a fresh identity. */
+static acct_rc publish_record(int dir, const char *src, const char *dst)
+{
+    if (!disk_rename(dir, src, dir, dst))
+        return ACCT_OK;
+    return errno == EIO ? ACCT_UNKNOWN : ACCT_IO;
+}
+
 static mode_t mode_for(size_t i)
 {
     return (i == AC_PASSWD || i == AC_GROUP || i == AC_TABLES + AC_PASSWD ||
@@ -69,7 +93,7 @@ static int sync_fd(int fd)
 {
     int rc;
     do {
-        rc = fsync(fd);
+        rc = disk_fsync(fd);
     } while (rc && errno == EINTR);
     return rc == 0;
 }
@@ -134,7 +158,7 @@ static int create_file(int dir, const char *name, mode_t mode, const void *bytes
         return 0;
     const unsigned char *p = bytes;
     while (length) {
-        ssize_t k = write(fd, p, length);
+        ssize_t k = disk_write(fd, p, length);
         if (k < 0 && errno == EINTR)
             continue;
         if (k <= 0)
@@ -696,7 +720,7 @@ static int finish(ac_api_store *s, const unsigned char *d)
         return 0;
     INTERRUPT(31u);
     for (size_t i = 0; i < AD_FILES; ++i) {
-        if (replace[i] && (renameat(s->dir, staged[i], s->dir, names[i]) || !sync_fd(s->dir)))
+        if (replace[i] && (disk_rename(s->dir, staged[i], s->dir, names[i]) || !sync_fd(s->dir)))
             return 0;
         INTERRUPT(10u + (unsigned)i);
     }
@@ -773,8 +797,9 @@ acct_rc ad_save(ac_api_store *s)
     if (digest(s, names[META], 0600, &old) != 1 || old != s->before[META])
         return ACCT_RECOVERY;
     INTERRUPT(40u);
-    if (renameat(s->dir, staged[META], s->dir, names[META]))
-        return ACCT_IO;
+    acct_rc publication = publish_record(s->dir, staged[META], names[META]);
+    if (publication)
+        return publication;
     INTERRUPT(41u);
     if (!sync_fd(s->dir))
         return ACCT_UNKNOWN;
@@ -867,8 +892,9 @@ acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
         !ad_home_prepared(s->dir, d + HOME_OFFSET))
         return ACCT_CONFLICT;
     INTERRUPT(1u);
-    if (renameat(s->dir, prepared, s->dir, decision))
-        return ACCT_IO;
+    acct_rc publication = publish_record(s->dir, prepared, decision);
+    if (publication)
+        return publication;
     INTERRUPT(3u);
     if (!sync_fd(s->dir))
         return ACCT_UNKNOWN;

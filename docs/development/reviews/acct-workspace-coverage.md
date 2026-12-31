@@ -4,7 +4,7 @@
 
 ## 观测口径
 
-[进程矩阵](../../../tests/acct_cli/matrix.py)按[冻结编号](../../../tests/acct/pre05_commands.tsv)核对 shadow 4.14.3 的 134 行和 Linux-PAM 1.5.3 的 FL01～05。每个构建使用一个新建的私有工作区，先初始化合成组与账号，再依次执行样例。后续成员、改名、排序和删除会引用前序结果。**139 行是每种构建的观测清单，不能据此计算兼容通过率。** 四种构建未重跑原版或设备镜像，未回填 PRE-05 正式差分列、签署或 CMP-05 批准。[Linux 单独对照](acct-workspace-linux.md)的 15 例组命令、24 例默认配置、[30 例期限覆盖](../../../tests/acct_cli/age_keys_4143.tsv)、30 例家目录创建和 16 例托管目录迁移与移除（另 2 个不同属主样例未测）使用独立夹具和不同判据，均另计。
+[进程矩阵](../../../tests/acct_cli/matrix.py)按[冻结编号](../../../tests/acct/pre05_commands.tsv)核对 shadow 4.14.3 的 134 行和 Linux-PAM 1.5.3 的 FL01～05。每个构建使用一个新建的私有工作区，先初始化合成组与账号，再依次执行样例。后续成员、改名、排序和删除会引用前序结果。**139 行是每种构建的观测清单，不能据此计算兼容通过率。** 四种构建未重跑原版或设备镜像，未回填 PRE-05 正式差分列、签署或 CMP-05 批准。[Linux 单独对照](acct-workspace-linux.md)的 15 例组命令、24 例默认配置、[30 例期限覆盖](../../../tests/acct_cli/age_keys_4143.tsv)、30 例家目录创建和 16 例托管目录迁移与移除（另 2 个不同属主样例未测）使用独立夹具和不同判据，均另计。组命令增补的 29 例去重及重合项见同一份 Linux 记录。
 
 HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，Release 静动态库均开启。`WARD_ACCT_PREVIEW=ON`，关闭模型、安装与产品构建。命令链接私有执行对象，独立库的外部链接验证另见[交付记录](acct-workspace.md)。
 
@@ -18,6 +18,14 @@ HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，
 - 每行核对退出码、输出通道、具体变化表集合、同代兼容备份、状态文件是否应改变及工作区家目录清单。另核对改名引用、排序配对、系统编号、组标记、期限和默认配置输出等关键结果。CSV 记录可执行文件 SHA-256、退出码及输出长度，不存储输入、账号记录、诊断正文或真实身份。
 - `groupadd -f` 已有同名组经同代复核，无回执变化。`usermod -L` 面对已锁账号保留原表，有操作回执。`usermod -U` 面对仅有锁定标记的账号退出 1，保留取消回执。其余拒绝样例退出 2。FL02 清除合成空计数，标准表不变，私有状态有回执。
 - [CLI 进程测试](../../../tests/acct_cli/cli.py)每个 standard 构建 259 次、每个 core 构建 241 次。[前缀检查](../../../tests/acct_cli/prefix.py)分别为 51 和 48 次。[目录生命周期](../../../tests/acct_cli/lifecycle.py)每种构建 51 次。[失败计数管理](../../../tests/acct_cli/fail_admin.py)每个 standard 构建 85 次，core 80 次。[组分片](../../../tests/acct_cli/split_groups.py)在 standard 的 gshadow 开、关构建分别 71 和 69 次，core 两种构建各 61 次。[系统号段测试](../../../tests/acct_cli/system_ids.py)每种构建 229 次，含 995～999 全部 32 种 GID 占用组合。[期限覆盖](../../../tests/acct_cli/age_keys.py)每种构建 31 次。[只读诊断](../../../tests/acct_cli/read_checks.py)在 standard 的 gshadow 开、关构建分别 72 和 69 次，[候选表](../../../tests/acct_cli/candidate.py)各 41 次。[联合候选预检](../../../tests/acct_cli/preflight.py)在两种档位均可运行，gshadow 开启时各 64 次，关闭时各 57 次。各组补充检查均单独计数，不能加到 139 的分母。
+
+## 同编号反例与裁剪
+
+[反例测试](../../../tests/acct_cli/rejections.py)逐项核对[139 行反例表](acct-workspace-rejections.csv)。按原编号关联 standard 开启 gshadow 的原样例范围，列出各档位的预期退出码或入口关闭。每次运行只验证当前构建，四次导出的预期表须逐字相同。原样例包含拒绝情形，因此同编号两项检查不代表一对已成功的正反差分。
+
+- standard 两种构建分别执行 139 个拒绝样例。core 两种各执行 117 个，另核实 `gpasswd`、`pwck`、`grpck` 对应 22 行均无可执行文件或同名链接。core 保留 `faillock`，FL03～05 的限制按实际调用检查。
+- 各样例共享本构建新建的合成夹具，均须退出码匹配、stdout 为空、stderr 非空，账号表、备份、目录、回执及配置与运行前一致。检查文件清单、模式、inode、链接数、修改及状态变更时间和常规文件字节。不提供真实身份或凭据，空参数拒绝不能证明已支持导入。
+- standard 在另一个工作区再测 14 个 `gpasswd` 请求。目标组缺失优先返回 6。已有组的未知账号、混合列表和两种 `-A/-M` 顺序均在发号前拒绝且不改工作区。开启 gshadow 时未知成员返回 1，关闭时涉及 `-A` 返回 2。已知非成员的删除和重复添加同为 1，仅私有状态文件变化，核对表与备份、业务代次和待投递均未改变。命令未输出操作号，不推断回执内容。另测有效增员、同时设置管理与成员列表和空列表清除，关闭 gshadow 时拒绝管理员设置。
 
 ## 每个编号的结果
 
@@ -43,6 +51,8 @@ HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，
 **组与号段（AC-09b）。** 普通编号限定 1000～60000，涉及编号范围的 `-K` 仅允许收窄。系统号 995～999 只用于隔离测试，`groupadd -r` 优先尝试段内最小已用 GID 的前一位，否则从上界递减，耗尽退出 4。`useradd -r` 的 UID 与私组 GID 分别从上界递减，省略普通期限默认值，拒绝跨段改号。按 AG-05.2，普通 CLI 始终拒绝 `-r -f`。32 种占用组合验证非强制分配规则。另由[受信执行器测试](../../../tests/acct_cli/system_force.c)按需授予独立系统强制权限，重放[冻结的 56 例](../../../tests/acct/group_sysgid.tsv)。其中 46 例同为成功、5 例同为拒绝。s52～56 越出授权号段，原版成功，预览均返回 4，包括同名场景。正式接入还需受信号段、保留号、授权主体及变更复核和差异审批。
 
 AG-01 成员同步、AG-02 空意图、AG-03.1/2 纯分隔符与重复列表、AG-05.1 同名和冲突重选、AG-06 共享 GID 拒绝、AG-07 禁止强删及 AG-10 重复改号或改名均须保持。缺组和缺成员分列 6 与 10。另测无目标 `groupmod` 的追加与帮助参数组合。仍缺目标平台 NSS、全量原版诊断和逐案 CMP-05 终审。
+
+[组命令组合与诊断](../../../tests/acct_cli/group_diagnostics.py)在 standard 启用 gshadow 时核对 108 次进程调用，其余三组各 103 次。[12 个组合](../../../tests/acct/group_combined.tsv)原版均成功，预览仅 q04、q08、q12 的显式清空成功，其余 9 个按空意图与分隔符规则拒绝。q08 同步两张成员表，q12 保留原行序。[29 个失败样本](../../../tests/acct/group_errors.tsv)中，21 个普通样本包括 12 个按原版 stderr 字节数与摘要复核的诊断。d03 不回显从账号表发现的名称，d08 按 AG-07 返回 2，使用说明采用本地文本。另 8 个路径样本在本版均拒绝，已支持的固定 `-P /image` 另测。详细名称诊断仅用于普通入口中符合约束的参数。上述分组不与 Linux 复验次数相加。
 
 **组分片（AC-04a、AC-09b、AC-10a）。** `MAX_MEMBERS_PER_GROUP` 在此 HOST 构建接受 0～64，0 关闭分片。CLI 在一个逻辑组上处理成员、改名和改号，存储按已选宽度写出连续的同名、同 GID、同 `x` 占位的 `group` 行，启用时 `gshadow` 仅保留一行。命令输入中的重复成员按既有规则去重。存储中跨片重复、同名异号或错误宽度必须拒绝。切换限制后，只读检查、改默认值、用户注释和同值改组号保持原物理布局。下一次真实改变 `group` 内容时按新限制重新分片。`grpck -r candidate/group ...` 在切换期间按已持久化宽度核验候选文件。
 
@@ -96,15 +106,13 @@ FL05 在矩阵保留 `--dir missing` 反例。standard 的同域正例另测 `--
 
 矩阵的七条 `-P` 测未授权前缀拒绝。前缀专项另测 `chage` 以及三组和三用户命令，`--workspace OUTER` 后只接受 `-P /image` 或 `--prefix /image`，操作已独立初始化的 `OUTER/image/etc`，核对外层文件和状态不变，拒绝目录创建、迁移与移除。缺前缀时 `chage` 退出 15、`groupadd` 退出 10、其他五项退出 6。`gpasswd -R` 是组限制。真实授权、特权隔离、任意前缀、切根、标准流逐字对照和设备证据仍待完成。准入、安装、签署和性能门槛沿用[产品化任务](../libacct-product-backlog.md)。
 
+**事务与通知补验。** [存储异常测试](../../../tests/acct_cli/io_faults.c)对三表、四表各模拟 21 种提交情形、8 种发号情形和 8 种接收确认情形。覆盖短写、无进展、空间不足、中断、同步及替换失败。按决定持久化与否检查重开后表与备份、回执、通知和重复恢复。仅测试对象注入错误，不能外推硬件掉电结论。
+
+[生命周期事件](../../../tests/acct_cli/delivery.c)另有 15 次业务请求，涉及建删、同名同号重建、改名、成员变更、锁定与解锁及合成标记导入。13 次 NEW 各经容量不足、应答丢失或撤权、重开同号重投和重复确认，核对 13 次实际生效与 13 次幂等重投。主组仍在用及重复锁定两次 OLD 均无通知。未接入真实接收端。
+
 ## 尚未闭合的工作
 
-按能否在工作区独立完成下一步分类。以下合成验证均不批准设备差异，也不解除[E06 正式准入](acct-e06.md)。
-
-| 可继续开发 | 建议验收 |
-| --- | --- |
-| AC-02b、AC-03a 存储异常 | 在专用测试对象模拟短写、空间不足和同步失败，按决定前后核对恢复、回执和备份，避免把进程中断结果套用到文件系统错误 |
-| AC-07c 生命周期事件 | 在建组回收测试之外，按建删、改名、锁定及成员变更等类型核对实际通知，拒绝和同值操作另测 |
-| AC-09、AC-10 命令边界 | 为 139 个编号另建逐项反例与裁剪对照，核实每次拒绝的退出、输出和文件副作用 |
+以下合成验证均不批准设备差异，也不解除[E06 正式准入](acct-e06.md)。各批次的已验证能力与后续工程工作见[交付与验收差距](acct-workspace-closeout.md)。
 
 | 需要外部输入 | 所需证据或决定 |
 | --- | --- |
@@ -139,6 +147,9 @@ for profile in standard core; do
     (cd "$dir" && python3 -B "$repo/tests/acct_cli/settings.py" --bin "$dir/acct/bin" \
        "${args[@]}" --csv > settings.csv)
     cmp "$dir/settings.csv" "$repo/docs/development/reviews/acct-workspace-settings.csv"
+    (cd "$dir" && python3 -B "$repo/tests/acct_cli/rejections.py" --bin "$dir/acct/bin" \
+       "${args[@]}" --csv > rejections.csv)
+    cmp "$dir/rejections.csv" "$repo/docs/development/reviews/acct-workspace-rejections.csv"
   done
 done
 ```

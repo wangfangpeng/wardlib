@@ -1,6 +1,7 @@
 /* A private receiver whose effect is an immutable per-event directory.
  * mkdirat makes effect and duplicate marker one operation. No external calls. */
 #include "api_disk.h"
+#include "api_import.h"
 #include "api_state.h"
 #include "ward_test.h"
 #include <errno.h>
@@ -294,8 +295,248 @@ static int backlog(void)
     return 0;
 }
 
+/* A synthetic initial field permits lock and unlock. It is never presented
+ * for authentication and no comparison or account lookup leaves this test. */
+static acct_rc no_verify(void *ctx, ac_scheme scheme, ac_span encoded, acct_secret_span input,
+                         acct_verdict *out)
+{
+    (void)ctx;
+    (void)scheme;
+    (void)encoded;
+    (void)input;
+    (void)out;
+    return ACCT_UNSUPPORTED;
+}
+
+static acct_rc allow_seed(void *ctx, const acct_id *id, const ac_id_snapshot *snapshot,
+                          ac_scheme scheme, uint32_t rounds)
+{
+    (void)ctx;
+    return id && snapshot->target.owner.account == 2 && snapshot->target.uid == 2100 &&
+                   scheme == AC_SCHEME_SM3 && rounds == 5000
+               ? ACCT_OK
+               : ACCT_DENIED;
+}
+
+static int one_event(receiver *r, const acct_config *cfg, const acct_result *receipt,
+                     unsigned tables)
+{
+    unsigned before = r->created;
+    acct_actor consumer = {.role = ACCT_DELIVER,
+                           .recipient = 1,
+                           .session = 17,
+                           .service = 18,
+                           .grant = 33,
+                           .now = r->actor.now,
+                           .expires = r->actor.expires};
+    r->actor = consumer;
+    acct_event seen;
+    WARD_CHECK(acct_open(cfg, &r->domain) == ACCT_OK);
+    if (!tables) {
+        WARD_CHECK(receipt->phase == ACCT_OLD &&
+                   ac_api_deliver_one(r->domain, &r->actor) == ACCT_NOT_FOUND);
+        acct_close(&r->domain);
+        return 0;
+    }
+    WARD_CHECK(receipt->phase == ACCT_NEW &&
+               acct_notify_next(r->domain, &r->actor, &seen) == ACCT_OK);
+    WARD_CHECK(!memcmp(seen.id.id.bytes, receipt->id.bytes, sizeof(receipt->id.bytes)) &&
+               seen.id.epoch == receipt->epoch && seen.id.recipient == 1 && seen.changes == 1 &&
+               seen.changed_tables == tables);
+    acct_event_id invalid = seen.id;
+    ++invalid.epoch;
+    WARD_CHECK(acct_notify_ack(r->domain, &r->actor, &invalid) == ACCT_NOT_FOUND);
+    invalid = seen.id;
+    ++invalid.recipient;
+    WARD_CHECK(acct_notify_ack(r->domain, &r->actor, &invalid) == ACCT_DENIED);
+    /* Both a full receiver and a committed-but-unconfirmed delivery must
+     * leave the same ID pending, regardless of the next actor's session. */
+    r->action = FULL;
+    WARD_CHECK(ac_api_deliver_one(r->domain, &r->actor) == ACCT_IO && r->created == before);
+    r->action = (before & 1u) ? REVOKE : DROP_RESPONSE;
+    acct_rc rc = ac_api_deliver_one(r->domain, &r->actor);
+    WARD_CHECK(rc == (r->action == REVOKE ? ACCT_DENIED : ACCT_IO) && r->created == before + 1);
+    acct_close(&r->domain);
+    consumer.session += 2;
+    r->actor = consumer;
+    acct_event again;
+    WARD_CHECK(acct_open(cfg, &r->domain) == ACCT_OK &&
+               acct_notify_next(r->domain, &r->actor, &again) == ACCT_OK &&
+               !memcmp(again.id.id.bytes, seen.id.id.bytes, sizeof(seen.id.id.bytes)) &&
+               again.id.epoch == seen.id.epoch && again.id.recipient == seen.id.recipient &&
+               again.changes == 1 && again.changed_tables == tables);
+    r->action = STORE;
+    WARD_CHECK(ac_api_deliver_one(r->domain, &r->actor) == ACCT_OK && r->created == before + 1 &&
+               r->duplicates == before + 1 &&
+               acct_notify_ack(r->domain, &r->actor, &seen.id) == ACCT_OK &&
+               ac_api_deliver_one(r->domain, &r->actor) == ACCT_NOT_FOUND);
+    acct_close(&r->domain);
+    return 0;
+}
+
+static int accounts(void)
+{
+    char path[] = "accounts.XXXXXX", other[] = "receipts.XXXXXX";
+    WARD_CHECK(mkdtemp(path) && mkdtemp(other));
+    int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+    receiver r = {.root = open(path, flags), .inbox = open(other, flags)};
+    WARD_CHECK(r.root >= 0 && r.inbox >= 0 && ac_api_store_init(r.root, ACCT_GSHADOW) == ACCT_OK);
+    acct_config cfg = {.fd = r.root,
+                       .gshadow = ACCT_GSHADOW,
+                       .context = &r,
+                       .current = current,
+                       .recipients = 1,
+                       .retention = 30,
+                       .deliver = deliver,
+                       .delivery_recipient = 1,
+                       .compare = no_verify,
+                       .approve_seed = allow_seed,
+                       .supported_schemes = 1u << AC_SCHEME_SM3};
+    const ac_span unit = {"unit", 4}, team = {"team", 4}, first = {"first", 5},
+                  second = {"second", 6};
+    const unsigned users = (1u << AC_PASSWD) | (1u << AC_SHADOW) | (1u << AC_TABLES);
+    const unsigned groups = (1u << AC_GROUP) | (ACCT_GSHADOW ? (1u << AC_GSHADOW) : 0);
+    const unsigned field = 1u << AC_SHADOW;
+    enum {
+        UNIT,
+        TEAM,
+        ADD,
+        BAD_DROP,
+        SEED,
+        LOCK,
+        LOCK_AGAIN,
+        UNLOCK,
+        JOIN,
+        RENAME,
+        LEAVE,
+        DROP,
+        RECREATE,
+        DROP_AGAIN,
+        REMOVE_GROUP,
+        END
+    };
+    uint64_t epoch = 1;
+    for (unsigned n = UNIT; n < END; ++n) {
+        uint64_t mask = 0;
+        unsigned expected = 0;
+        ac_change c = {0};
+        switch (n) {
+        case UNIT:
+        case TEAM:
+            c = (ac_change){
+                .kind = AC_GROUP_CREATE, .name = n == UNIT ? unit : team, .id = 2000u + n};
+            expected = groups;
+            break;
+        case ADD:
+        case RECREATE:
+            c = (ac_change){.kind = AC_USER_CREATE,
+                            .name = n == ADD ? first : second,
+                            .id = 2100,
+                            .primary = 2000};
+            expected = users;
+            break;
+        case BAD_DROP:
+        case REMOVE_GROUP:
+            c = (ac_change){.kind = AC_GROUP_DROP, .name = unit};
+            expected = n == BAD_DROP ? 0 : groups;
+            break;
+        case SEED:
+            mask = AC_API_IMPORT;
+            expected = field;
+            break;
+        case LOCK:
+        case LOCK_AGAIN:
+        case UNLOCK:
+            mask = AC_API_BIT(n == UNLOCK ? AC_API_USER_UNLOCK : AC_API_USER_LOCK);
+            expected = n == LOCK_AGAIN ? 0 : field;
+            break;
+        case JOIN:
+        case LEAVE:
+            c = (ac_change){.kind = n == JOIN ? AC_GROUP_ADD_MEMBER : AC_GROUP_REMOVE_MEMBER,
+                            .name = team,
+                            .value = n == JOIN ? first : second};
+            expected = groups;
+            break;
+        case RENAME:
+            c = (ac_change){.kind = AC_USER_NAME, .name = first, .value = second};
+            expected = users | groups;
+            break;
+        case DROP:
+        case DROP_AGAIN:
+            c = (ac_change){.kind = AC_USER_DROP, .name = second};
+            expected = users;
+            break;
+        }
+        if (!mask)
+            mask = AC_API_BIT(c.kind);
+        r.actor = (acct_actor){.role = ACCT_ADMIN,
+                               .service = 3,
+                               .session = 4,
+                               .grant = 5,
+                               .allowed = mask,
+                               .now = 864000u + n,
+                               .expires = 865000};
+        acct_actor admin = r.actor;
+        acct_scope scope = {.request = n + 1u, .mask = mask, .until = 864900};
+        acct_query q = {0};
+        acct_view *v = NULL;
+        acct_plan *p = NULL;
+        acct_result result;
+        WARD_CHECK(acct_open(&cfg, &r.domain) == ACCT_OK &&
+                   acct_issue_op(r.domain, &r.actor, &scope, &q.id) == ACCT_OK &&
+                   acct_snapshot(r.domain, &r.actor, &q, &v) == ACCT_OK);
+        if (n == UNIT)
+            r.key = r.domain->store->key.id;
+        WARD_CHECK(r.key && r.key == r.domain->store->key.id);
+        if (n == SEED) {
+            static const char synthetic[] =
+                "$sm3$synthetic$...........................................";
+            ac_api_seed seed = {first, {synthetic, sizeof(synthetic) - 1}};
+            size_t failed;
+            WARD_CHECK(ac_api_seed_plan(v, &seed, 1, &failed, &p) == ACCT_OK && !failed);
+        } else if (n == LOCK || n == LOCK_AGAIN || n == UNLOCK) {
+            WARD_CHECK(ac_api_admin_plan(v, n == UNLOCK ? AC_API_USER_UNLOCK : AC_API_USER_LOCK,
+                                         first, &p) == ACCT_OK);
+        } else {
+            if (n == DROP || n == DROP_AGAIN) {
+                ac_id_snapshot snapshot;
+                WARD_CHECK(!ac_id_read(&v->image->ids, second, &snapshot) &&
+                           snapshot.target.owner.account == (n == DROP ? 2u : 3u));
+            }
+            acct_intent in = {q.id, epoch, &c, 1};
+            acct_rc rc = acct_prepare(r.domain, &r.actor, v, &in, &p);
+            WARD_CHECK(rc == (n == BAD_DROP ? ACCT_CONFLICT : ACCT_OK));
+        }
+        acct_view_drop(&v);
+        unsigned calls = r.calls;
+        if (n == BAD_DROP)
+            WARD_CHECK(!p && acct_cancel_op(r.domain, &r.actor, &q.id, &result) == ACCT_OK);
+        else
+            WARD_CHECK(acct_apply(r.domain, &r.actor, &p, &result) == ACCT_OK && !p);
+        WARD_CHECK(r.calls == calls && !memcmp(result.id.bytes, q.id.bytes, sizeof(q.id.bytes)) &&
+                   (expected ? result.epoch > epoch : result.epoch == epoch));
+        epoch = result.epoch;
+        WARD_CHECK(ac_api_deliver_one(r.domain, &r.actor) == ACCT_DENIED && r.calls == calls);
+        acct_close(&r.domain);
+        WARD_CHECK(!one_event(&r, &cfg, &result, expected));
+        r.actor = admin;
+        acct_id replay;
+        acct_result previous;
+        WARD_CHECK(acct_open(&cfg, &r.domain) == ACCT_OK &&
+                   acct_issue_op(r.domain, &r.actor, &scope, &replay) == ACCT_OK &&
+                   !memcmp(q.id.bytes, replay.bytes, sizeof(q.id.bytes)) &&
+                   acct_lookup(r.domain, &r.actor, &replay, &previous) == ACCT_OK &&
+                   previous.epoch == epoch && previous.phase == result.phase);
+        acct_close(&r.domain);
+    }
+    WARD_CHECK(r.created == END - 2 && r.duplicates == r.created && r.calls == 3 * r.created);
+    WARD_CHECK(!close(r.inbox) && !close(r.root));
+    return 0;
+}
+
 int main(void)
 {
+    WARD_CHECK(!accounts());
     WARD_CHECK(!backlog());
     WARD_CHECK(!run(BREAK_BEFORE, 0) && !run(BREAK_AFTER, 0));
     for (unsigned i = 40; i <= 42; ++i)

@@ -207,16 +207,18 @@ static int members(const ac_cmd_list *list, const ac_scratch *index, cli_request
 
 /* The grammar already rejected malformed fields. Resolve references before
  * reservation, including a private group created in this very batch. */
-static int group_names(const ac_scratch *index, ac_span names, const cli_request *op)
+static int missing_name(const ac_scratch *index, ac_kind table, ac_span names,
+                        const cli_request *op)
 {
     for (size_t start = 0; start < names.size;) {
         size_t end = start;
         while (end < names.size && names.data[end] != ',')
             ++end;
         ac_span item = {names.data + start, end - start};
-        if (!find(index, AC_GROUP, item) &&
-            !(op->count && op->changes[0].kind == AC_GROUP_CREATE && same(item, op->target)))
-            return 6;
+        if (!find(index, table, item) &&
+            !(table == AC_GROUP && op->count && op->changes[0].kind == AC_GROUP_CREATE &&
+              same(item, op->target)))
+            return 1;
         start = end + 1;
     }
     return 0;
@@ -396,7 +398,7 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         case AC_USER_GROUPS:
         case AC_USER_APPEND_GROUPS:
         case AC_USER_REMOVE_GROUPS:
-            if (group_names(index, c.value, out))
+            if (missing_name(index, AC_GROUP, c.value, out))
                 return 6;
             break;
         case AC_GROUP_NAME:
@@ -445,6 +447,18 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         }
         if (append(out, c))
             return 2;
+    }
+    /* Ordinary gpasswd validates every member before reserving a receipt.
+     * Keep option and build restrictions first. The executor still validates
+     * the full plan on its bound snapshot. Delegation has a separate parser. */
+    if (request->tool == AC_TOOL_GPASSWD) {
+        for (size_t i = 0; i < request->count; ++i) {
+            const ac_change *change = &request->changes[i];
+            if ((change->kind == AC_GROUP_ADD_MEMBER || change->kind == AC_GROUP_REMOVE_MEMBER ||
+                 change->kind == AC_GROUP_MEMBERS || change->kind == AC_GROUP_ADMINS) &&
+                missing_name(index, AC_PASSWD, change->value, out))
+                return 1;
+        }
     }
     if (request->tool == AC_TOOL_USERADD)
         return user_defaults(request, binding, index, cfg, out);
