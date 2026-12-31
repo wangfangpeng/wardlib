@@ -309,10 +309,8 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         same(out->target, text("root")))
         return 2;
 
-    if (cfg->login.values[AC_DEF_GROUP_MEMBERS].value) {
-        fputs("Split groups are not available in this workspace.\n", stderr);
-        return 2;
-    }
+    /* The index and edits always refer to one logical group. Storage
+     * applies MAX_MEMBERS_PER_GROUP when publishing new group bytes. */
     int group = request->scope == ACCT_GROUPS;
     ac_kind table = group ? AC_GROUP : AC_PASSWD;
     const ac_ref *target = find(index, table, out->target);

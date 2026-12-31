@@ -25,7 +25,10 @@ struct ac_api_store {
     ad_receipt slots[AD_SLOTS];
     ac_api_fail_book failures;
     ad_home_book homes;
-    ac_image active;
+    ac_image active; /* single logical row for each group */
+    ac_table packed_groups;
+    unsigned group_limit;
+    size_t physical_rows;
     uint64_t before[AD_FILES];
     unsigned char wire[AD_WIRE];
 };

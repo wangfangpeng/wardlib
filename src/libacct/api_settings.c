@@ -1,4 +1,5 @@
 #include "api_state.h"
+#include "api_groups.h"
 #include "api_disk.h"
 #include "user_defaults.h"
 #include "ward_common.h"
@@ -96,6 +97,19 @@ acct_rc ac_api_config_pin(const acct_view *v, acct_plan *p)
         if (rc || old.group != next.group || old.group_count != next.group_count ||
             memcmp(old.groups, next.groups, old.group_count * sizeof(old.groups[0])))
             return ACCT_CONFLICT;
+        unsigned limit = (unsigned)login.values[AC_DEF_GROUP_MEMBERS].value;
+        if (limit && (p->changed & (1u << AC_GROUP))) {
+            /* Reject expansion before a caller can commit this plan. */
+            ac_table *projected = malloc(sizeof(*projected));
+            if (!projected)
+                return ACCT_LIMIT;
+            rc = ad_groups_pack(&p->image->tables[AC_GROUP], limit, projected, NULL);
+            (void)ward_memzero(projected, sizeof(*projected));
+            free(projected);
+            if (rc)
+                return rc;
+        }
+        p->config.group_limit = limit;
     }
     p->config.pinned = malloc(sizeof(*s));
     if (!p->config.pinned)

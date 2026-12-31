@@ -1,4 +1,5 @@
 #include "api_disk.h"
+#include "api_groups.h"
 
 #include <string.h>
 
@@ -100,7 +101,18 @@ static uint64_t limited(wire *w, uint64_t value, uint64_t max)
     } while (0)
 static void records(wire *w, ac_api_store *s, ac_image *image)
 {
-    fixed(w, UINT64_C(0x324154454d434341));
+    /* Unsplit domains retain their byte-exact v2 encoding. V3 binds the
+     * physical width and checksums the committed bytes before unfolding. */
+    const uint64_t v2 = UINT64_C(0x324154454d434341), v3 = UINT64_C(0x334154454d434341);
+    uint64_t tag = word(w, s->group_limit ? v3 : v2);
+    if (tag == v3) {
+        s->group_limit = (unsigned)limited(w, s->group_limit, AC_MEMBERS);
+        if (!s->group_limit)
+            w->bad = 1;
+    } else if (tag == v2)
+        s->group_limit = 0;
+    else
+        w->bad = 1;
     fixed(w, s->key.root);
     fixed(w, s->key.ns);
     fixed(w, s->key.id);
@@ -109,6 +121,8 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
     image->split = 0;
     for (size_t i = 0; i < AC_TABLES; ++i) {
         ac_span field = ac_image_table(image, (ac_kind)i);
+        if (!w->read && s->group_limit && i == AC_GROUP)
+            field = (ac_span){s->packed_groups.bytes, s->packed_groups.length};
         fixed(w, field.size);
         fixed(w, ad_checksum(field.data, field.size));
     }
@@ -204,6 +218,9 @@ size_t ad_encode(ac_api_store *s, const ac_image *image)
             return 0;
         *copy = *image;
     }
+    if (s->group_limit && ad_groups_pack(&copy->tables[AC_GROUP], s->group_limit, &s->packed_groups,
+                                         &s->physical_rows) != ACCT_OK)
+        return 0;
     wire cursor = {s->wire, AD_WIRE - 8, 0, 0, 0};
     records(&cursor, s, copy);
     size_t homes = 0;
@@ -231,7 +248,10 @@ int ad_decode(ac_api_store *s, size_t length)
     wire cursor = {s->wire, length - 8, 0, 1, 0};
     memset(s->slots, 0, sizeof(s->slots));
     records(&cursor, s, &s->active);
+    s->physical_rows = 0;
     if (cursor.bad || cursor.pos > cursor.size ||
+        (s->group_limit && ad_groups_unpack(&s->active, s->group_limit, &s->packed_groups,
+                                            &s->physical_rows) != ACCT_OK) ||
         ac_api_validate(&s->active, s->active.ids.version.epoch, NULL, NULL) != ACCT_OK)
         return 0;
     size_t homes = 0;

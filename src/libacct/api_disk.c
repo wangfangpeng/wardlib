@@ -1,4 +1,5 @@
 #include "api_disk.h"
+#include "api_groups.h"
 #include "api_state.h"
 #include "ward_io.h"
 
@@ -228,6 +229,9 @@ acct_rc ad_leave(ac_api_store *s, acct_rc rc)
 {
     (void)ward_memzero(s->wire, sizeof(s->wire));
     ac_image_clear(&s->active);
+    (void)ward_memzero(&s->packed_groups, sizeof(s->packed_groups));
+    s->physical_rows = 0;
+    s->group_limit = 0;
     (void)ward_memzero(s->slots, sizeof(s->slots));
     (void)ward_memzero(&s->failures, sizeof(s->failures));
     (void)ward_memzero(&s->homes, sizeof(s->homes));
@@ -300,7 +304,8 @@ static int check_pair(ac_api_store *s, int dir, const struct stat *parent, int u
     for (int i = 0; i < AC_TABLES; ++i)
         files[i] = ac_image_table(&s->active, (ac_kind)i);
     ac_scratch index;
-    *issue = ac_check_files(files, s->gshadow, 0, &index);
+    int split = !users && s->group_limit;
+    *issue = ac_check_files(files, s->gshadow, split, &index);
     for (size_t k = 0; k < count; ++k) {
         size_t i = first + k, n;
         if (read_file(dir, names[i], mode_for(i), s->wire, AD_WIRE, &n) != 1 ||
@@ -308,6 +313,11 @@ static int check_pair(ac_api_store *s, int dir, const struct stat *parent, int u
             inspect(dir, names[i], mode_for(i), &st) != 1 || !same_file(proof + k, &st))
             return 0;
     }
+    /* Preserve the original bytes through both reads. Then check width and
+     * canonical joins under the committed layout, independent of login.defs. */
+    if (split && !issue->error &&
+        ad_groups_unpack(&s->active, s->group_limit, &s->packed_groups, NULL) != ACCT_OK)
+        *issue = (ac_issue){AC_LIST, AC_GROUP, 0, 4};
     return !fstatat(s->dir, "candidate", &st, AT_SYMLINK_NOFOLLOW) && same_file(parent, &st);
 }
 
@@ -537,6 +547,12 @@ static acct_rc abandon(int dir, const unsigned char *decision_bytes, acct_rc cau
 acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
                    const ac_api_home *home, const ad_config *config)
 {
+    if (s->group_limit) {
+        acct_rc rc = ad_groups_pack(&candidate->tables[AC_GROUP], s->group_limit, &s->packed_groups,
+                                    &s->physical_rows);
+        if (rc)
+            return rc;
+    }
     unsigned char d[DECISION_SIZE] = {0};
     ad_pack(d, DECISION_MAGIC);
     ad_pack(d + 8, s->key.id);
@@ -562,6 +578,8 @@ acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
                 return abandon(s->dir, d, ACCT_LIMIT);
         } else {
             ac_span file = ac_image_table(candidate, (ac_kind)(i % AC_TABLES));
+            if (s->group_limit && i % AC_TABLES == AC_GROUP)
+                file = (ac_span){s->packed_groups.bytes, s->packed_groups.length};
             bytes = file.data;
             len = file.size;
         }

@@ -223,9 +223,12 @@ acct_rc acct_workspace_status(int fd, acct_summary *out)
     if (!image)
         return ACCT_LIMIT;
     uint64_t epoch = 0;
-    acct_rc rc = ac_api_store_readonly(fd, image, &epoch);
+    size_t rows = 0;
+    acct_rc rc = ac_api_store_readonly(fd, image, &epoch, &rows);
     if (rc == ACCT_OK)
         rc = ac_api_validate(image, epoch, out, NULL);
+    if (!rc && rows)
+        out->group_rows = rows;
     discard(image, sizeof(*image));
     return rc;
 }
@@ -324,10 +327,14 @@ acct_rc acct_snapshot(acct_domain *d, const acct_actor *a, const acct_query *q, 
     int config = who.role == ACCT_ADMIN && who.allowed;
     if (config)
         v->sources = malloc(sizeof(*v->sources));
-    rc = image && (!config || v->sources) ? ac_api_store_load(d->store, image, &epoch, v->sources)
-                                          : ACCT_LIMIT;
+    size_t rows = 0;
+    rc = image && (!config || v->sources)
+             ? ac_api_store_load(d->store, image, &epoch, v->sources, &rows)
+             : ACCT_LIMIT;
     if (rc == ACCT_OK)
         rc = ac_api_validate(image, epoch, &v->summary, NULL);
+    if (!rc && rows)
+        v->summary.group_rows = rows;
     v->subject = AC_ROWS;
     if (rc == ACCT_OK && who.role == ACCT_VERIFY_ONLY)
         rc = pin_comparison(v, image, q->subject);
@@ -864,7 +871,7 @@ acct_rc acct_verify_storage(acct_domain *d, const acct_actor *a, acct_issues *ou
     if (!image)
         return ACCT_LIMIT;
     uint64_t epoch = 0;
-    rc = ac_api_store_load(d->store, image, &epoch, NULL);
+    rc = ac_api_store_load(d->store, image, &epoch, NULL, NULL);
     if (rc == ACCT_OK)
         rc = ac_api_validate(image, epoch, NULL, out);
     discard(image, sizeof(*image));

@@ -47,7 +47,7 @@ read -r private <<< "$(pkg-config --static --libs-only-other libacct)"
 gcc "${flags[@]}" -I"$source_root/src/wardlib" -c "$source_root/src/wardlib/utf8.c" \
     "$engine"/{api,api_tree,api_managed,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
     "$engine"/{api_config_io,api_settings,api_fail_settings,defaults,user_defaults}.c \
-    "$engine"/{api_policy,policy,records,verify,identity,inventory,image}.c \
+    "$engine"/{api_policy,policy,records,verify,identity,inventory,image,api_groups}.c \
     "$common"/{memory,entropy,random}.c
 objects=(*.o)
 gcc "${flags[@]}" -c "$engine/api_disk.c"
@@ -83,8 +83,11 @@ gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/managed.c" "$engine/api_disk.c" \
     "${objects[@]}" -o managed-check
 gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/all_failures.c" "$engine/api_disk.c" \
     "${objects[@]}" -o all-failures-check
+gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/split_restart.c" "$engine/api_disk.c" \
+    "${objects[@]}" -o split-restart-check
 gcc "${flags[@]}" "$checks/provider.c" "$engine/cli/password.c" "$archive" -o provider-check
 gcc "${flags[@]}" "$checks/parallel.c" "$archive" -o parallel-check
+gcc "${flags[@]}" "$checks/group_pages.c" "$archive" -o pages-check
 gcc "${flags[@]}" "$checks/channel.c" "$engine"/{api_channel,executor}.c -o channel-check
 ./api-check
 ./restart-check
@@ -93,6 +96,8 @@ gcc "${flags[@]}" "$checks/channel.c" "$engine"/{api_channel,executor}.c -o chan
 ./config-check
 ./managed-check
 ./all-failures-check
+./split-restart-check
+./pages-check
 mkdir provider parallel
 (cd provider && ../provider-check)
 (cd parallel && ../parallel-check)
@@ -189,6 +194,85 @@ failure_admin() {
     echo "PASS synthetic ledger CLI core=$((1-gs)) gshadow=$gs"
 }
 
+# Reconstruct the expected physical table without using the implementation's
+# serializer. The private table always contains just one logical group row.
+page_check() {
+    local chunks=$1 members=$2 piece
+    {
+        printf 'root:x:0:\nbase:x:1100:\n'
+        while IFS= read -r piece; do printf 'panel:x:2200:%s\n' "$piece"; done <<< "$chunks"
+    } > expected-group
+    cmp expected-group "$fixture/group"
+    cmp expected-group "$fixture/group-"
+    if [[ $gs == 1 ]]; then
+        printf 'root:!::\nbase:!::\npanel:!::%s\n' "$members" > expected-gshadow
+        cmp expected-gshadow "$fixture/gshadow"
+        cmp expected-gshadow "$fixture/gshadow-"
+    else
+        [[ ! -e $fixture/gshadow && ! -e $fixture/gshadow- ]]
+    fi
+}
+
+group_pages() {
+    local fixture login i user code before
+    local all=alfa,bravo,charlie,delta,echo,foxtrot,golf,hotel
+    fixture=$(mktemp -d "$run_dir/pages.XXXXXXXX")
+    login="$fixture/login.defs"
+    run_tool acct-init
+    printf 'MAX_MEMBERS_PER_GROUP 2\n' > "$login"
+    run_tool groupadd -g 1100 base
+    for user in alfa bravo charlie delta echo foxtrot golf hotel; do
+        run_tool useradd -M -N -g base "$user"
+    done
+    run_tool groupadd -g 2200 -U alfa,bravo,charlie,delta,echo panel
+    page_check $'alfa,bravo\ncharlie,delta\necho' alfa,bravo,charlie,delta,echo
+    # A change to the next writer's policy must not reinterpret committed
+    # bytes or turn a metadata-only edit into a group write.
+    printf 'MAX_MEMBERS_PER_GROUP 1\n' > "$login"
+    run_tool chage -m 3 bravo
+    run_tool acct-fsck > /dev/null
+    page_check $'alfa,bravo\ncharlie,delta\necho' alfa,bravo,charlie,delta,echo
+    run_tool groupmod -a -U bravo,foxtrot,foxtrot panel
+    page_check $'alfa\nbravo\ncharlie\ndelta\necho\nfoxtrot' alfa,bravo,charlie,delta,echo,foxtrot
+    if [[ $gs == 1 ]]; then run_tool grpck -r; fi
+    code=0
+    run_tool groupadd -g 2200 duplicate > out 2> err || code=$?
+    [[ $code == 4 && ! -s out && -s err ]]
+    # Two singleton groups, six panel rows and seven groups of eight.
+    for i in 1 2 3 4 5 6 7; do
+        run_tool groupadd -g "$((3000+i))" -U "$all" "bundle$i"
+    done
+    [[ $(wc -l < "$fixture/group") == 64 ]]
+    if [[ $gs == 1 ]]; then [[ $(wc -l < "$fixture/gshadow") == 10 ]]; fi
+    before=$(run_tool acct-fsck)
+    cp "$fixture/group" pages-full
+    if [[ $gs == 1 ]]; then cp "$fixture/gshadow" protected-full; fi
+    code=0
+    run_tool groupmod -a -U hotel panel > out 2> err || code=$?
+    [[ $code == 1 && ! -s out && -s err && $(run_tool acct-fsck) == "$before" ]]
+    cmp pages-full "$fixture/group"
+    cmp pages-full "$fixture/group-"
+    if [[ $gs == 1 ]]; then
+        cmp protected-full "$fixture/gshadow"
+        cmp protected-full "$fixture/gshadow-"
+    fi
+    # Reflow all groups, not only the edited one, on the next actual write.
+    printf 'MAX_MEMBERS_PER_GROUP 0\n' > "$login"
+    run_tool groupmod -a -U hotel panel
+    [[ $(wc -l < "$fixture/group") == 10 ]]
+    grep -qx 'panel:x:2200:alfa,bravo,charlie,delta,echo,foxtrot,hotel' "$fixture/group"
+    for i in 1 2 3 4 5 6 7; do
+        grep -qx "bundle$i:x:$((3000+i)):$all" "$fixture/group"
+    done
+    cmp "$fixture/group" "$fixture/group-"
+    if [[ $gs == 1 ]]; then
+        cmp "$fixture/gshadow" "$fixture/gshadow-"
+        run_tool grpck -r
+    fi
+    run_tool acct-fsck > /dev/null
+    echo "PASS group pages gshadow=$gs (64 rows, rejected 65th, reflowed to 10)"
+}
+
 for gs in 0 1; do
     profile=(-DACCT_GSHADOW="$gs" -DACCT_CORE="$((1-gs))")
     gcc "${flags[@]}" "${profile[@]}" "$checks/capacity.c" "$archive" -o capacity-check
@@ -211,6 +295,7 @@ for gs in 0 1; do
     for name in "${tools[@]}"; do ln "$bin/cli" "$bin/$name"; done
     for name in acct-init acct-events acct-fsck acct-op; do ln "$bin/maintain" "$bin/$name"; done
     failure_admin
+    group_pages
     fixture=$(mktemp -d "$run_dir/fixture.XXXXXXXX")
     run_tool acct-init
     run_tool useradd -D | grep -q '^HOME=/home$'

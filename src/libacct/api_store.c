@@ -40,32 +40,36 @@ acct_rc ac_api_store_open(const acct_config *cfg, ac_api_store **out)
     return rc;
 }
 
-static acct_rc read_locked(ac_api_store *s, ac_image *out, uint64_t *epoch, ad_sources *sources)
+static acct_rc read_locked(ac_api_store *s, ac_image *out, uint64_t *epoch, ad_sources *sources,
+                           size_t *rows)
 {
     acct_rc rc = ad_load(s, 0);
     if (!rc && sources)
         rc = ad_sources_read(s->dir, sources);
     if (!rc) {
         *out = s->active;
+        if (rows)
+            *rows = s->physical_rows;
         *epoch = s->active.ids.version.epoch;
     }
     return ad_leave(s, rc);
 }
 
-acct_rc ac_api_store_readonly(int fd, ac_image *out, uint64_t *epoch)
+acct_rc ac_api_store_readonly(int fd, ac_image *out, uint64_t *epoch, size_t *rows)
 {
     ac_api_store *s = NULL;
     acct_rc rc = ad_attach(fd, 0, -1, &s);
     if (!rc)
-        rc = read_locked(s, out, epoch, NULL);
+        rc = read_locked(s, out, epoch, NULL, rows);
     ac_api_store_close(&s);
     return rc;
 }
 
-acct_rc ac_api_store_load(ac_api_store *s, ac_image *out, uint64_t *epoch, ad_sources *sources)
+acct_rc ac_api_store_load(ac_api_store *s, ac_image *out, uint64_t *epoch, ad_sources *sources,
+                          size_t *rows)
 {
     acct_rc rc = ad_enter(s, 0);
-    return rc ? rc : read_locked(s, out, epoch, sources);
+    return rc ? rc : read_locked(s, out, epoch, sources, rows);
 }
 
 static acct_rc begin(ac_api_store *s, int write)
@@ -300,6 +304,9 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
         r->outstanding = s->recipients == 64 ? UINT64_MAX : (UINT64_C(1) << s->recipients) - 1;
         r->changes = changes;
         r->tables = tables;
+        /* A policy edit alone must never rewrite a previously committed layout. */
+        if (tables & (1u << AC_GROUP))
+            s->group_limit = cfg->group_limit;
         uint64_t next = r->epoch;
         if (!!(r->scope.mask & AC_API_DIRECTORIES) != !!(home && home->account))
             return ad_leave(s, ACCT_DENIED);

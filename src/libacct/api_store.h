@@ -9,10 +9,11 @@
  * Each call receives the verified current monitor value, never client claims. */
 typedef struct ac_api_store ac_api_store;
 acct_rc ac_api_store_init(int fd, int gshadow);
-acct_rc ac_api_store_readonly(int fd, ac_image *out, uint64_t *epoch);
+acct_rc ac_api_store_readonly(int fd, ac_image *out, uint64_t *epoch, size_t *rows);
 acct_rc ac_api_store_open(const acct_config *cfg, ac_api_store **out);
 void ac_api_store_close(ac_api_store **store);
-acct_rc ac_api_store_load(ac_api_store *store, ac_image *out, uint64_t *epoch, ad_sources *sources);
+acct_rc ac_api_store_load(ac_api_store *store, ac_image *out, uint64_t *epoch, ad_sources *sources,
+                          size_t *rows);
 acct_rc ac_api_store_reserve(ac_api_store *store, const acct_actor *actor, const acct_scope *scope,
                              acct_id *out);
 acct_rc ac_api_store_lookup(ac_api_store *store, const acct_actor *actor, const acct_id *id,

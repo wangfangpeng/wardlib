@@ -24,6 +24,7 @@ typedef struct {
 } ad_sources;
 
 typedef struct {
+    unsigned group_limit;
     ad_sources *pinned;
     ad_source *previous;
     char *next;
