@@ -311,7 +311,7 @@ ward_apply_flags(acct_pre05_settings)
 add_test(NAME acct.pre05_settings COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/pre05_settings.py" --probe "$<TARGET_FILE:acct_pre05_settings>")
 set_tests_properties(acct.pre05_settings PROPERTIES LABELS acct TIMEOUT 20)
-foreach(name IN ITEMS catalog recovery command_scope evidence pre03 pre05)
+foreach(name IN ITEMS catalog recovery command_scope evidence pre03 pre05 pre06)
     add_test(NAME acct.${name} COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/${name}.py")
     set_tests_properties(acct.${name} PROPERTIES LABELS acct TIMEOUT 20)

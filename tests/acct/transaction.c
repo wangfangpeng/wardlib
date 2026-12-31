@@ -8,6 +8,7 @@ typedef struct {
     int before, verified;
     ac_tx_rc read_status;
     ac_tx_step trace[64];
+    size_t indices[64];
     uint64_t successor_version;
 } fixture;
 
@@ -39,15 +40,19 @@ static ac_tx_plan plan(void)
     return p;
 }
 
-static fixture initial(void)
+static fixture initial_for(ac_tx_plan p)
 {
     fixture h = {.state = {.domain = {3, 5, 7}, .epoch = 9, .page = 9}};
-    ac_tx_plan p = plan();
     for (size_t i = 0; i < p.count; ++i) {
         ac_tx_item it = p.items[i];
         h.state.images[it.target] = (ac_tx_image){it.mount, it.before};
     }
     return h;
+}
+
+static fixture initial(void)
+{
+    return initial_for(plan());
 }
 
 static ac_tx_rc read_view(void *ctx, ac_tx_state *out)
@@ -63,9 +68,17 @@ static ac_tx_rc persist(void *ctx, ac_tx_step step, size_t index, const ac_tx_st
     const ac_tx_state *s = &h->state;
     if (h->writes >= sizeof(h->trace) / sizeof(*h->trace))
         return AC_TX_MAINTENANCE;
+    h->indices[h->writes] = index;
     h->trace[h->writes++] = step;
     if (h->before && h->cut == h->writes)
         return AC_TX_RESTRICT;
+    if (step == AC_TX_STAGE) {
+        if (index >= s->log.plan.count || index >= AC_TX_LIMIT_ITEMS)
+            return AC_TX_MAINTENANCE;
+        uint32_t added = UINT32_C(1) << index;
+        if ((s->log.staged & added) || next->log.staged != (s->log.staged | added))
+            return AC_TX_MAINTENANCE;
+    }
     if (step == AC_TX_REPLACE) {
         if (s->page || s->log.marker != AC_TX_DURABLE || index >= s->log.plan.count)
             return AC_TX_MAINTENANCE;
@@ -113,16 +126,16 @@ static int reserve(fixture *h)
     return 0;
 }
 
-static int check_finished(fixture *h, int committed)
+static int check_finished_for(fixture *h, int committed, ac_tx_plan p)
 {
     ac_tx_store b = backend(h);
     ac_tx_result out;
-    ac_tx_plan p = plan();
     uint64_t epoch = 0;
     WARD_CHECK(ac_tx_visible(&b, &epoch) == AC_TX_OK && epoch == (committed ? 10u : 9u));
     WARD_CHECK(h->state.log.area == AC_TX_IDLE && h->state.page == epoch);
     for (size_t i = 0; i < p.count; ++i) {
         ac_tx_item it = p.items[i];
+        WARD_CHECK(h->state.images[it.target].mount == it.mount);
         WARD_CHECK(h->state.images[it.target].version == (committed ? it.after : it.before));
     }
     size_t writes = h->writes;
@@ -137,26 +150,53 @@ static int check_finished(fixture *h, int committed)
     return 0;
 }
 
+static int check_finished(fixture *h, int committed)
+{
+    return check_finished_for(h, committed, plan());
+}
+
 /* Retain an unsynced marker in a running process, or model the two permitted
  * restart results. A second interruption can lose the marker until SYNC. */
-static int restart(fixture *h, int mode)
+static void restart(fixture *h, int mode)
 {
     if (h->state.log.marker == AC_TX_PUBLISHED && mode)
         h->state.log.marker = mode == 1 ? AC_TX_NONE : AC_TX_DURABLE;
     h->writes = h->cut = 0;
-    return h->state.log.marker != AC_TX_NONE || h->state.slots[0].result.outcome == AC_TX_NEW;
 }
 
-static int interruptions(void)
+/* Verify the complete trace before using its cut positions as the oracle.
+ * The reservation has a separate test. The final six steps retire the
+ * transaction, publish its stable page and reclaim the four log components. */
+static int forward_order(const fixture *h, size_t count)
 {
-    ac_tx_plan p = plan();
+    static const ac_tx_step tail[] = {AC_TX_EPOCH,        AC_TX_RECEIPT,     AC_TX_RETIRE,
+                                      AC_TX_STABLE_PAGE,  AC_TX_CLEAN_STAGE, AC_TX_CLEAN_PREPARE,
+                                      AC_TX_CLEAN_MARKER, AC_TX_CLEAN_DIR};
+    WARD_CHECK(h->writes == 2 * count + 5 + sizeof(tail) / sizeof(*tail));
+    WARD_CHECK(h->trace[0] == AC_TX_BEGIN);
+    for (size_t i = 0; i < count; ++i) {
+        WARD_CHECK(h->trace[i + 1] == AC_TX_STAGE && h->indices[i + 1] == i);
+        WARD_CHECK(h->trace[count + 5 + i] == AC_TX_REPLACE && h->indices[count + 5 + i] == i);
+    }
+    WARD_CHECK(h->trace[count + 1] == AC_TX_PREPARE);
+    WARD_CHECK(h->trace[count + 2] == AC_TX_BUSY_PAGE);
+    WARD_CHECK(h->trace[count + 3] == AC_TX_PUBLISH);
+    WARD_CHECK(h->trace[count + 4] == AC_TX_SYNC);
+    for (size_t i = 0; i < sizeof(tail) / sizeof(*tail); ++i)
+        WARD_CHECK(h->trace[2 * count + 5 + i] == tail[i]);
+    return 0;
+}
+
+static int interruptions_for(ac_tx_plan p, const char *layout)
+{
     ac_tx_result out;
-    fixture base = initial();
+    fixture base = initial_for(p);
     WARD_CHECK(!reserve(&base));
     fixture complete = base;
     ac_tx_store b = backend(&complete);
     WARD_CHECK(ac_tx_apply(&b, owner, first, &p, &out) == AC_TX_OK);
-    WARD_CHECK(!check_finished(&complete, 1));
+    WARD_CHECK(!forward_order(&complete, p.count));
+    WARD_CHECK(!check_finished_for(&complete, 1, p));
     size_t cases = 0;
     for (size_t cut = 1; cut <= complete.writes; ++cut) {
         fixture partial = base;
@@ -165,6 +205,7 @@ static int interruptions(void)
         WARD_CHECK(ac_tx_apply(&b, owner, first, &p, &out) == AC_TX_RESTRICT);
         WARD_CHECK(out.outcome == AC_TX_EMPTY && partial.writes == cut);
         WARD_CHECK(partial.trace[cut - 1] == complete.trace[cut - 1]);
+        WARD_CHECK(partial.indices[cut - 1] == complete.indices[cut - 1]);
         if (partial.state.log.area == AC_TX_ACTIVE || !partial.state.page) {
             uint64_t epoch = 1;
             WARD_CHECK(ac_tx_visible(&b, &epoch) == AC_TX_RESTRICT && !epoch);
@@ -175,11 +216,19 @@ static int interruptions(void)
         }
         for (int mode = 0; mode <= 2; ++mode) {
             fixture start = partial;
-            int committed = restart(&start, mode);
+            ac_tx_step point = complete.trace[cut - 1];
+            int committed = point >= AC_TX_SYNC || (point == AC_TX_PUBLISH && mode != 1);
+            restart(&start, mode);
             fixture done = start;
             b = backend(&done);
             WARD_CHECK(ac_tx_recover(&b) == AC_TX_OK);
-            WARD_CHECK(!check_finished(&done, committed));
+            WARD_CHECK(!check_finished_for(&done, committed, p));
+            if (point == AC_TX_PUBLISH && !mode)
+                WARD_CHECK(done.writes && done.trace[0] == AC_TX_SYNC);
+            if (point >= AC_TX_STABLE_PAGE)
+                for (size_t i = 0; i < done.writes; ++i)
+                    WARD_CHECK(done.trace[i] >= AC_TX_CLEAN_STAGE &&
+                               done.trace[i] <= AC_TX_CLEAN_DIR);
             ++cases;
             for (size_t second = 1; second <= done.writes; ++second) {
                 for (int before = 0; before <= 1; ++before) {
@@ -190,17 +239,35 @@ static int interruptions(void)
                     WARD_CHECK(ac_tx_recover(&b) == AC_TX_RESTRICT);
                     for (int reboot = 0; reboot <= 2; ++reboot) {
                         fixture final = twice;
-                        int expected = restart(&final, reboot);
+                        /* Only the original unsynced window can still lose the
+                         * decision, before the first recovery sync succeeds. */
+                        int unsynced = point == AC_TX_PUBLISH && !mode && second == 1 && before;
+                        int expected = committed && !(unsynced && reboot == 1);
+                        restart(&final, reboot);
                         b = backend(&final);
                         WARD_CHECK(ac_tx_recover(&b) == AC_TX_OK);
-                        WARD_CHECK(!check_finished(&final, expected));
+                        WARD_CHECK(!check_finished_for(&final, expected, p));
                         ++cases;
                     }
                 }
             }
         }
     }
-    printf("forward steps=%zu recovery checks=%zu\n", complete.writes, cases);
+    printf("layout=%s forward steps=%zu recovery checks=%zu\n", layout, complete.writes, cases);
+    return 0;
+}
+
+static int interruptions(void)
+{
+    static const uint64_t mounts[] = {1, 1, 2, 2, 3, 1, 1, 2, 3};
+    ac_tx_plan p = plan();
+    WARD_CHECK(p.count == sizeof(mounts) / sizeof(*mounts));
+    for (size_t i = 0; i < p.count; ++i)
+        WARD_CHECK(p.items[i].mount == mounts[i]);
+    WARD_CHECK(!interruptions_for(p, "cross"));
+    for (size_t i = 0; i < p.count; ++i)
+        p.items[i].mount = 1;
+    WARD_CHECK(!interruptions_for(p, "same"));
     return 0;
 }
 
