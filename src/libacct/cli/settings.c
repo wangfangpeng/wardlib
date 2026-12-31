@@ -1,39 +1,28 @@
 #include "settings.h"
+#include "output.h"
 
 #include <stdio.h>
 #include <string.h>
 
 static int problem(const char *path, ac_def_rc rc, size_t line, size_t other, const char *key)
 {
-    fprintf(stderr, "%s: %s %s at line %zu", path,
-            rc == AC_DEF_DUPLICATE     ? "duplicate"
-            : rc == AC_DEF_UNSUPPORTED ? "unsupported"
-                                       : "invalid",
-            key ? key : "setting", line);
+    cli_message(stderr, "%s: %s %s at line %zu", path,
+                rc == AC_DEF_DUPLICATE     ? "duplicate"
+                : rc == AC_DEF_UNSUPPORTED ? "unsupported"
+                                           : "invalid",
+                key ? key : "setting", line);
     if (other)
-        fprintf(stderr, " (related line %zu)", other);
+        cli_message(stderr, " (related line %zu)", other);
     fputc('\n', stderr);
     return 1;
 }
 
-/* Neither login.defs nor a command-line override grants another class of
- * identities. Only a subset of the fixed HOST range can be selected. */
 static int ranges(ac_defaults *defs)
 {
-    for (int key = AC_DEF_UID_MIN; key <= AC_DEF_SYS_GID_MIN; key += 2) {
-        int system = key >= AC_DEF_SYS_UID_MIN;
-        uint64_t lo = system ? CLI_SYS_FIRST : CLI_FIRST;
-        uint64_t hi = system ? CLI_SYS_LAST : CLI_LAST;
-        ac_def_value *pair = &defs->values[key];
-        if (!pair[0].origin && !pair[1].origin) {
-            pair[0] = (ac_def_value){lo, 0, AC_DEF_PRODUCT};
-            pair[1] = (ac_def_value){hi, 0, AC_DEF_PRODUCT};
-        } else if (pair[0].value < lo || pair[1].value > hi) {
-            return problem("login.defs", AC_DEF_RANGE, pair[0].line, pair[1].line,
-                           "workspace ID range");
-        }
-    }
-    return !ac_defaults_consistent(defs);
+    size_t lines[2] = {0};
+    if (ac_host_ranges(defs, lines))
+        return 0;
+    return problem("login.defs", AC_DEF_RANGE, lines[0], lines[1], "workspace ID range");
 }
 
 static int settings(const acct_view *view, const ac_scratch *index, cli_config *out, int quiet)
@@ -54,8 +43,8 @@ static int settings(const acct_view *view, const ac_scratch *index, cli_config *
     if (ranges(&out->login))
         return 1;
     if (!quiet && out->login.warnings)
-        fprintf(stderr, "login.defs: %zu unknown settings, first at line %zu\n",
-                out->login.warnings, out->login.first_unknown);
+        cli_message(stderr, "login.defs: %zu unknown settings, first at line %zu\n",
+                    out->login.warnings, out->login.first_unknown);
     if (!index)
         return 0;
     out->has_user = files.has_user;
@@ -74,8 +63,8 @@ static int settings(const acct_view *view, const ac_scratch *index, cli_config *
         return problem("default/useradd", rc, issue.line, issue.previous, names[issue.key]);
     }
     if (out->user.warnings)
-        fprintf(stderr, "default/useradd: %zu unknown settings, first at line %zu\n",
-                out->user.warnings, out->user.first_unknown);
+        cli_message(stderr, "default/useradd: %zu unknown settings, first at line %zu\n",
+                    out->user.warnings, out->user.first_unknown);
     return 0;
 }
 

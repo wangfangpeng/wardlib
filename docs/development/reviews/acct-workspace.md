@@ -60,6 +60,8 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 - [只读清单](../../../tests/acct_cli/inventory.py) 用 `acct-fsck --workspace DIR --homes` 复核托管和隔离树。正常时标准输出为代次及 active、retired、unmatched 计数。存在无法确认的对象时返回 2，摘要改走标准错误。打不开或需要先恢复时返回 1。不打印路径、不修复、不创建回执。不带 `--homes` 的常规检查仍会执行恢复。
 - [创建期限](../../../tests/acct_cli/age_keys.py) 支持普通 `useradd` 在单次调用中使用 `-K` 或 `--key` 覆盖 `PASS_MIN_DAYS`、`PASS_MAX_DAYS` 和 `PASS_WARN_AGE`。按本次全部覆盖值验证最短及最长天数。0 为显式值，最大期限 -1 表示清空。禁止重复键、歧义数字、系统账号和配置编辑混用。未变更既有账号或配置文件。与原版的差异按[逐项对照](../../../tests/acct_cli/age_keys_4143.tsv)登记。
 - [系统组独立授权](../../../src/libacct/api_force.c) 仅供私有执行端。普通命令继续拒绝 `groupadd -r -f`。受信监控端需要单独绑定域、服务、会话、授权号和 995～999 内的有效子区间，校验保留号与探测、行数预算。在写入前用快照重新选号。同名成功不留写回执。见[56 项向量与撤权测试](../../../tests/acct_cli/system_force.c)。
+- [本人期限查询](../../../src/libacct/api_self.c) 仅在私有受信执行器接受 `chage -l` 及日期显示选项。监控端提供当前稳定身份，查询前后复核域、账号代次、UID、会话和有效授权。只返回本人六个期限字段，不授予管理视图。另测[撤权、改名与同名重建](../../../tests/acct_cli/self_age.c)。
+- [登录记录例外](../../../tests/acct_cli/no_log.c) 的 `useradd -l` 和 `--no-log-init` 需要另行授权，绑定工作区、会话、服务和授权号。仅限显式 `default/useradd` 且不创建邮箱的普通建号。限制同时适用于计划与配置复验。普通命令和指定前缀不能选用。合成目录不会写宿主登录记录。
 - [只读检查](../../../tests/acct_cli/read_checks.py) 在 standard 下允许 `pwck` 和 `grpck` 无参数核对本域。显式候选仍限 `-r` 和固定文件组合。按首错提供已知表、行、列及错误种类，隐藏原记录。无损坏修复或自动替换权限。
 - [配置](../../../src/libacct/api_settings.c) 在快照和提交时复核 `login.defs`、`default/useradd`、目录及组索引。建号可使用配置的号段、期限和主组。显式配置文件下创建账号须禁用当前没有提供方的邮箱与登录记录副作用。变更只作用于后续建号，不改变既有账号的失败计数策略。
 - [配置写回](../../../src/libacct/api_config_io.c) 须预建 0700 的 `default`，源与备份需同属主、0600、单链接，最多 65,535 字节。允许修改 HOME、EXPIRE、INACTIVE、GROUP、SHELL。保留无关行和注释。真实变更先交付前版 `useradd-`，再交付 `useradd` 和新状态，表掩码为 32，原账号表与同代备份保持原 inode。同值请求不轮换备份。非协作写入可能使恢复停在原决定，须保留现场。
@@ -76,11 +78,11 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 | 构建 | 命令与表 | 实测范围 |
 | --- | --- | --- |
 | 默认关闭 | core，gshadow 关 | 43/43，包含拒绝错误组合与无安装检查 |
-| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 469/469，含 28 个候选测试组，保留既有阶段一与账号模型回归 |
-| 候选单开，静态及动态 | standard，gshadow 开 | 71/71，含 28 个候选测试组及 43 个工程检查 |
-| ASan，仅静态 | core，gshadow 关 | 本次定向 3/3，分行版本 24/24 |
-| UBSan，仅动态 | standard，gshadow 关 | 本次定向 5/5，分行版本 25/25 |
-| TSan，静态和动态 | core，gshadow 开 | 本次定向 3/3，分行版本 24/24 |
+| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 471/471，含 30 个候选测试组，保留既有阶段一与账号模型回归 |
+| 候选单开，静态及动态 | standard，gshadow 开 | 73/73，含 30 个候选测试组及 43 个工程检查 |
+| ASan，仅静态 | core，gshadow 关 | 本次定向 7/7，分行版本 24/24 |
+| UBSan，仅动态 | standard，gshadow 关 | 本次定向 8/8，分行版本 25/25 |
+| TSan，静态和动态 | core，gshadow 开 | 本次定向 7/7，分行版本 24/24 |
 
 首轮 TSan 的系统号段测试在 90 秒超时。为带检测器的多进程测试单独设置 300 秒上限，保留进程数及原有断言，重跑通过。
 

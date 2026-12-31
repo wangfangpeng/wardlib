@@ -11,6 +11,7 @@ typedef struct {
     uint64_t generation;
 } ac_api_settings;
 
+int ac_api_ordinary_ids(const acct_view *v, uint64_t uid, uint64_t gid);
 acct_rc ac_api_settings_read(const acct_view *v, ac_api_settings *out);
 acct_rc ac_api_defaults_plan(const acct_view *v, ac_span candidate, acct_plan **out);
 

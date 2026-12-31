@@ -1,4 +1,5 @@
 #include "cli.h"
+#include "output.h"
 #include "executor.h"
 #include "admin.h"
 #include "api_home.h"
@@ -98,7 +99,8 @@ static int report(int code)
         reason = "Workspace or transaction check failed.";
         break;
     }
-    fprintf(stderr, "%s\n", reason);
+    fputs(reason, stderr);
+    fputc('\n', stderr);
     return code;
 }
 
@@ -156,8 +158,7 @@ static int check_age(const acct_view *view, const cli_request *request)
 int cli_uncertain(const acct_id *id)
 {
     fputs("Unconfirmed operation. Retain the original ID for lookup, do not resubmit: ", stderr);
-    for (size_t i = 0; i < sizeof(id->bytes); ++i)
-        fprintf(stderr, "%02x", (unsigned)id->bytes[i]);
+    (void)cli_print_id(stderr, id);
     fputc('\n', stderr);
     return 1;
 }
@@ -189,6 +190,8 @@ int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *
             scope.mask |= AC_API_BIT(request->changes[i].kind);
 
     acct_query query = {0};
+    if (request->no_log_init)
+        scope.mask |= AC_API_NO_LOG;
     if (acct_issue_op(domain, actor, &scope, &query.id) != ACCT_OK)
         return 1;
     acct_result result = {0};
@@ -236,6 +239,8 @@ int cli_execute(acct_domain *domain, const acct_actor *actor, const char *tool, 
 {
     if (!domain || !actor || !tool || (!args && n))
         return 2;
+    if (actor->role == ACCT_SELF_AGE)
+        return !prefix && !strcmp(tool, "chage") ? cli_self_age(domain, actor, args, n) : 2;
     if (actor->allowed == AC_API_SYSTEM_FORCE)
         return !prefix && !strcmp(tool, "groupadd") ? cli_system_force(domain, actor, args, n) : 2;
     int admin = cli_admin(domain, actor, tool, args, n);
@@ -257,6 +262,7 @@ int cli_execute(acct_domain *domain, const acct_actor *actor, const char *tool, 
     if (acct_snapshot(domain, actor, &query, &view) == ACCT_OK &&
         acct_status(view, &summary) == ACCT_OK && ac_api_read_index(view, &index) == ACCT_OK &&
         !cli_settings(view, useradd ? &index : NULL, &cfg)) {
+        cfg.allow_no_log = useradd && !defaults && !prefix && (actor->allowed & AC_API_NO_LOG);
         if (defaults)
             code = cli_defaults(&cfg, args, n, text, &request);
         else if (dialog)

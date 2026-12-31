@@ -8,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-_Static_assert(AC_API_ADMIN_END + 5 < 64, "the operation mask must cover every edit");
+_Static_assert(AC_API_ADMIN_END + 6 < 64, "the operation mask must cover every edit");
 _Static_assert(sizeof(acct_id) == 16, "IDs are opaque 16-byte values");
 
 static void discard(void *data, size_t size)
@@ -32,6 +32,17 @@ static int same(const acct_actor *a, const acct_actor *b)
 
 /* No untrusted request can supply the effective actor. The callback is
  * evaluated outside store operations. Its lifetime belongs to the executor. */
+/* No command-line option can supply this authority. During the first
+ * sample the directory is not open yet. Recheck its ID before returning. */
+static int log_exception(const acct_domain *d, const acct_actor *a)
+{
+    if (!(a->allowed & AC_API_NO_LOG))
+        return 1;
+    const ac_no_log_policy *p = &d->cfg.no_log;
+    return a->role == ACCT_ADMIN && p->domain && (!d->store || p->domain == d->store->key.id) &&
+           p->grant == a->grant && p->service == a->service && p->session == a->session;
+}
+
 static acct_rc sample(acct_domain *d, const acct_actor *claimed, acct_actor *who)
 {
     if (!d)
@@ -57,7 +68,9 @@ static acct_rc sample(acct_domain *d, const acct_actor *claimed, acct_actor *who
         return ACCT_DENIED;
     d->clock = who->now;
     if (!who->grant || !who->session || !who->service || who->role < ACCT_INSPECT ||
-        who->role > ACCT_FAIL_RESET || !ac_api_allowed_valid(who->allowed) ||
+        who->role > ACCT_SELF_AGE || !ac_api_allowed_valid(who->allowed) ||
+        (who->role == ACCT_SELF_AGE && (who->allowed || !d->cfg.self_identity)) ||
+        !log_exception(d, who) ||
         (who->allowed == AC_API_SYSTEM_FORCE && !ac_api_force_allowed(d, who)) ||
         ((who->role == ACCT_FAIL_RESET) != (who->allowed == AC_API_RESET_ALL)) ||
         (who->role == ACCT_FAIL_LIST && who->allowed) ||
@@ -129,6 +142,8 @@ acct_rc acct_open(const acct_config *cfg, acct_domain **out)
     acct_rc rc = sample(d, NULL, &who);
     if (rc == ACCT_OK)
         rc = ac_api_store_open(&d->cfg, &d->store);
+    if (!rc && !log_exception(d, &who))
+        rc = ACCT_DENIED;
     if (!rc && who.allowed == AC_API_SYSTEM_FORCE && !ac_api_force_allowed(d, &who))
         rc = ACCT_DENIED;
     if (rc != ACCT_OK) {
@@ -722,6 +737,30 @@ acct_rc acct_prepare(acct_domain *d, const acct_actor *a, const acct_view *v, co
     return ac_api_prepare_home(d, a, v, in, (ac_span){0}, out);
 }
 
+/* An exception can describe just one new ordinary account. Its optional
+ * private group must match that account. No edits to existing peers. */
+static int single_creation(const acct_view *v, const acct_intent *in)
+{
+    uint64_t mask = v->scope.mask;
+    size_t n = in->changes[0].kind == AC_GROUP_CREATE;
+    if (n >= in->count || in->changes[n].kind != AC_USER_CREATE)
+        return 0;
+    const ac_change *add = &in->changes[n];
+    if (!add->name.data || !add->name.size || add->name.size > AC_ID_NAME_MAX ||
+        !ac_api_ordinary_ids(v, add->id, add->primary) || (n && in->changes[0].id != add->primary))
+        return 0;
+    uint64_t used = mask & (AC_API_NO_LOG | AC_API_HOME);
+    for (size_t i = 0; i < in->count; ++i) {
+        const ac_change *c = &in->changes[i];
+        if ((unsigned)c->kind >= AC_EDIT_BOUND || (i != n && c->kind == AC_USER_CREATE) ||
+            (i && c->kind == AC_GROUP_CREATE) || !c->name.data || c->name.size != add->name.size ||
+            memcmp(c->name.data, add->name.data, c->name.size))
+            return 0;
+        used |= AC_API_BIT(c->kind);
+    }
+    return used == mask;
+}
+
 static acct_rc prepare_changes(acct_domain *d, const acct_actor *a, const acct_view *v,
                                const acct_intent *in, ac_span selected, const uint64_t *force,
                                acct_plan **out)
@@ -751,6 +790,8 @@ static acct_rc prepare_changes(acct_domain *d, const acct_actor *a, const acct_v
     if (rc != ACCT_OK)
         return rc;
     if (!same(&v->who, &who) || who.now >= v->who.expires)
+        return ACCT_DENIED;
+    if ((v->scope.mask & AC_API_NO_LOG) && !single_creation(v, in))
         return ACCT_DENIED;
     rc = reservation(d, &who, &v->id, &v->scope, NULL);
     if (rc != ACCT_OK)

@@ -331,8 +331,8 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         out->iso = request->iso8601;
         return find(index, AC_PASSWD, out->target) ? 0 : 6;
     }
-    if (request->kind != AC_CMD_EDIT || !request->count || binding->no_log_init ||
-        same(out->target, text("root")))
+    if (request->kind != AC_CMD_EDIT || !request->count ||
+        binding->no_log_init != out->no_log_init || same(out->target, text("root")))
         return 2;
 
     /* The index and edits always refer to one logical group. Storage
@@ -375,6 +375,8 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
                 return 9;
             break;
         case AC_GROUP_DROP:
+            if (!target)
+                return 6;
             for (size_t j = 0; j < index->used[AC_PASSWD]; ++j)
                 if (index->rows[AC_PASSWD][j].primary == target->id)
                     return 8;
@@ -474,7 +476,14 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
             return 2;
         if (!cfg)
             return 2;
-        if (cfg->has_user && (cfg->user.log_init || cfg->user.create_mail)) {
+        /* Even a file that already disables log initialization cannot authorize
+         * -l. Only a bound, explicit request adds the dedicated receipt bit. */
+        if (binding.no_log_init) {
+            if (!cfg->allow_no_log || !cfg->has_user || home.system)
+                return 2;
+            out->no_log_init = 1;
+        }
+        if (cfg->has_user && (cfg->user.create_mail || (cfg->user.log_init && !out->no_log_init))) {
             fputs("The workspace has no login-record or mail provider.\n", stderr);
             return 2;
         }

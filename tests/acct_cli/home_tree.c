@@ -410,7 +410,8 @@ static int projected(enum position where)
     int fd = setup(0, 1);
     WARD_CHECK(fd >= 0 && !renameat(fd, "etc/skel", fd, "etc/skel-2"));
     WARD_CHECK(!mkdirat(fd, "default", 0700));
-    const char *user = where == MASK_ONLY ? "SKEL=/etc/other\n" : "SKEL=/etc/skel-2\n";
+    const char *user =
+        where == MASK_ONLY ? "LOG_INIT=no\nSKEL=/etc/other\n" : "LOG_INIT=no\nSKEL=/etc/skel-2\n";
     const char *login = where == MASK_ONLY ? "UMASK 022\n" : "UMASK 077\nHOME_MODE 0750\n";
     WARD_CHECK(!write_item(fd, "login.defs", 0600, login, strlen(login)));
     WARD_CHECK(!write_item(fd, "default/useradd", 0600, user, strlen(user)));

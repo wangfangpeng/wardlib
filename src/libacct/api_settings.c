@@ -1,5 +1,6 @@
 #include "api_state.h"
 #include "api_groups.h"
+#include "api_ranges.h"
 #include "api_disk.h"
 #include "user_defaults.h"
 #include "ward_common.h"
@@ -9,6 +10,17 @@
 static ac_span span(const ad_source *f)
 {
     return (ac_span){f->text, f->size};
+}
+
+int ac_api_ordinary_ids(const acct_view *v, uint64_t uid, uint64_t gid)
+{
+    const ad_sources *s = v->sources;
+    ac_defaults defs;
+    if (!s || !s->user.inode || ac_defaults_parse(span(&s->login), s->generation, &defs, NULL) ||
+        !ac_host_ranges(&defs, NULL))
+        return 0;
+    return uid >= defs.values[AC_DEF_UID_MIN].value && uid <= defs.values[AC_DEF_UID_MAX].value &&
+           gid >= defs.values[AC_DEF_GID_MIN].value && gid <= defs.values[AC_DEF_GID_MAX].value;
 }
 
 acct_rc ac_api_settings_read(const acct_view *v, ac_api_settings *out)
@@ -85,6 +97,8 @@ acct_rc ac_api_config_pin(const acct_view *v, acct_plan *p)
     const ad_sources *s = v->sources;
     if (!s || !s->generation || !p->image)
         return ACCT_DENIED;
+    if ((v->scope.mask & AC_API_NO_LOG) && !s->user.inode)
+        return ACCT_DENIED;
     if (s->login.inode || s->user.inode) {
         if (v->scope.mask == AC_API_IMPORT)
             return ACCT_DENIED;
@@ -95,6 +109,11 @@ acct_rc ac_api_config_pin(const acct_view *v, acct_plan *p)
         acct_rc rc = parse(v->image, s, span(&s->user), &src, &login, &index, &old);
         if (rc)
             return rc;
+        /* A broad grant alone is not a creation. The identity high-water
+         * mark advances even if the same batch also removes an account. */
+        if (s->user.inode && p->image->ids.version.issued > v->image->ids.version.issued &&
+            (old.create_mail || (old.log_init && !(v->scope.mask & AC_API_NO_LOG))))
+            return ACCT_DENIED;
         rc = parse(p->image, s, span(&s->user), &src, &login, &index, &next);
         if (rc || old.group != next.group || old.group_count != next.group_count ||
             memcmp(old.groups, next.groups, old.group_count * sizeof(old.groups[0])))

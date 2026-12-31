@@ -47,7 +47,7 @@ read -r private <<< "$(pkg-config --static --libs-only-other libacct)"
 gcc "${flags[@]}" -I"$source_root/src/wardlib" -c "$source_root/src/wardlib/utf8.c" \
     "$engine"/{api,api_tree,api_managed,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
     "$engine"/{api_config_io,api_settings,api_fail_settings,defaults,user_defaults}.c \
-    "$engine"/{api_policy,policy,records,verify,identity,inventory,image,api_groups,api_force}.c \
+    "$engine"/{api_policy,policy,records,verify,identity,inventory,image,api_groups,api_force,api_self}.c \
     "$common"/{memory,entropy,random}.c
 objects=(*.o)
 gcc "${flags[@]}" -c "$engine/api_disk.c"
@@ -281,15 +281,17 @@ for gs in 0 1; do
     echo "PASS receipt capacity gshadow=$gs"
     bin="$run_dir/bin-$gs"
     mkdir "$bin"
-    cli=("$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin,system_force}.c
+    cli=("$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin,system_force,self_age}.c
          "$engine"/{age_display,command,api_path}.c)
     gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$engine/cli/entry.c" \
         "${cli[@]}" "$archive" -o "$bin/cli"
-    gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$checks/system_force.c" \
-        "${cli[@]}" "$archive" -o force-check
-    mkdir "force-$gs"
-    (cd "force-$gs" && ../force-check)
-    echo "PASS scoped system group replay gshadow=$gs"
+    for probe in system_force self_age no_log; do
+        gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$checks/$probe.c" \
+            "${cli[@]}" "$archive" -o "$probe-check"
+        mkdir "$probe-$gs"
+        (cd "$probe-$gs" && "../$probe-check")
+        echo "PASS scoped $probe replay gshadow=$gs"
+    done
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/maintain.c" \
         "$engine/api_path.c" "$archive" -o "$bin/maintain"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/preflight.c" \
@@ -541,6 +543,21 @@ group_case d04 2 unchanged groupdel -f base
 group_case k01 2 unchanged groupmod -g 1000 -g 1004 base
 group_case k17 2 unchanged groupadd -g 1004 -g 1007 extra
 group_case k18 2 unchanged groupadd -g 1004 --gid=1004 extra
+gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$checks/linux_age_probe.c" \
+    "${cli[@]}" "$archive" -o age-display-check
+count=0
+while IFS=$'\t' read -r id fields zone command rc last expires inactive account min max warn bytes digest errors; do
+    if [[ $id == sample ]]; then continue; fi
+    [[ $command == './tools/chage '* && ( $zone == UTC || $zone == EST5 ) && $rc == 0 && $errors == 0 ]]
+    read -r -a options <<< "${command#./tools/chage }"
+    TZ="$zone" ./age-display-check "$id" "$fields" "${options[@]}" > date-text 2> date-errors
+    [[ ! -s date-errors && $(wc -c < date-text) == "$bytes" ]]
+    [[ $(sha256sum date-text | cut -d' ' -f1) == "$digest" ]]
+    printf '%s\n' "$id" >> display-tested
+    count=$((count + 1))
+done < "$tests/age_observations.tsv"
+[[ $count == 66 && $(sort -u display-tested | wc -l) == 66 ]]
+echo "PASS $count parsed age display vectors"
 bash "$checks/linux_defaults.sh" "$bin" "$run_dir"
 bash "$checks/linux_age_keys.sh" "$bin" "$run_dir"
 bash "$checks/linux_home.sh" "$bin" "$run_dir"

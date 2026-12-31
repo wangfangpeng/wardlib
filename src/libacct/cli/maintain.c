@@ -1,4 +1,5 @@
 #include "api_path.h"
+#include "output.h"
 #include "api_store.h"
 #include "api_disk.h"
 #include "api_state.h"
@@ -37,9 +38,8 @@ static int deliver(acct_domain *d, const acct_actor *actor, const acct_id *ack)
     if (ack)
         return memcmp(ack, &event.id.id, sizeof(*ack)) != 0 ||
                acct_notify_ack(d, actor, &event.id) != ACCT_OK;
-    for (size_t i = 0; i < sizeof(event.id.id.bytes); ++i)
-        if (printf("%02x", (unsigned)event.id.id.bytes[i]) < 0)
-            return 1;
+    if (cli_print_id(stdout, &event.id.id))
+        return 1;
     return printf(" epoch=%" PRIu64 " tables=%u changes=%zu\n", event.id.epoch,
                   event.changed_tables, event.changes) < 0 ||
            fflush(stdout);
@@ -75,8 +75,8 @@ static int inventory(acct_domain *d, const acct_actor *actor)
     if (rc || ac_api_authorize(d, &pinned, ACCT_MAINTAIN, &final) != ACCT_OK)
         return 1;
     FILE *stream = unmatched ? stderr : stdout;
-    if (fprintf(stream, "epoch=%" PRIu64 " active=%zu retired=%zu unmatched=%zu\n", epoch, active,
-                retired, unmatched) < 0 ||
+    if (cli_message(stream, "epoch=%" PRIu64 " active=%zu retired=%zu unmatched=%zu\n", epoch,
+                    active, retired, unmatched) < 0 ||
         fflush(stream))
         return 1;
     return unmatched ? 2 : 0;

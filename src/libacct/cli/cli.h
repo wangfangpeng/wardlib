@@ -5,16 +5,11 @@
 #include "image.h"
 #include "user_defaults.h"
 #include "api_force.h"
+#include "api_ranges.h"
 
 /* Only this projection crosses from the command grammar into the new executor.
  * No domain, authority, reservation or private command object crosses with it. */
-enum {
-    CLI_BATCH = 16,
-    CLI_SYS_FIRST = 995,
-    CLI_SYS_LAST = 999,
-    CLI_FIRST = 1000,
-    CLI_LAST = 60000
-};
+enum { CLI_BATCH = 16, CLI_FIRST = AC_HOST_FIRST, CLI_LAST = AC_HOST_LAST };
 
 /* All source spans expire with the read snapshot. The executor keeps only the
  * generation and the owned/argv-backed projection across reservation. */
@@ -25,6 +20,7 @@ typedef struct {
     ac_user_source source;
     ac_user_defaults user;
     const ac_force_policy *force;
+    int allow_no_log; /* Monitor decision, never from a defaults file. */
 } cli_config;
 typedef enum {
     CLI_EDIT,
@@ -49,6 +45,7 @@ typedef struct {
     char home[4096], shell[4096];
     uint64_t requested_gid;
     int system_force;
+    int no_log_init;
 } cli_request;
 
 int cli_home_path(ac_span value, int skel);

@@ -1,4 +1,5 @@
 #include "fail_admin.h"
+#include "output.h"
 #include "admin.h"
 #include "api_fail_settings.h"
 #include "cli.h"
@@ -170,7 +171,8 @@ int cli_fail_admin(const acct_config *base, const acct_actor *owner, char *const
     size_t line;
     if (ac_api_fail_pin(cfg.fd, explicit_file, &cfg.failure_policy, &m.pin, &line) != ACCT_OK) {
         if (line)
-            fprintf(stderr, "faillock.conf: invalid or conflicting setting at line %zu\n", line);
+            cli_message(stderr, "faillock.conf: invalid or conflicting setting at line %zu\n",
+                        line);
         else
             fputs("faillock.conf: unavailable or changed.\n", stderr);
         return 1;

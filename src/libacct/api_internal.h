@@ -29,12 +29,15 @@ typedef enum {
 #define AC_API_MOVE AC_API_BIT(AC_API_ADMIN_END + 2)
 #define AC_API_REMOVE AC_API_BIT(AC_API_ADMIN_END + 3)
 #define AC_API_DIRECTORIES (AC_API_HOME | AC_API_MOVE | AC_API_REMOVE)
+#define AC_API_NO_LOG AC_API_BIT(AC_API_ADMIN_END + 6)
 #define AC_API_COMMANDS (AC_API_V2 | AC_API_MOVE | AC_API_REMOVE)
 static inline int ac_api_allowed_valid(uint64_t mask)
 {
     if (mask == AC_API_RESET_ALL || mask == AC_API_SYSTEM_FORCE)
         return 1;
-    if (mask & ~(AC_API_COMMANDS | AC_API_IMPORT))
+    if ((mask & AC_API_NO_LOG) && (!(mask & AC_API_BIT(AC_USER_CREATE)) || (mask & AC_API_IMPORT)))
+        return 0;
+    if (mask & ~(AC_API_COMMANDS | AC_API_IMPORT | AC_API_NO_LOG))
         return 0;
     if ((mask & AC_API_MOVE) && !(mask & AC_API_BIT(AC_USER_HOME)))
         return 0;
@@ -47,6 +50,13 @@ static inline int ac_api_allowed_valid(uint64_t mask)
 }
 static inline int ac_api_scope_valid(uint64_t mask)
 {
+    if (mask & AC_API_NO_LOG) {
+        uint64_t creation = AC_API_BIT(AC_USER_CREATE) | AC_API_BIT(AC_GROUP_CREATE) |
+                            AC_API_BIT(AC_USER_HOME) | AC_API_BIT(AC_USER_SHELL) |
+                            AC_API_BIT(AC_USER_COMMENT) | AC_API_BIT(AC_USER_AGE) |
+                            AC_API_BIT(AC_USER_GROUPS) | AC_API_HOME | AC_API_NO_LOG;
+        return !(mask & ~creation) && ac_api_allowed_valid(mask);
+    }
     if (mask & AC_API_MOVE)
         return mask == (AC_API_MOVE | AC_API_BIT(AC_USER_HOME));
     if (mask & AC_API_REMOVE)
@@ -66,8 +76,18 @@ typedef enum {
     ACCT_FINALIZE,
     ACCT_VERIFY_ONLY,
     ACCT_FAIL_LIST,
-    ACCT_FAIL_RESET
+    ACCT_FAIL_RESET,
+    ACCT_SELF_AGE
 } acct_role;
+
+/* A monitor supplies this binding independently of the requested name.
+ * The grant must change when the principal or their rights change. */
+typedef struct {
+    ac_owner owner;
+    uint64_t grant, session, service;
+    uint32_t real_uid, effective_uid;
+} ac_api_self;
+acct_rc ac_api_self_age(acct_domain *d, const acct_actor *a, ac_span name, int64_t days[6]);
 
 typedef struct {
     uint64_t account;
@@ -89,6 +109,9 @@ struct acct_actor {
  * The monitor replaces grant on principal, rights or credential change.
  * now is a conservative nondecreasing age bound. Deadlines are exclusive. */
 typedef struct ac_api_profile ac_api_profile;
+typedef struct {
+    uint64_t domain, grant, session, service;
+} ac_no_log_policy;
 struct acct_config {
     int fd, gshadow;
     void *context;
@@ -98,6 +121,7 @@ struct acct_config {
     ac_fail_policy failure_policy;
     /* Borrowed through close, if supplied by the workspace monitor. */
     const struct ac_api_fail_settings *failure_settings;
+    ac_no_log_policy no_log;      /* trusted executor, zero disables the exception */
     ac_force_policy system_force; /* zero-initialized disables this authority */
     acct_rc (*clock)(void *context, ac_fail_time *out);
     acct_rc (*compare)(void *context, ac_scheme scheme, ac_span encoded, acct_secret_span input,
@@ -107,6 +131,7 @@ struct acct_config {
     acct_rc (*approve_seed)(void *context, const acct_id *operation, const ac_id_snapshot *target,
                             ac_scheme scheme, uint32_t rounds);
     acct_rc (*profile)(void *context, const ac_id_snapshot *target, ac_api_profile *out);
+    acct_rc (*self_identity)(void *context, const acct_actor *actor, ac_api_self *out);
 };
 struct acct_scope {
     uint64_t request, until, mask;

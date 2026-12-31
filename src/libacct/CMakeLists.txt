@@ -26,7 +26,7 @@ if(APPLE)
     set_source_files_properties("${common}/memory.c" PROPERTIES COMPILE_DEFINITIONS
         "__STDC_WANT_LIB_EXT1__=1;WARD_DEV01_APPLE_HOST=1")
 endif()
-set(engine api.c api_force.c api_groups.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_managed.c api_home.c api_admin.c sort.c api_import.c api_secret.c
+set(engine api.c api_self.c api_force.c api_groups.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_managed.c api_home.c api_admin.c sort.c api_import.c api_secret.c
     api_failure.c api_fail_settings.c failure.c api_store.c api_codec.c records.c verify.c identity.c inventory.c image.c
     api_policy.c policy.c "${PROJECT_SOURCE_DIR}/src/wardlib/utf8.c"
     "${common}/memory.c" "${common}/entropy.c" "${common}/random.c")
@@ -59,7 +59,7 @@ function(acct_check test)
     add_test(NAME workspace.${test} COMMAND ${ARGN})
     # Instrumented CLI sweeps launch hundreds of independent processes.
     set(timeout 90)
-    if(test MATCHES "^(commands|matrix|system_ids|maintenance|lifecycle|retention|prefix|candidate|fail_admin|split_groups|read_checks|age_keys|system_force)$" AND ward_detector)
+    if(test MATCHES "^(commands|matrix|system_ids|maintenance|lifecycle|retention|prefix|candidate|fail_admin|split_groups|read_checks|age_keys|system_force|no_log|self_age)$" AND ward_detector)
         set(timeout 300)
     endif()
     set_tests_properties(workspace.${test} PROPERTIES TIMEOUT ${timeout} LABELS "acct;workspace")
@@ -67,7 +67,7 @@ endfunction()
 acct_check(abi "${Python3_EXECUTABLE}" -B "${checks}/abi.py" ${abi})
 
 # Only the executor links internal adapters. Those symbols stay out of the ABI.
-add_library(acct_commands OBJECT cli/main.c cli/system_force.c cli/fail_admin.c cli/interactive.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
+add_library(acct_commands OBJECT cli/main.c cli/self_age.c cli/system_force.c cli/fail_admin.c cli/interactive.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
     command.c cli/settings.c api_path.c)
 acct_flags(acct_commands)
 target_compile_definitions(acct_commands PRIVATE ACCT_PASSWORD=1)
@@ -121,9 +121,11 @@ add_executable(acct_api_tests "${api_tests}/api.c" "${api_tests}/api_consumer.c"
     "${api_tests}/api_failure.c" "${api_tests}/api_policy.c" ${objects})
 acct_fixture(acct_api_tests)
 acct_check(api acct_api_tests)
-add_executable(acct_system_force "${checks}/system_force.c" $<TARGET_OBJECTS:acct_commands> ${objects})
-acct_fixture(acct_system_force)
-acct_check(system_force "${Python3_EXECUTABLE}" -B "${checks}/isolated.py" $<TARGET_FILE:acct_system_force>)
+foreach(case IN ITEMS system_force self_age no_log)
+    add_executable(acct_${case} "${checks}/${case}.c" $<TARGET_OBJECTS:acct_commands> ${objects})
+    acct_fixture(acct_${case})
+    acct_check(${case} "${Python3_EXECUTABLE}" -B "${checks}/isolated.py" $<TARGET_FILE:acct_${case}>)
+endforeach()
 
 add_executable(acct_group_pages "${checks}/group_pages.c" ${objects})
 acct_fixture(acct_group_pages)

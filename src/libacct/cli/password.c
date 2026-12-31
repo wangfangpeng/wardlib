@@ -1,4 +1,5 @@
 #include "password.h"
+#include "output.h"
 #include "api_import.h"
 #include "api_state.h"
 #include "ward_io.h"
@@ -40,8 +41,7 @@ static int input(char *buf, ac_api_seed *items, size_t *count)
 static int uncertain(acct_id id)
 {
     fputs("Unconfirmed import. Retain ID for lookup only: ", stderr);
-    for (size_t i = 0; i < sizeof(id.bytes); ++i)
-        fprintf(stderr, "%02x", (unsigned)id.bytes[i]);
+    (void)cli_print_id(stderr, &id);
     fputc('\n', stderr);
     return 1;
 }
@@ -74,7 +74,7 @@ static int batch(acct_domain *d, const acct_actor *actor, const ac_api_seed *ite
         if (acct_cancel_op(d, actor, &q.id, &result) != ACCT_OK || result.phase != ACCT_OLD)
             return uncertain(q.id);
         if (line)
-            fprintf(stderr, "Import rejected at line %zu.\n", line);
+            cli_message(stderr, "Import rejected at line %zu.\n", line);
         return 1;
     }
     if (acct_apply(d, actor, &p, &result) != ACCT_OK || result.phase != ACCT_NEW)

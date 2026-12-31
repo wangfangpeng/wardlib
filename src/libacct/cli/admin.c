@@ -1,4 +1,5 @@
 #include "admin.h"
+#include "output.h"
 #include "api_disk.h"
 #include "api_state.h"
 #include "settings.h"
@@ -35,17 +36,17 @@ static int failed(ac_issue issue, int candidate, int users)
     const char *heading = !candidate ? "Workspace table"
                           : paired   ? "Candidate table"
                                      : "Candidate reference to workspace table";
-    fprintf(stderr, "%s %s, line ", heading, names[issue.table]);
+    cli_message(stderr, "%s %s, line ", heading, names[issue.table]);
     if (issue.line)
-        fprintf(stderr, "%zu", issue.line);
+        cli_message(stderr, "%zu", issue.line);
     else
         fputs("unknown", stderr);
     fputs(", field ", stderr);
     if (issue.field)
-        fprintf(stderr, "%zu", issue.field);
+        cli_message(stderr, "%zu", issue.field);
     else
         fputs("unknown", stderr);
-    fprintf(stderr, ". %s.\n", errors[issue.error]);
+    cli_message(stderr, ". %s.\n", errors[issue.error]);
     return CLI_CHECK_INVALID;
 }
 
