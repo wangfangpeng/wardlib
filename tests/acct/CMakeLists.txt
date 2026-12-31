@@ -243,7 +243,8 @@ if(WARD_DEV09_FUZZ)
     endforeach()
 endif()
 
-set(acct_sources "${CMAKE_CURRENT_SOURCE_DIR}/pre04_capacity.c"
+set(acct_sources "${CMAKE_CURRENT_SOURCE_DIR}/pre05_settings.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pre04_capacity.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/pre04_budget.c" "${CMAKE_CURRENT_SOURCE_DIR}/pre04_alloc.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/pre03_binding.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/pre03_consumer.c"
@@ -303,7 +304,14 @@ foreach(source IN LISTS acct_sources)
 endforeach()
 
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
-foreach(name IN ITEMS catalog recovery command_scope evidence pre03)
+# Test the actual HOST parser against exactly the reviewed inventory.
+add_executable(acct_pre05_settings pre05_settings.c "${model}/defaults.c")
+target_include_directories(acct_pre05_settings PRIVATE "${model}" ../harness)
+ward_apply_flags(acct_pre05_settings)
+add_test(NAME acct.pre05_settings COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/pre05_settings.py" --probe "$<TARGET_FILE:acct_pre05_settings>")
+set_tests_properties(acct.pre05_settings PROPERTIES LABELS acct TIMEOUT 20)
+foreach(name IN ITEMS catalog recovery command_scope evidence pre03 pre05)
     add_test(NAME acct.${name} COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/${name}.py")
     set_tests_properties(acct.${name} PROPERTIES LABELS acct TIMEOUT 20)

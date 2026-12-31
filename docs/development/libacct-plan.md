@@ -35,7 +35,7 @@ AC 与 FL 编号链接[专项矩阵](../design/libacct/compatibility.md)。除 P
 
 | 批次 | 直接依赖 | 实现和交付件 | 必测失败与退出证据 |
 | --- | --- | --- | --- |
-| PRE | 规格、详设和计划评审 | 命令及配置清单校验、合成单行解析与多文件约束、决定恢复模型（[PRE-01](reviews/libacct-review.md)），以及[稳定身份与代次验证（PRE-02）](reviews/acct-pre02.md)。新增[接口与调用边界（PRE-03）](reviews/acct-pre03.md)、[容量与预算（PRE-04）](reviews/acct-pre04.md)。另跑阶段一修复回归 | 负夹具、容量边界、未决恢复和重复中断。只报 HOST |
+| PRE | 规格、详设和计划评审 | 命令及配置清单校验、合成单行解析与多文件约束、决定恢复模型（[PRE-01](reviews/libacct-review.md)），以及[稳定身份与代次验证（PRE-02）](reviews/acct-pre02.md)。新增[接口与调用边界（PRE-03）](reviews/acct-pre03.md)、[容量与预算（PRE-04）](reviews/acct-pre04.md)、[兼容证据（PRE-05）](reviews/acct-pre05.md)。另跑阶段一修复回归 | 负夹具、容量边界、未决恢复和重复中断。只报 HOST |
 | AC-00 | PRE、正式准入 | 平台能力表、域句柄、错误与清零、兼容开关、私有接口及 libacct.pc 候选 | TARGET 编译和负组合，AT-14 平台子项。TST-07 正式验收留阶段三 |
 | AC-01 | 00 | 记录编解码、索引、稳定 ID 与代次、acct_verify、存量预检分类 | AC01/04/15。坏行、重名、缺 root、无权限、缺绑定、同名重建和只读导入报告 |
 | AC-02 | 00 | 目录句柄、唯一全局锁封装、状态锁、信号、同目录暂存、备用副本、同步原语 | AC02/03。两进程和多线程、超时、写短、只读、空间不足，超时无部分写入 |
