@@ -3,16 +3,20 @@
 #endif
 #include "api_home.h"
 #include "api_disk.h"
-#include <dirent.h>
+#include "api_state.h"
+#include "user_defaults.h"
+#include "ward_common.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* Empty private workspace trees only. There is no chown, recursive removal,
- * template copying, mount traversal or caller-selected filesystem path. */
+/* Only the fixed, private workspace layout. Never chown or recursively
+ * remove a tree, resolve a caller-selected path or overwrite an occupant. */
+_Static_assert(AD_HOME_LEGACY_BYTES == 6 * 8 + AC_ID_NAME_MAX + 1, "home record prefix");
 static const char stage[] = ".acct.home";
 static int safe(ac_span s)
 {
@@ -27,67 +31,122 @@ static int safe(ac_span s)
     return 1;
 }
 
+int ac_api_home_path(ac_span value, int skel)
+{
+    size_t n = skel ? 5u : 6u;
+    return value.data && value.size > n && !memcmp(value.data, skel ? "/etc/" : "/home/", n) &&
+           safe((ac_span){value.data + n, value.size - n});
+}
+
+static int valid_mode(unsigned mode)
+{
+    return mode <= 0777 && (mode & 0722u) == 0700u;
+}
+
+/* Read settings only from the same view that supplied the account rows.
+ * ac_api_config_pin and publication revalidate the underlying source files. */
+static int select_template(const acct_view *v, ac_span selected, ac_api_home *h)
+{
+    const ad_sources *sources = v->sources;
+    if (!sources)
+        return 0;
+    ac_defaults login;
+    ac_span input = {sources->login.text, sources->login.size};
+    if (ac_defaults_parse(input, sources->generation, &login, NULL))
+        return 0;
+    ac_span files[AC_TABLES];
+    for (int i = 0; i < AC_TABLES; ++i)
+        files[i] = ac_image_table(v->image, (ac_kind)i);
+    ac_scratch index;
+    ac_user_source source = {.file = {sources->user.text, sources->user.size},
+                             .source = sources->generation,
+                             .login = &login,
+                             .index = &index,
+                             .mail_default = AC_UD_MAIL_NO};
+    ac_user_defaults user;
+    int ok = !ac_index_files(files, v->image->gshadow, v->image->split, &index).error &&
+             !ac_user_defaults_read(&source, &user, NULL);
+    (void)ward_memzero(&index, sizeof(index));
+    if (!ok)
+        return 0;
+    if (!selected.data && !selected.size)
+        selected = user.values[AC_UD_SKEL];
+    if (!ac_api_home_path(selected, 1))
+        return 0;
+    memcpy(h->template_name, selected.data + 5, selected.size - 5);
+    h->mode = user.mode_line || user.mask_line ? user.home_mode : 0700;
+    return valid_mode(h->mode);
+}
+
 static int absent(int dir, const char *name)
 {
     struct stat st;
     return fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
 }
 
-static int child(int dir, const char *name, uint64_t device, uint64_t *inode)
+static int child_mode(int dir, const char *name, uint64_t device, uint64_t *inode,
+                      unsigned installed, unsigned *observed)
 {
     int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
     if (fd < 0)
         return -1;
     struct stat st;
-    if (fstat(fd, &st) || (uint64_t)st.st_dev != device || !st.st_ino ||
+    if (fstat(fd, &st) || (uint64_t)st.st_dev != device || !st.st_ino || !ad_tree_mount(dir, fd) ||
         (*inode && *inode != (uint64_t)st.st_ino) || st.st_uid != geteuid() ||
-        (st.st_mode & 07777) != 0700 || !st.st_nlink || !S_ISDIR(st.st_mode)) {
+        ((st.st_mode & 07777) != 0700 && (st.st_mode & 07777) != installed) || !st.st_nlink ||
+        !S_ISDIR(st.st_mode)) {
         close(fd);
         return -1;
     }
     *inode = (uint64_t)st.st_ino;
+    if (observed)
+        *observed = st.st_mode & 07777;
     return fd;
 }
 
-static int empty(int fd)
+static int child(int dir, const char *name, uint64_t device, uint64_t *inode)
 {
-    int walk = openat(fd, ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
-    if (walk < 0)
-        return 0;
-    DIR *d = fdopendir(walk);
-    if (!d) {
-        close(walk);
-        return 0;
-    }
-    struct dirent *entry;
-    errno = 0;
-    while ((entry = readdir(d)))
-        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
-            break;
-    int ok = !entry && !errno;
-    return closedir(d) == 0 && ok;
+    return child_mode(dir, name, device, inode, 0700, NULL);
 }
 
-static int inspect(int dir, ac_api_home *h)
+/* Check the complete source before any destination mutation. */
+static int source(int dir, ac_api_home *h, int initial)
 {
     struct stat root;
     if (fstat(dir, &root) || (uint64_t)root.st_dev != h->device)
-        return 0;
+        return -1;
     int home = child(dir, "home", h->device, &h->parent);
     if (home < 0)
-        return 0;
+        return -1;
     int ok = absent(home, h->name);
     if (close(home) || !ok)
-        return 0;
+        return -1;
     int etc = child(dir, "etc", h->device, &h->templates);
     if (etc < 0)
-        return 0;
-    int skel = child(etc, "skel", h->device, &h->skel);
+        return -1;
+    int skel = child(etc, h->template_name, h->device, &h->skel);
     ok = close(etc) == 0;
     if (skel < 0)
-        return 0;
-    ok = ok && empty(skel);
-    return close(skel) == 0 && ok;
+        return -1;
+    if (!ok || !(initial ? ad_tree_source(skel, &h->tree) : ad_tree_check(skel, &h->tree, 1))) {
+        close(skel);
+        return -1;
+    }
+    return skel;
+}
+
+static int same_folded(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char x = (unsigned char)a[i], y = (unsigned char)b[i];
+        if (x >= 'A' && x <= 'Z')
+            x = (unsigned char)(x + 32);
+        if (y >= 'A' && y <= 'Z')
+            y = (unsigned char)(y + 32);
+        if (x != y)
+            return 0;
+    }
+    return 1;
 }
 
 static int targets(const ac_image *image, const ac_api_home *h)
@@ -103,11 +162,16 @@ static int targets(const ac_image *image, const ac_api_home *h)
         int matches = path.size == length + 6 && !memcmp(path.data, "/home/", 6) &&
                       !memcmp(path.data + 6, h->name, length);
         if (s->owner.account != h->account) {
-            if (matches)
+            /* A second claim, including an ASCII case alias or nested
+             * home, cannot safely share this projected private namespace. */
+            if (path.size >= length + 6 && same_folded(path.data, "/home/", 6) &&
+                same_folded(path.data + 6, h->name, length) &&
+                (path.size == length + 6 || path.data[length + 6] == '/'))
                 return 0;
         } else {
-            if (!matches || s->size != length || memcmp(s->name, h->name, length) ||
-                s->uid < 1000 || s->uid > 60000)
+            if (!matches || s->uid < 1000 || s->uid > 60000)
+                return 0;
+            if (!h->mode && (s->size != length || memcmp(s->name, h->name, length)))
                 return 0;
             ++found;
         }
@@ -115,10 +179,11 @@ static int targets(const ac_image *image, const ac_api_home *h)
     return found == 1;
 }
 
-acct_rc ac_api_home_plan(ac_api_store *s, const ac_image *before, const ac_image *after,
-                         const acct_intent *intent, ac_api_home *out)
+acct_rc ac_api_home_plan(ac_api_store *s, const acct_view *v, const ac_image *after,
+                         const acct_intent *intent, ac_span selected, ac_api_home *out)
 {
     *out = (ac_api_home){0};
+    const ac_image *before = v->image;
     if (after->ids.count != before->ids.count + 1)
         return ACCT_DENIED;
     const ac_subject *user = &after->ids.rows[before->ids.count];
@@ -144,15 +209,34 @@ acct_rc ac_api_home_plan(ac_api_store *s, const ac_image *before, const ac_image
     if (fstat(s->dir, &st))
         return ACCT_IO;
     ac_api_home h = {.device = (uint64_t)st.st_dev, .account = user->owner.account};
-    memcpy(h.name, name.data, name.size);
-    if (!targets(after, &h) || !inspect(s->dir, &h))
+    ac_record row;
+    if (ac_image_find(after, AC_PASSWD, name, &row, NULL) || !ac_api_home_path(row.fields[5], 0) ||
+        !select_template(v, selected, &h))
+        return ACCT_DENIED;
+    memcpy(h.name, row.fields[5].data + 6, row.fields[5].size - 6);
+    if (!targets(after, &h))
+        return ACCT_DENIED;
+    int skel = source(s->dir, &h, 1);
+    if (skel < 0 || close(skel))
         return ACCT_DENIED;
     *out = h;
     return ACCT_OK;
 }
 
+static int fixed_name(const char *name)
+{
+    if (name[AC_ID_NAME_MAX])
+        return 0;
+    size_t length = strlen(name);
+    for (size_t i = length + 1; i <= AC_ID_NAME_MAX; ++i)
+        if (name[i])
+            return 0;
+    return safe((ac_span){name, length});
+}
+
 static int decode(const unsigned char *p, ac_api_home *h)
 {
+    *h = (ac_api_home){0};
     h->device = ad_unpack(p);
     h->parent = ad_unpack(p + 8);
     h->templates = ad_unpack(p + 16);
@@ -162,9 +246,26 @@ static int decode(const unsigned char *p, ac_api_home *h)
     memcpy(h->name, p + 48, sizeof(h->name));
     if (!h->account)
         return !memcmp(p, (unsigned char[AD_HOME_BYTES]){0}, AD_HOME_BYTES);
-    if (!h->parent || !h->templates || !h->skel || !h->staged || h->name[AC_ID_NAME_MAX])
+    if (!h->parent || !h->templates || !h->skel || !h->staged || !fixed_name(h->name))
         return 0;
-    return safe((ac_span){h->name, strlen(h->name)});
+    const unsigned char *tail = p + AD_HOME_LEGACY_BYTES;
+    /* A zero tail denotes a V1 empty-only decision. Keep the mode field
+     * zero so a later account binding must also use the old name rule. */
+    if (!memcmp(tail, (unsigned char[AD_HOME_BYTES - AD_HOME_LEGACY_BYTES]){0},
+                AD_HOME_BYTES - AD_HOME_LEGACY_BYTES)) {
+        memcpy(h->template_name, "skel", 4);
+        return 1;
+    }
+    h->tree = (ad_tree){ad_unpack(tail), ad_unpack(tail + 8), ad_unpack(tail + 16),
+                        ad_unpack(tail + 24), ad_unpack(tail + 32)};
+    uint64_t mode = ad_unpack(tail + 40);
+    memcpy(h->template_name, tail + 48, sizeof(h->template_name));
+    if (h->tree.count > AD_TREE_ENTRIES || h->tree.bytes > AD_TREE_BYTES ||
+        (!h->tree.count && h->tree.bytes) || mode > 0777 || !valid_mode((unsigned)mode) ||
+        !fixed_name(h->template_name))
+        return 0;
+    h->mode = (unsigned)mode;
+    return 1;
 }
 
 int ad_home_binding(const unsigned char *bytes, const ac_image *image, const acct_scope *scope)
@@ -179,13 +280,18 @@ int ad_home_prepare(int dir, const ac_api_home *home, unsigned char *bytes)
     if (!home || !home->account)
         return 1;
     ac_api_home h = *home;
-    if (!inspect(dir, &h) || mkdirat(dir, stage, 0700))
+    int skel = source(dir, &h, 0);
+    if (skel < 0)
         return 0;
+    if (mkdirat(dir, stage, 0700)) {
+        close(skel);
+        return 0;
+    }
     int fd = child(dir, stage, h.device, &h.staged);
-    if (fd < 0)
-        return 0;
-    int ok = empty(fd) && !fsync(fd);
-    if (close(fd) || !ok)
+    int ok = fd >= 0 && ad_tree_copy(skel, fd, &h.tree);
+    if (fd >= 0 && close(fd))
+        ok = 0;
+    if (close(skel) || !ok)
         return 0;
     ad_pack(bytes, h.device);
     ad_pack(bytes + 8, h.parent);
@@ -194,6 +300,14 @@ int ad_home_prepare(int dir, const ac_api_home *home, unsigned char *bytes)
     ad_pack(bytes + 32, h.account);
     ad_pack(bytes + 40, h.staged);
     memcpy(bytes + 48, h.name, sizeof(h.name));
+    unsigned char *tail = bytes + AD_HOME_LEGACY_BYTES;
+    ad_pack(tail, h.tree.count);
+    ad_pack(tail + 8, h.tree.bytes);
+    ad_pack(tail + 16, h.tree.contents);
+    ad_pack(tail + 24, h.tree.source);
+    ad_pack(tail + 32, h.tree.copy);
+    ad_pack(tail + 40, h.mode);
+    memcpy(tail + 48, h.template_name, sizeof(h.template_name));
     return 1;
 }
 
@@ -204,23 +318,8 @@ int ad_home_prepared(int dir, const unsigned char *bytes)
         return 0;
     if (!h.account)
         return absent(dir, stage);
-    return inspect(dir, &h) && !absent(dir, stage) && ad_home_confirm(dir, bytes, 0);
-}
-
-/* Before a decision, never retire a directory merely by its spelling.
- * Interrupted staging without a verifiable record requires maintenance. */
-int ad_home_discard(int dir, const unsigned char *prepared)
-{
-    if (absent(dir, stage))
-        return 1;
-    ac_api_home h;
-    if (!prepared || !decode(prepared, &h) || !h.account)
-        return 0;
-    int fd = child(dir, stage, h.device, &h.staged);
-    if (fd < 0)
-        return 0;
-    int ok = empty(fd);
-    return close(fd) == 0 && ok && unlinkat(dir, stage, AT_REMOVEDIR) == 0;
+    int skel = source(dir, &h, 0);
+    return skel >= 0 && !close(skel) && !absent(dir, stage) && ad_home_confirm(dir, bytes, 0);
 }
 
 static int deliver_once(int dir, int parent, const char *name)
@@ -237,6 +336,49 @@ static int deliver_once(int dir, int parent, const char *name)
 #endif
 }
 
+enum verification { PRIVATE, INSTALLED, FINALIZE };
+
+static int verified(int parent, const char *name, ac_api_home *h, enum verification state)
+{
+    unsigned requested = state == PRIVATE || !h->mode ? 0700 : h->mode;
+    unsigned observed = 0;
+    int fd = child_mode(parent, name, h->device, &h->staged, requested, &observed);
+    if (fd < 0)
+        return 0;
+    int ok = ad_tree_installed(fd, &h->tree, observed);
+    /* Only the proven installed root may leave 0700. Both the immediately
+     * renamed and the already-chmod'ed states can be replayed. */
+    if (ok && state == FINALIZE)
+        ok = (observed == requested || !fchmod(fd, (mode_t)requested)) && !fsync(fd) &&
+             ad_tree_installed(fd, &h->tree, requested);
+    struct stat current;
+    return close(fd) == 0 && ok && !fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) &&
+           S_ISDIR(current.st_mode) && (uint64_t)current.st_dev == h->device &&
+           (current.st_mode & 07777) == (state == FINALIZE ? requested : observed) &&
+           (uint64_t)current.st_ino == h->staged;
+}
+
+/* A complete PREPARED record proves an OLD stage. Quarantine a nonempty
+ * copy for separate review. A failed or unrecorded copy is never swept. */
+int ad_home_discard(int dir, const unsigned char *prepared)
+{
+    int missing = absent(dir, stage);
+    ac_api_home h;
+    if (!prepared || !decode(prepared, &h) || !h.account)
+        return missing;
+    if (!missing && !verified(dir, stage, &h, PRIVATE))
+        return 0;
+    if (!h.tree.count)
+        return missing || (!unlinkat(dir, stage, AT_REMOVEDIR) && !fsync(dir));
+    char retired[48];
+    int length = snprintf(retired, sizeof(retired), ".acct.old.%016" PRIx64, h.staged);
+    if (length <= 0 || (size_t)length >= sizeof(retired))
+        return 0;
+    if (!missing && !deliver_once(dir, dir, retired))
+        return 0;
+    return !fsync(dir) && absent(dir, stage) && verified(dir, retired, &h, PRIVATE);
+}
+
 int ad_home_confirm(int dir, const unsigned char *bytes, int deliver)
 {
     ac_api_home h;
@@ -249,20 +391,15 @@ int ad_home_confirm(int dir, const unsigned char *bytes, int deliver)
         return 0;
     int pending = !absent(dir, stage);
     int from = pending ? dir : parent;
-    int fd = child(from, pending ? stage : h.name, h.device, &h.staged);
-    int ok = fd >= 0 && empty(fd);
-    if (fd >= 0 && close(fd))
-        ok = 0;
+    int ok = verified(from, pending ? stage : h.name, &h, pending ? PRIVATE : INSTALLED);
     if (ok && pending) {
         ok = absent(parent, h.name);
         if (ok && deliver)
             ok = deliver_once(dir, parent, h.name);
     }
     if (ok && deliver) {
-        ok = !fsync(parent) && !fsync(dir) && absent(dir, stage);
-        int installed = child(parent, h.name, h.device, &h.staged);
-        if (installed < 0 || close(installed))
-            ok = 0;
+        ok = !fsync(parent) && !fsync(dir) && absent(dir, stage) &&
+             verified(parent, h.name, &h, FINALIZE);
     }
     return close(parent) == 0 && ok;
 }

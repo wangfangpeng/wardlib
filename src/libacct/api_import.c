@@ -114,7 +114,10 @@ acct_rc ac_api_seed_plan(const acct_view *v, const ac_api_seed *items, size_t co
     }
     if (!rc)
         rc = ac_api_view_current(v);
+    if (!rc)
+        rc = ac_api_config_pin(v, p);
     if (rc) {
+        ac_api_config_clear(&p->config);
         ac_image_clear(p->image);
         free(p->image);
         free(p);

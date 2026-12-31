@@ -38,8 +38,9 @@ acct_rc ad_bootstrap(ac_api_store *s);
 acct_rc ad_enter(ac_api_store *s, int write);
 acct_rc ad_leave(ac_api_store *s, acct_rc rc);
 acct_rc ad_load(ac_api_store *s, int recover);
+/* Read-only candidate pair, closed set of literal filenames. */
+acct_rc ad_candidate(const acct_view *v, int users, ac_issue *issue);
 acct_rc ad_save(ac_api_store *s);
-int ad_builtin_only(const ac_api_store *s);
 acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
-                   const ac_api_home *home);
+                   const ac_api_home *home, const ad_config *config);
 #endif

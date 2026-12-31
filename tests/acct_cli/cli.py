@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import select
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,16 +31,16 @@ def exercise(bindir, root, core, gshadow):
         require(len(found) == 1, f"missing or duplicate {name} row")
         return found[0]
 
-    def run(tool, *args, code=0, workspace=space, diag=()):
+    def run(tool, *args, code=0, workspace=space, diag=(), data=b"", prompts=False):
         nonlocal count
         count += 1
         cmd = [bindir / tool]
         if workspace is not None:
             cmd += ["--workspace", workspace]
-        p = subprocess.run([*cmd, *args], input=b"", capture_output=True, cwd=root, timeout=10)
+        p = subprocess.run([*cmd, *args], input=data, capture_output=True, cwd=root, timeout=10)
         require(p.returncode == code, f"CLI case {count} {tool}: expected {code}, got {p.returncode}")
         if code:
-            require(p.stderr and not p.stdout, f"{tool} failure streams")
+            require(p.stderr and bool(p.stdout) == prompts, f"{tool} failure streams")
         elif not diag and tool not in ("acct-init", "acct-fsck"):
             require(not p.stderr, f"{tool} unexpected diagnostic")
         require(all(text in p.stderr for text in diag), f"{tool} missing diagnostic")
@@ -92,9 +93,9 @@ def exercise(bindir, root, core, gshadow):
     require(receipts == (space / ".acct.state").read_bytes(), "alternate source changed state")
     require(files() == baseline, "an invalid request changed account files")
 
-    # Only the default workspace-relative home and an empty template.
+    # The directory participant receives only controlled workspace-relative paths.
     # Configuration, operand and system-range refusals precede issue_op.
-    for args in (("-m", "-r"), ("-m", "-b", "/other"), ("-m", "-d", "/home/other"),
+    for args in (("-m", "-r"), ("-m", "-b", "/other"), ("-m", "-d", "/home/more/other"),
                  ("-k", "/etc/skel"), ("-m", "-k", "/other"), ("-k", "relative", "-m")):
         run("useradd", *args, "hometest", code=2)
     require((space / ".acct.state").read_bytes() == receipts, "early refusal left a receipt")
@@ -124,6 +125,7 @@ def exercise(bindir, root, core, gshadow):
     skel.unlink()
     skel.mkdir(mode=0o700)
     (skel / "item").touch()
+    (skel / "item").chmod(0o660)
     home_failure()
     (skel / "item").unlink()
     require(not list(home.iterdir()), "template refusal created a target")
@@ -146,8 +148,22 @@ def exercise(bindir, root, core, gshadow):
             "missing empty home")
     require(occupied.stat().st_mode & 0o7777 == 0o700 and
             row("passwd", "hometest")[5] == "/home/hometest", "home metadata mismatch")
+    (skel / "item").symlink_to(empty)
+    run("useradd", "-m", "badentry", code=12)
+    (skel / "item").unlink()
+    (skel / ".note").write_bytes(b"template\n")
+    (skel / ".note").chmod(0o640)
+    (skel / "sub").mkdir(mode=0o700)
+    (skel / "sub").chmod(0o750)
+    (skel / "sub" / "file").write_bytes(b"fixture\n")
+    (skel / "sub" / "file").chmod(0o755)
     run("useradd", "-m", "-d", "/home/hometwo", "-m", "hometwo")
-    require((home / "hometwo").is_dir(), "explicit default directory not created")
+    for name in (".note", "sub", "sub/file"):
+        template, delivered = skel / name, home / "hometwo" / name
+        require(delivered.stat().st_mode == template.stat().st_mode and
+                not template.samefile(delivered), "template mode or alias")
+        if template.is_file():
+            require(delivered.read_bytes() == template.read_bytes(), "template contents")
     run("acct-fsck")
 
     run("groupadd", "--gid", "2000", "team")
@@ -218,6 +234,42 @@ def exercise(bindir, root, core, gshadow):
     run("chage", "-E", "2023-02-29", "gamma", code=2)
     run("chage", "-M", "1", "gamma", code=2)
     require(files() == before, "age display or rejected update modified data")
+
+    quiet_receipts = (space / ".acct.state").read_bytes()
+    run("chage", "root", code=2)
+    run("chage", "nonexistent", code=6)
+    prompts = run("chage", "gamma", data=b"\n" * 6)
+    require(prompts.count(b"]: ") == 6 and b"2024-02-29" in prompts and b"2030-01-01" in prompts,
+            "interactive age order or defaults")
+    for text in (b"", b"1\n55\n", b"1\n55\n2027-02-29\n3\n7\n\n", b"50\n10\n\n\n\n\n",
+                 b"1\n55\n\n3\n7\n2031-02-09", b"1\x00\n", b"1" * 21 + b"\n"):
+        run("chage", "gamma", code=1, prompts=True, data=text)
+    require(files() == before and quiet_receipts == (space / ".acct.state").read_bytes(),
+            "age cancellation or empty answers changed state")
+    count += 1
+    with subprocess.Popen([bindir / "chage", "--workspace", space, "gamma"], cwd=root,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        try:
+            require(select.select([p.stdout], [], [], 10)[0] and p.stdout.readline().startswith(b"Changing"),
+                    "missing initial age prompt")
+            require(quiet_receipts == (space / ".acct.state").read_bytes(), "prompt reserved an op")
+            run("chage", "-m", "3", "gamma")
+            live = files()
+            _, error = p.communicate(input=b"4\n\n\n\n\n\n", timeout=10)
+            require(p.returncode == 1 and error and files() == live,
+                    "interactive edit wrote over a later change")
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    run("chage", "gamma", data=b" 4 \n65\n2024-03-01\n 3\n2\n2034-01-02\n")
+    updated = row("shadow", "gamma")
+    require(updated[3:7] == ["4", "65", "3", "2"] and
+            b"2034-01-02" in run("chage", "-li", "gamma"), "interactive field mapping")
+    run("chage", "gamma", data=b"\n-1\n-1\n\n-1\n-1\n")
+    updated = row("shadow", "gamma")
+    require(updated[2:8] == ["", "4", "", "3", "", ""], "interactive clearing")
+    before = files()
     if not core:
         run("pwck", "-r")
         run("grpck", "--read-only")
@@ -281,14 +333,10 @@ def exercise(bindir, root, core, gshadow):
     directory.chmod(0o700)
     output = run("useradd", "--defaults")
     require(b"HOME=/virtual\n" in output and b"SHELL=/bin/sh\n" in output, "selected defaults")
-    run("useradd", "-D", "-b", "/another", code=2)
-    run("useradd", "unsupported", code=2)
-    run("groupadd", "unsupported", code=2)
-    run("usermod", "--lock", "beta", code=2)
+    run("useradd", "unsupported", code=2, diag=(b"login-record",))
     run("faillock", "--user", "beta")
     if not core:
         run("grpck", "-r")
-        run("grpck", "--sort", code=2)
     require(user.read_bytes() == b"GROUP=beta\nHOME=/virtual\nSHELL=/bin/sh\n", "config edited")
     configure(login, b"NEW_KEY yes\n")
     configure(user, b"OTHER=on\nHOME=/read\n")
@@ -315,6 +363,158 @@ def exercise(bindir, root, core, gshadow):
     run("useradd", "unsupported", code=1)
     require(files() == before and receipts == (space / ".acct.state").read_bytes(),
             "read-only defaults changed workspace")
+    user.unlink()
+    directory.rmdir()
+    run("useradd", "-D", "-b", "/absent", code=1)
+    require(not directory.exists(), "defaults writer created a missing parent")
+    directory.mkdir(mode=0o700)
+    run("useradd", "-D", "-s", "/bin/sh")
+    backup = directory / "useradd-"
+    require(not backup.exists(), "backup invented on first edit")
+    require(run("faillock", "--user", "beta") == status, "defaults invalidated failure state")
+    require(user.read_bytes() == b"SHELL=/bin/sh\n" and user.stat().st_mode & 0o7777 == 0o600,
+            "first defaults edit or mode")
+    run("useradd", "nolog", code=2, diag=(b"login-record",))
+    require(files() == before, "defaults edits changed account tables")
+
+    limits = (b"UID_MIN 2800\nUID_MAX 2899\nGID_MIN 3000\nGID_MAX 3099\n"
+              b"SYS_UID_MIN 996\nSYS_UID_MAX 998\nSYS_GID_MIN 996\nSYS_GID_MAX 998\n"
+              b"PASS_MIN_DAYS 3\nPASS_MAX_DAYS 45\nPASS_WARN_AGE 9\nUSERGROUPS_ENAB no\n")
+    configure(login, limits)
+    configure(user, b"LOG_INIT=no\n")
+    run("groupadd", "-g", "3000", "first")
+    run("groupadd", "-g", "3001", "second")
+    run("groupadd", "-g", "3002", "third")
+    run("groupadd", "-f", "-K", "GID_MIN=2999", "first", code=4)
+    run("groupadd", "-f", "-K", "GID_MIN=3001", "first", code=4)
+    run("groupadd", "-f", "-g", "3001", "-K", "GID_MIN=3001", "retry")
+    require(row("group", "retry")[2] == "3003", "narrowed group collision")
+    run("groupadd", "-g", "2999", "invalid", code=4)
+    run("useradd", "-K", "UID_MAX=2900", "-g", "first", "invalid", code=4)
+    run("useradd", "-K", "UID_MIN=2850", "-g", "first", "narrow")
+    require(row("passwd", "narrow")[2] == "2850", "narrowed UID")
+    run("groupadd", "-r", "sysgroup")
+    run("useradd", "-r", "-g", "sysgroup", "sysuser")
+    require(row("passwd", "sysuser")[2:4] == ["998", "998"], "configured system ranges")
+    run("groupadd", "-r", "-f", "sysgroup", code=2)
+    run("groupadd", "-r", "-g", "999", "invalid", code=4)
+
+    before = files()
+    receipts = (space / ".acct.state").read_bytes()
+    for args, code in ((("-g", "absent"), 6), (("-g", "root"), 6), (("-g",), 2),
+                       (("-f", "-2"), 3), (("-s", "relative"), 3), (("-b", "relative"), 3),
+                       (("-b", "/first", "-b", "/next"), 2), (("-e", "2031-02-29"), 3),
+                       (("-m",), 2), (("-D",), 2), (("-u", "2801"), 2)):
+        run("useradd", "-D", *args, code=code, diag=(b"Invalid defaults value",) if code == 3 else ())
+    run("useradd", "-b", "/other", "-D", code=2)
+    require(user.read_bytes() == b"LOG_INIT=no\n" and (space / ".acct.state").read_bytes() == receipts,
+            "invalid defaults option wrote data")
+    initial = (b"# retained\r\nVENDOR=untouched\r\n HOME = /before  # note\r\n"
+               b"LOG_INIT=no\nGROUPS=second,3002\nCREATE_MAIL_SPOOL=no")
+    configure(user, initial)
+    run("useradd", "--defaults", "--base-dir=/virtual", "--shell", "/bin/sh",
+        "--gid", "first", "--inactive=7", "--expiredate", "2032-02-29", diag=(b"unknown",))
+    expected = (initial.replace(b"/before", b"/virtual") +
+                b"\nGROUP=3000\nINACTIVE=7\nEXPIRE=2032-02-29\nSHELL=/bin/sh\n")
+    require(user.read_bytes() == expected and files() == before, "defaults rewrite lost content")
+    require(backup.read_bytes() == initial and backup.stat().st_mode & 0o7777 == 0o600,
+            "previous defaults missing from private backup")
+    output = run("useradd", "-D", diag=(b"unknown",))
+    require(all(line in output.splitlines() for line in (b"HOME=/virtual", b"GROUP=3000",
+            b"INACTIVE=7", b"EXPIRE=2032-02-29", b"SHELL=/bin/sh")) and
+            b"VENDOR" not in output and b"retained" not in output, "defaults display")
+    inode, backup_inode = user.stat().st_ino, backup.stat().st_ino
+    run("useradd", "-D", "-s", "/bin/sh", diag=(b"unknown",))
+    require(user.stat().st_ino == inode and user.read_bytes() == expected and
+            backup.stat().st_ino == backup_inode and backup.read_bytes() == initial,
+            "same-value defaults replaced file")
+    configure(user, expected.replace(b"VENDOR=untouched\r\n", b""))
+    run("useradd", "applied")
+    require(row("passwd", "applied")[3:] == ["3000", "", "/virtual/applied", "/bin/sh"],
+            "configured primary, base or shell")
+    require(row("shadow", "applied")[3:7] == ["3", "45", "9", "7"] and
+            b"2032-02-29" in run("chage", "-li", "applied"), "configured ages")
+    require(all("applied" in row("group", name)[3].split(",") for name in ("second", "third")),
+            "named/numeric supplementary defaults")
+    run("useradd", "-d", "/chosen", "-b", "/ignored", "-g", "second", "-G", "first",
+        "-s", "/bin/sh2", "-f", "-1", "-e", "", "overridden")
+    require(row("passwd", "overridden")[3:] == ["3001", "", "/chosen", "/bin/sh2"]
+            and not any(row("shadow", "overridden")[6:8]), "explicit options not preserved")
+    require("overridden" in row("group", "first")[3].split(",") and
+            "overridden" not in row("group", "third")[3].split(","), "explicit groups not used")
+    run("useradd", "-D", "-f", "-1", "-s", "", "-e", "")
+    run("useradd", "-N", "ordinary")
+    require(not any(row("shadow", "ordinary")[6:8]), "explicit empty defaults")
+    run("useradd", "-U", "private")
+    require(row("passwd", "private")[3] == row("group", "private")[2], "explicit private group")
+    run("useradd", "-U", "-g", "first", "invalid", code=2)
+    run("useradd", "-N", "-U", "invalid", code=2)
+    run("groupmod", "-g", "3050", "first", code=1)
+    require(row("group", "first")[2] == "3000", "changed referenced default group")
+
+    configure(login, limits.replace(b"USERGROUPS_ENAB no", b"USERGROUPS_ENAB yes"))
+    run("useradd", "paired")
+    run("userdel", "paired")
+    require(not any(line.startswith("paired:") for line in (space / "group").read_text().splitlines()),
+            "eligible private group remained")
+    run("useradd", "kept")
+    run("groupmod", "-U", "ordinary", "kept")
+    run("userdel", "kept")
+    require(row("group", "kept")[3] == "ordinary", "group with other members removed")
+    run("useradd", "-N", "shared")
+    require(row("passwd", "shared")[3] == "3000", "explicit shared group")
+
+    # Directory policy only applies to an actual home creation request.
+    configure(user, b"LOG_INIT=no\nGROUP=first\nHOME=/other\nSKEL=/other\n")
+    configure(login, limits + b"CREATE_HOME yes\nHOME_MODE 0700\n")
+    run("useradd", "alternate", code=2)
+    run("useradd", "-M", "metadata")
+    require(row("passwd", "metadata")[5] == "/other/metadata" and not (home / "metadata").exists(),
+            "no-create override")
+    run("useradd", "-m", "-b", "/ignored", "-d", "/home/custom", "-k", "/ignored",
+        "-k", "/etc/skel", "custom")
+    require((home / "custom" / ".note").is_file(), "explicit home or template override")
+    configure(user, b"LOG_INIT=no\nGROUP=first\n")
+    run("useradd", "automatic")
+    require((home / "automatic" / ".note").is_file(), "CREATE_HOME not honored")
+    run("useradd", "-r", "-g", "sysgroup", "nohome")
+    require(not (home / "nohome").exists(), "implicit home for system account")
+    (etc / "empty").mkdir(mode=0o700)
+    run("useradd", "-m", "-k", "/etc/empty", "-d", "/home/other", "hcustom")
+    require(not list((home / "other").iterdir()) and
+            row("passwd", "hcustom")[5] == "/home/other", "custom home or empty template")
+    run("useradd", "-m", "-k", "/etc/absent", "missing", code=12, diag=(b"not committed",))
+    for opt, path in (("-k", "/etc/.hidden"), ("-k", "/etc/empty/nested"),
+                      ("-d", "/home/.hidden"), ("-d", "/home/../other")):
+        run("useradd", "-m", opt, path, "invalid", code=2)
+    (etc / "alt").mkdir(mode=0o700)
+    configure(etc / "alt" / "item", b"custom template\n")
+    configure(user, b"LOG_INIT=no\nGROUP=first\nSKEL=/etc/alt\n")
+    for name, config, mode in (("configured", b"HOME_MODE 0750\n", 0o750),
+                               ("masked", b"UMASK 027\n", 0o750),
+                               ("explicit", b"UMASK 000\nHOME_MODE 0700\n", 0o700)):
+        configure(login, limits + b"CREATE_HOME yes\n" + config)
+        run("useradd", name)
+        require((home / name).stat().st_mode & 0o7777 == mode and
+                (home / name / "item").read_bytes() == b"custom template\n",
+                "configured template or directory mode")
+    run("useradd", "-m", "-k", "/etc/skel", "original")
+    require((home / "original" / ".note").is_file(), "explicit template ignored")
+    for setting in (b"HOME_MODE 0770", b"HOME_MODE 0702", b"HOME_MODE 0600", b"UMASK 000"):
+        configure(login, limits + b"CREATE_HOME yes\n" + setting + b"\n")
+        run("useradd", "invalid", code=2)
+    configure(user, b"LOG_INIT=no\nGROUP=first\nSKEL=/etc/absent\n")
+    run("useradd", "-M", "skipped")
+    require(not (home / "skipped").exists(), "no-create read a missing template")
+    configure(login, limits + b"MAX_MEMBERS_PER_GROUP 3\n")
+    run("useradd", "invalid", code=2)
+    configure(login, b"UID_MIN 900\nUID_MAX 2000\n")
+    run("useradd", "-D", code=1)
+    configure(login, limits)
+    for data in (b"LOG_INIT=yes\n", b"LOG_INIT=no\nCREATE_MAIL_SPOOL=yes\n"):
+        configure(user, data)
+        run("useradd", "invalid", code=2)
+    configure(user, b"LOG_INIT=no\nGROUP=first\n")
     run("acct-fsck")
     require(row("passwd", "beta")[3] == row("group", "beta")[2], "reopen lost user or group")
     require(not list(empty.iterdir()), "alternate directory modified")

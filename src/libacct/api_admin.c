@@ -127,7 +127,10 @@ acct_rc ac_api_admin_plan(const acct_view *v, ac_api_action action, ac_span name
         rc = ac_api_validate(p->image, *epoch, NULL, NULL);
     if (!rc)
         rc = ac_api_view_current(v);
+    if (!rc)
+        rc = ac_api_config_pin(v, p);
     if (rc) {
+        ac_api_config_clear(&p->config);
         ac_image_clear(p->image);
         free(p->image);
         free(p);

@@ -1,12 +1,63 @@
 #include "admin.h"
+#include "api_disk.h"
 #include "settings.h"
 #include "ward_io.h"
 #include <stdio.h>
 #include <string.h>
 
-int cli_admin(int fd, acct_domain *d, const acct_actor *a, const char *tool, char *const *args,
-              size_t n)
+#if !ACCT_CORE
+/* File operands name a single, predefined pair in the private workspace.
+ * No argv filename is opened. Sort and repair never enter this path. */
+static int candidate(acct_domain *d, const acct_actor *a, int users, char *const *args, size_t n)
 {
+    size_t pos = 0;
+    int readonly = 0, quiet = 0;
+    while (pos < n && args[pos][0] == '-') {
+        const char *flag = args[pos++];
+        if (!strcmp(flag, "-r") || !strcmp(flag, "--read-only"))
+            ++readonly;
+        else if (!strcmp(flag, users ? "-q" : "-S") ||
+                 !strcmp(flag, users ? "--quiet" : "--silence-warnings"))
+            ++quiet;
+        else
+            return -1;
+    }
+    if (pos == n)
+        return -1;
+    if (readonly != 1 || quiet > 1 || n - pos != ((users || ACCT_GSHADOW) ? 2u : 1u) ||
+        strcmp(args[pos], users ? "candidate/passwd" : "candidate/group") ||
+        (n - pos == 2 && strcmp(args[pos + 1], users ? "candidate/shadow" : "candidate/gshadow")))
+        return 2;
+    acct_query q = {0};
+    acct_view *v = NULL;
+    ac_issue issue = {0};
+    acct_rc rc = acct_snapshot(d, a, &q, &v);
+    if (!rc)
+        rc = ad_candidate(v, users, &issue);
+    acct_view_drop(&v);
+    if (rc)
+        return 1;
+    if (issue.error) {
+        static const char *const tables[AC_TABLES] = {"passwd", "shadow", "group", "gshadow"};
+        if ((unsigned)issue.table >= AC_TABLES)
+            return 1;
+        fprintf(stderr, "Table %s, line %zu, field %zu, check %u failed.\n", tables[issue.table],
+                issue.line, issue.field, (unsigned)issue.error);
+        return 2;
+    }
+    return 0;
+}
+#endif
+
+int cli_admin(acct_domain *d, const acct_actor *a, const char *tool, char *const *args, size_t n)
+{
+#if !ACCT_CORE
+    if (!strcmp(tool, "pwck") || !strcmp(tool, "grpck")) {
+        int rc = candidate(d, a, !strcmp(tool, "pwck"), args, n);
+        if (rc >= 0)
+            return rc;
+    }
+#endif
     ac_api_action action = AC_API_ADMIN_END;
     ac_span name = {0};
     if (n == 1 && (!strcmp(args[0], "-s") || !strcmp(args[0], "--sort"))) {
@@ -35,9 +86,6 @@ int cli_admin(int fd, acct_domain *d, const acct_actor *a, const char *tool, cha
     }
     if (action == AC_API_ADMIN_END)
         return -1;
-    int check = cli_builtin_only(fd);
-    if (check)
-        return check;
     acct_scope scope = {.mask = AC_API_BIT(action), .until = a->expires};
     acct_query q = {0};
     if (ward_rand_bytes(&scope.request, sizeof(scope.request)) != WARD_OK || !scope.request ||
@@ -49,6 +97,9 @@ int cli_admin(int fd, acct_domain *d, const acct_actor *a, const char *tool, cha
     acct_view *v = NULL;
     acct_plan *p = NULL;
     acct_rc rc = acct_snapshot(d, a, &q, &v);
+    cli_config config;
+    if (!rc && cli_settings(v, NULL, &config))
+        rc = ACCT_INVALID;
     if (!rc)
         rc = ac_api_admin_plan(v, action, name, &p);
     acct_view_drop(&v);

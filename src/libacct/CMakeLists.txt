@@ -26,7 +26,7 @@ if(APPLE)
     set_source_files_properties("${common}/memory.c" PROPERTIES COMPILE_DEFINITIONS
         "__STDC_WANT_LIB_EXT1__=1;WARD_DEV01_APPLE_HOST=1")
 endif()
-set(engine api.c api_home.c api_admin.c sort.c api_import.c api_secret.c
+set(engine api.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_home.c api_admin.c sort.c api_import.c api_secret.c
     api_failure.c failure.c api_store.c api_codec.c records.c verify.c identity.c inventory.c image.c
     api_policy.c policy.c "${PROJECT_SOURCE_DIR}/src/wardlib/utf8.c"
     "${common}/memory.c" "${common}/entropy.c" "${common}/random.c")
@@ -67,8 +67,8 @@ endfunction()
 acct_check(abi "${Python3_EXECUTABLE}" -B "${checks}/abi.py" ${abi})
 
 # Only the executor links internal adapters. Those symbols stay out of the ABI.
-add_library(acct_commands OBJECT cli/main.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
-    command.c defaults.c cli/settings.c user_defaults.c api_path.c)
+add_library(acct_commands OBJECT cli/main.c cli/interactive.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
+    command.c cli/settings.c api_path.c)
 acct_flags(acct_commands)
 target_compile_definitions(acct_commands PRIVATE ACCT_PASSWORD=1)
 set(tools groupadd groupmod groupdel useradd usermod userdel chage chpasswd faillock)
@@ -97,6 +97,10 @@ foreach(tool IN ITEMS acct-init acct-fsck acct-events acct-op)
     acct_flags(acct_tool_${tool})
 endforeach()
 acct_check(commands "${Python3_EXECUTABLE}" -B "${checks}/cli.py" ${cli_args})
+if(CLI_PROFILE STREQUAL "standard")
+    acct_check(candidate "${Python3_EXECUTABLE}" -B "${checks}/candidate.py" ${cli_args})
+endif()
+acct_check(prefix "${Python3_EXECUTABLE}" -B "${checks}/prefix.py" ${cli_args})
 acct_check(maintenance "${Python3_EXECUTABLE}" -B "${checks}/maintenance.py" ${cli_args})
 
 function(acct_fixture target)
@@ -113,6 +117,12 @@ acct_check(api acct_api_tests)
 
 add_executable(acct_interruptions "${checks}/restart.c" api_disk.c $<TARGET_OBJECTS:acct_engine>)
 acct_fixture(acct_interruptions)
+foreach(case IN ITEMS home_tree configuration)
+  add_executable(acct_${case} "${checks}/${case}.c" api_disk.c $<TARGET_OBJECTS:acct_engine>)
+  acct_fixture(acct_${case})
+  target_compile_definitions(acct_${case} PRIVATE ACCT_DISK_TEST)
+  acct_check(${case} "${Python3_EXECUTABLE}" -B "${checks}/isolated.py" $<TARGET_FILE:acct_${case}>)
+endforeach()
 target_compile_definitions(acct_interruptions PRIVATE ACCT_DISK_TEST)
 acct_check(restart "${Python3_EXECUTABLE}" -B "${checks}/isolated.py" $<TARGET_FILE:acct_interruptions>)
 acct_check(matrix "${Python3_EXECUTABLE}" -B "${checks}/matrix.py" ${cli_args})

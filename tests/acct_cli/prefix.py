@@ -1,0 +1,108 @@
+"""Seven -P cases. Only the pre-authorized synthetic inner root may change."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def snapshot(root):
+    return {p.name: (p.stat().st_ino, p.stat().st_mode, p.read_bytes())
+            for p in root.iterdir() if p.is_file()}
+
+
+def exercise(bindir, top, core, gshadow):
+    outer = top / "outer"
+    image = outer / "image"
+    inner = image / "etc"
+    outer.mkdir(mode=0o700)
+    count = 0
+
+    def run(tool, *args, code=0, root=outer):
+        nonlocal count
+        count += 1
+        p = subprocess.run([bindir / tool, "--workspace", root, *args],
+                           cwd=top, input=b"", capture_output=True, timeout=10)
+        require(p.returncode == code, f"{tool} case {count} expected {code}, got {p.returncode}")
+        if code:
+            require(p.stderr and not p.stdout, f"{tool} invalid failure streams")
+        return p.stdout
+
+    run("acct-init")
+    run("groupadd", "-g", "2004", "team")
+    run("useradd", "-g", "team", "-u", "2004", "inner")
+    outer_state = snapshot(outer)
+    missing = {"chage": 15, "groupadd": 10, "groupdel": 6, "groupmod": 6, "useradd": 6,
+               "userdel": 6, "usermod": 6}
+    for tool, code in missing.items():
+        run(tool, "-P", "/image", "inner", code=code)
+    require(not image.exists(), "implicit prefix creation")
+    image.symlink_to(top, target_is_directory=True)
+    run("groupadd", "-P", "/image", "bad", code=1)
+    image.unlink()
+    image.mkdir(mode=0o700)
+    run("groupadd", "-P", "/image", "bad", code=10)
+    inner.symlink_to(outer, target_is_directory=True)
+    run("groupadd", "--prefix", "/image", "bad", code=1)
+    inner.unlink()
+    inner.mkdir(mode=0o700)
+    run("groupadd", "--prefix", "/image", "bad", code=1)
+    run("acct-init", root=inner)
+    run("groupadd", "-g", "2000", "base", root=inner)
+    run("groupadd", "-g", "2002", "aux", root=inner)
+    run("useradd", "-M", "-g", "base", "-u", "2001", "inner", root=inner)
+    before = snapshot(inner)
+    run("useradd", "-P", "/image", "-m", "bad", code=2)
+    for p in (".", "..", "", str(top), "/image/..", "/image/", "/other", "image", "/"):
+        run("groupadd", "-P", p, "bad", code=2)
+    for args in (("-P",), ("-P", "/image"), ("-P", "/image", "-P", "/image", "bad"),
+                 ("-P", "/image", "-R", "/image", "bad"),
+                 ("-R", "/image", "-P", "/image", "bad"),
+                 ("--prefix", "/image", "--workspace", "x", "bad")):
+        run("groupadd", *args, code=2)
+    for tool in (["chpasswd", "faillock"] + ([] if core else ["pwck", "grpck", "gpasswd"])):
+        run(tool, "-P", "/image", "bad", code=2)
+    for directory in (inner, image):
+        directory.chmod(0o750)
+        run("groupadd", "-P", "/image", "bad", code=1)
+        directory.chmod(0o700)
+    require(before == snapshot(inner), "invalid prefix mutated inner workspace")
+    require(outer_state == snapshot(outer), "outer modified before positive cases")
+    run("groupadd", "-P", "/image", "-g", "2004", "team")
+    run("groupmod", "--prefix", "/image", "-n", "orchard", "aux")
+    run("groupdel", "-P", "/image", "orchard")
+    run("useradd", "-P", "/image", "-N", "-g", "base", "-M", "-u", "2004", "extra")
+    run("usermod", "--prefix", "/image", "-c", "inside", "inner")
+    run("chage", "-P", "/image", "-m", "3", "inner")
+    fields = [line.split(":") for line in (inner / "shadow").read_text().splitlines()]
+    require([v[3] for v in fields if v[0] == "inner"] == ["3"], "inner chage field")
+    require(":inside:" in (inner / "passwd").read_text(), "inner comment")
+    run("userdel", "-P", "/image", "inner")
+    passwd = (inner / "passwd").read_text()
+    group = (inner / "group").read_text()
+    require("extra:x:2004:2000:" in passwd and "inner:" not in passwd, "inner accounts")
+    require("team:x:2004:" in group and "aux:" not in group and "orchard:" not in group,
+            "inner groups")
+    require((inner / "gshadow").exists() == gshadow, "inner gshadow profile")
+    (inner / "default").mkdir(mode=0o700)
+    run("useradd", "--prefix", "/image", "-D", "-b", "/custom")
+    require(b"HOME=/custom\n" in run("useradd", "-P", "/image", "-D"), "inner default")
+    require(not (outer / "default").exists(), "prefix wrote outer defaults")
+    run("acct-fsck", root=inner)
+    require(snapshot(outer) == outer_state, "outer state or inode changed")
+    print(f"prefix 7 commands, {count} process checks, core={core}, gshadow={gshadow}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, required=True)
+    parser.add_argument("--core", action="store_true")
+    parser.add_argument("--gshadow", action="store_true")
+    opts = parser.parse_args()
+    with tempfile.TemporaryDirectory(dir=os.getcwd(), prefix="acct-prefix-") as work:
+        exercise(opts.bin.resolve(), Path(work), opts.core, opts.gshadow)

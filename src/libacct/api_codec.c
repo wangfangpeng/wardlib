@@ -180,7 +180,10 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
             (r->phase != ACCT_NEW && (r->outstanding || r->changes || r->tables)) ||
             (r->phase == ACCT_NEW && (!r->changes || !r->tables)) || (r->outstanding & ~delivery) ||
             r->keep_until < r->scope.until || !ac_api_allowed_valid(r->allowed) ||
-            !ac_api_scope_valid(r->scope.mask) || r->changes > AC_API_BATCH || r->tables > 31 ||
+            !ac_api_scope_valid(r->scope.mask) || r->changes > AC_API_BATCH ||
+            r->tables > AD_DEFAULTS ||
+            ((r->tables == AD_DEFAULTS) !=
+             (r->phase == ACCT_NEW && r->scope.mask == AC_API_DEFAULTS)) ||
             (w->read && duplicate(s->slots, at - 1)))
             w->bad = 1;
     }

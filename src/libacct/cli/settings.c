@@ -1,104 +1,7 @@
 #include "settings.h"
-#include "user_defaults.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
-typedef struct {
-    dev_t device;
-    ino_t inode;
-    size_t size;
-    int present;
-    char data[AC_LINE_BYTES];
-} source;
-
-typedef struct {
-    source login, user;
-} settings;
-
-static int owned(const struct stat *st, int dir)
-{
-    if (st->st_uid != geteuid() || !st->st_nlink)
-        return 0;
-    if (dir)
-        return S_ISDIR(st->st_mode) && (st->st_mode & 07777) == 0700;
-    return S_ISREG(st->st_mode) && st->st_nlink == 1 && (st->st_mode & 07777) == 0600 &&
-           st->st_size >= 0 && st->st_size <= AC_LINE_BYTES;
-}
-
-static int same_object(const struct stat *a, const struct stat *b)
-{
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size;
-}
-
-/* A missing file means built-ins. A null destination is the guard for writes:
- * reject any custom source until its generation participates in commit. */
-static int read_source(int dir, const char *name, source *out)
-{
-    struct stat before, after;
-    if (fstatat(dir, name, &before, AT_SYMLINK_NOFOLLOW))
-        return errno == ENOENT ? 0 : 1;
-    if (!owned(&before, 0))
-        return 1;
-    if (!out) {
-        fputs("Custom defaults are read-only in this workspace.\n", stderr);
-        return 2;
-    }
-    int file = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (file < 0)
-        return 1;
-    int error = fstat(file, &after) || !owned(&after, 0) || !same_object(&before, &after);
-    size_t length = (size_t)before.st_size;
-    while (!error && out->size < length) {
-        ssize_t got = read(file, out->data + out->size, length - out->size);
-        if (got < 0 && errno == EINTR)
-            continue;
-        if (got <= 0)
-            error = 1;
-        else
-            out->size += (size_t)got;
-    }
-    if (close(file) || error || fstatat(dir, name, &after, AT_SYMLINK_NOFOLLOW) ||
-        !owned(&after, 0) || !same_object(&before, &after))
-        return 1;
-    out->present = 1;
-    out->device = before.st_dev;
-    out->inode = before.st_ino;
-    return 0;
-}
-
-static int read_settings(int fd, settings *out)
-{
-    struct stat st;
-    if (fstat(fd, &st) || !owned(&st, 1))
-        return 1;
-    int rc = read_source(fd, "login.defs", out ? &out->login : NULL);
-    if (rc)
-        return rc;
-    int dir = openat(fd, "default", O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
-    if (dir < 0)
-        return errno == ENOENT ? 0 : 1;
-    rc = fstat(dir, &st) || !owned(&st, 1) ? 1
-                                           : read_source(dir, "useradd", out ? &out->user : NULL);
-    return close(dir) ? 1 : rc;
-}
-
-int cli_builtin_only(int fd)
-{
-    return read_settings(fd, NULL);
-}
-
-static int unchanged(const source *a, const source *b)
-{
-    return a->present == b->present && a->device == b->device && a->inode == b->inode &&
-           a->size == b->size && !memcmp(a->data, b->data, a->size);
-}
 
 static int problem(const char *path, ac_def_rc rc, size_t line, size_t other, const char *key)
 {
@@ -113,76 +16,107 @@ static int problem(const char *path, ac_def_rc rc, size_t line, size_t other, co
     return 1;
 }
 
-static int render(const settings *s, const ac_scratch *index, uint64_t epoch, char *text,
-                  size_t *length)
+/* Neither login.defs nor a command-line override grants another class of
+ * identities. Only a subset of the fixed HOST range can be selected. */
+static int ranges(ac_defaults *defs)
 {
-    ac_defaults defs;
+    for (int key = AC_DEF_UID_MIN; key <= AC_DEF_SYS_GID_MIN; key += 2) {
+        int system = key >= AC_DEF_SYS_UID_MIN;
+        uint64_t lo = system ? CLI_SYS_FIRST : CLI_FIRST;
+        uint64_t hi = system ? CLI_SYS_LAST : CLI_LAST;
+        ac_def_value *pair = &defs->values[key];
+        if (!pair[0].origin && !pair[1].origin) {
+            pair[0] = (ac_def_value){lo, 0, AC_DEF_PRODUCT};
+            pair[1] = (ac_def_value){hi, 0, AC_DEF_PRODUCT};
+        } else if (pair[0].value < lo || pair[1].value > hi) {
+            return problem("login.defs", AC_DEF_RANGE, pair[0].line, pair[1].line,
+                           "workspace ID range");
+        }
+    }
+    return !ac_defaults_consistent(defs);
+}
+
+int cli_settings(const acct_view *view, const ac_scratch *index, cli_config *out)
+{
+    *out = (cli_config){0};
+    ac_api_settings files;
+    if (ac_api_settings_read(view, &files) != ACCT_OK)
+        return 1;
+    out->generation = files.generation;
     ac_def_issue bad;
-    ac_def_rc rc = ac_defaults_parse((ac_span){s->login.data, s->login.size}, epoch, &defs, &bad);
+    ac_def_rc rc = ac_defaults_parse(files.login, files.generation, &out->login, &bad);
     if (rc) {
         static const char *const names[AC_DEF_KEYS + 1] = {[AC_DEF_CREATE_HOME] = "CREATE_HOME",
                                                            [AC_DEF_HOME_MODE] = "HOME_MODE",
                                                            [AC_DEF_UMASK] = "UMASK"};
         return problem("login.defs", rc, bad.line, bad.other_line, names[bad.key]);
     }
-    ac_user_source src = {.file = {s->user.data, s->user.size},
-                          .source = epoch,
-                          .login = &defs,
-                          .index = index,
-                          .mail_default = AC_UD_MAIL_NO};
-    ac_user_defaults parsed;
+    if (ranges(&out->login))
+        return 1;
+    if (out->login.warnings)
+        fprintf(stderr, "login.defs: %zu unknown settings, first at line %zu\n",
+                out->login.warnings, out->login.first_unknown);
+    if (!index)
+        return 0;
+    out->has_user = files.has_user;
+    out->source = (ac_user_source){.file = files.user,
+                                   .source = files.generation,
+                                   .login = &out->login,
+                                   .index = index,
+                                   .mail_default = AC_UD_MAIL_NO};
     ac_user_issue issue;
-    rc = ac_user_defaults_read(&src, &parsed, &issue);
+    rc = ac_user_defaults_read(&out->source, &out->user, &issue);
     if (rc) {
         static const char *const names[AC_UD_KEYS + 1] = {[AC_UD_HOME] = "HOME",
-                                                          [AC_UD_SKEL] = "SKEL"};
+                                                          [AC_UD_SKEL] = "SKEL",
+                                                          [AC_UD_GROUP] = "GROUP",
+                                                          [AC_UD_GROUPS] = "GROUPS"};
         return problem("default/useradd", rc, issue.line, issue.previous, names[issue.key]);
     }
-    if (defs.warnings)
-        fprintf(stderr, "login.defs: %zu unknown settings, first at line %zu\n", defs.warnings,
-                defs.first_unknown);
-    if (parsed.warnings)
+    if (out->user.warnings)
         fprintf(stderr, "default/useradd: %zu unknown settings, first at line %zu\n",
-                parsed.warnings, parsed.first_unknown);
-    const ac_span argv[] = {{"useradd", 7}, {"-D", 2}};
-    ac_user_result result;
-    if (ac_user_defaults_command(&src, argv, 2, text, AC_LINE_BYTES, &result, NULL) ||
-        result.action != AC_UD_SHOW)
-        return 1;
-    *length = result.length;
+                out->user.warnings, out->user.first_unknown);
     return 0;
 }
 
-/* Shared lock against cooperating workspace writers, two independent reads
- * of the optional inputs, no default-file edit or path expansion. The epoch
- * binds the group lookup only. Configurations are not transaction members. */
-int cli_defaults(int fd, acct_domain *domain, const acct_actor *actor, int show)
+int cli_same_settings(const acct_view *view, uint64_t generation)
 {
-    if (flock(fd, LOCK_SH | LOCK_NB))
-        return 1;
-    settings *pair = calloc(2, sizeof(*pair));
-    char *text = malloc(AC_LINE_BYTES);
-    size_t n = 0;
-    acct_query query = {0};
-    acct_view *view = NULL;
-    acct_summary first, last;
-    ac_scratch index;
-    int error = !pair || !text || acct_snapshot(domain, actor, &query, &view) != ACCT_OK ||
-                acct_status(view, &first) != ACCT_OK ||
-                ac_api_read_index(view, &index) != ACCT_OK || read_settings(fd, pair) ||
-                render(pair, &index, first.epoch, text, &n);
-    acct_view_drop(&view);
-    if (!error)
-        error = read_settings(fd, pair + 1) || !unchanged(&pair[0].login, &pair[1].login) ||
-                !unchanged(&pair[0].user, &pair[1].user) ||
-                acct_snapshot(domain, actor, &query, &view) != ACCT_OK ||
-                acct_status(view, &last) != ACCT_OK || last.epoch != first.epoch;
-    acct_view_drop(&view);
-    free(pair);
-    if (flock(fd, LOCK_UN))
-        error = 1;
-    if (!error && show)
-        error = fwrite(text, 1, n, stdout) != n || fflush(stdout);
-    free(text);
-    return error;
+    ac_api_settings current;
+    return ac_api_settings_read(view, &current) == ACCT_OK && current.generation == generation;
+}
+
+int cli_defaults(const cli_config *config, char *const *args, size_t n, char *text,
+                 cli_request *out)
+{
+    /* One -D and at most five option/value pairs. No implicit conversion
+     * from a malformed creation command into a defaults edit. */
+    ac_span argv[12] = {{"useradd", 7}};
+    if (!n || n >= sizeof(argv) / sizeof(argv[0]))
+        return 2;
+    for (size_t i = 0; i < n; ++i)
+        argv[i + 1] = (ac_span){args[i], strlen(args[i])};
+    ac_user_result result;
+    ac_user_issue issue;
+    ac_def_rc rc = ac_user_defaults_command(&config->source, argv, n + 1, text, AC_LINE_BYTES,
+                                            &result, &issue);
+    if (rc != AC_DEF_OK) {
+        if (issue.key == AC_UD_GROUP && rc == AC_DEF_MISSING && strcmp(args[n - 1], "-g") &&
+            strcmp(args[n - 1], "--gid"))
+            return 6;
+        if ((rc == AC_DEF_FORMAT || rc == AC_DEF_RANGE) && issue.key != AC_UD_KEYS)
+            return 3;
+        return 2;
+    }
+    if (result.action == AC_UD_EDIT && (result.selected & (1u << AC_UD_GROUP))) {
+        ac_user_source candidate = config->source;
+        candidate.file = (ac_span){text, result.length};
+        ac_user_defaults parsed;
+        if (ac_user_defaults_read(&candidate, &parsed, NULL) ||
+            parsed.group < config->login.values[AC_DEF_GID_MIN].value ||
+            parsed.group > config->login.values[AC_DEF_GID_MAX].value)
+            return 6;
+    }
+    out->mode = result.action == AC_UD_SHOW ? CLI_SHOW_DEFAULTS : CLI_EDIT_DEFAULTS;
+    out->rendered = (ac_span){text, result.length};
+    return 0;
 }

@@ -105,12 +105,16 @@ def cases():
 def observation(key, tool, n, form, enabled):
     if key in HELP:
         return "帮助", "私有目录用法，未逐字对照"
+    if key == "chage.00":
+        return "受限写入", "交互输入六项合成期限，另测取消与并发"
     if key in ("useradd.12", "useradd.15"):
-        return "受限写入", "仅工作区内预建父目录与空模板 /etc/skel"
+        return "受限写入", "工作区内预建父目录与模板，矩阵使用空模板"
+    if tool == "useradd" and n >= 28:
+        return "默认值写回", "核受控配置字节、回执及账号表不变"
     if key in ("useradd.20", "groupadd.07"):
         return "受限写入", "仅合成系统号段 995～999，禁止强制或改段"
     if key == "useradd.05":
-        return "只读", "无自定义文件时显示内置默认，另测受控来源"
+        return "只读", "预置 LOG_INIT=no，另测文件缺失和显式覆盖"
     if key in ("gpasswd.05", "gpasswd.06", "gpasswd.07") and not enabled:
         return "拒绝", "gshadow 关闭"
     if key in ("gpasswd.05", "gpasswd.06"):
@@ -141,20 +145,18 @@ def observation(key, tool, n, form, enabled):
         return "受限写入", "合成组表，按构建联动 gshadow"
     if tool == "faillock":
         return "拒绝", ("仅测 --dir，--conf 另见命令测试" if key == "FL05" else "无全域操作")
-    if tool == "useradd" and n >= 28:
-        return "拒绝", "仅显示默认值，未开放配置写入"
     if tool == "chpasswd":
         return "拒绝", "未选受支持的受控导入模式"
     if set(form.split()) & {"-R", "-P", "-Q"} and key != "gpasswd.06":
-        return "拒绝", "不接受替代根或外部前缀"
+        if "-P" in form.split() and tool != "chpasswd":
+            return "拒绝", "矩阵测未授权前缀，另验固定 /image"
+        return "拒绝", "不接受切根或外部前缀"
     if key in ("groupdel.01", "userdel.01", "userdel.03"):
         return "拒绝", "无强制删除或目录删除"
     if tool == "gpasswd":
         return "拒绝", "无交互输入"
     if tool in ("grpck", "pwck"):
         return "拒绝", "无交互、修复或特殊命名模式"
-    if tool == "chage":
-        return "拒绝", "无交互编辑"
     if n == 0:
         return "拒绝", "未指定变更"
     if key == "usermod.11":
@@ -235,11 +237,11 @@ def observe(folder, sandbox, core, gshadow):
             require(path.is_file() and not path.is_symlink(), tool + " executable missing")
             hashes[tool] = hashlib.sha256(path.read_bytes()).hexdigest()
 
-    def invoke(tool, args):
+    def invoke(tool, args, data=b""):
         cmd = [folder / tool]
         if args != ["--help"]:
             cmd.extend(["--workspace", sandbox])
-        return subprocess.run([*cmd, *args], cwd=sandbox.parent, input=b"", capture_output=True,
+        return subprocess.run([*cmd, *args], cwd=sandbox.parent, input=data, capture_output=True,
                               timeout=15)
 
     def fixture(tool, args=""):
@@ -253,9 +255,16 @@ def observe(folder, sandbox, core, gshadow):
         return shown
 
     fixture("acct-init")
-    for path in ("etc", "etc/skel", "home"):
+    for path in ("etc", "etc/skel", "home", "default"):
         (sandbox / path).mkdir(mode=0o700)
     homes = set()
+    defaults = sandbox / "default" / "useradd"
+    config = b"LOG_INIT=no\n"
+    defaults.write_bytes(config)
+    defaults.chmod(0o600)
+    backup, previous = sandbox / "default" / "useradd-", None
+    edits = {28: b"HOME=/unused\n", 29: b"EXPIRE=2030-01-23\n", 30: b"INACTIVE=7\n",
+             31: b"GROUP=2000\n", 32: b"SHELL=/bin/sh\n"}
     # Start out of ID order so -s must reorder both selected tables.
     for gid, group in ((2000, "team"), (5000, "ops"), (2002, "xtest"), (2003, "dropgroup")):
         fixture("groupadd", f"-g {gid} {group}")
@@ -276,10 +285,11 @@ def observe(folder, sandbox, core, gshadow):
         args = form.replace("@", subject).replace("NEW", f"{tool}x{n}").split()
         original = tables()
         receipt = state.read_bytes()
-        p = invoke(tool, args)
+        answers = b"1\n75\n2024-01-01\n5\n4\n2029-10-15\n" if key == "chage.00" else b""
+        p = invoke(tool, args, answers)
         current = tables()
         changes = [k for k, x in current.items() if x != original[k]]
-        success = key in HELP or status in ("受限写入", "只读", "未变", "定向清除")
+        success = key in HELP or status in ("受限写入", "只读", "未变", "定向清除", "默认值写回")
         exit_code = 0 if success else (1 if key == "usermod.19" else 2)
         require(p.returncode == exit_code, key + " unexpected exit")
         expected = targets(key, tool, gshadow) if status == "受限写入" else set()
@@ -292,7 +302,15 @@ def observe(folder, sandbox, core, gshadow):
                     home.stat().st_mode & 0o7777 == 0o700, key + " missing private empty home")
             homes.add(name)
         require({p.name for p in (sandbox / "home").iterdir()} == homes, key + " unexpected home")
-        wrote_receipt = status in ("受限写入", "定向清除") or key in {"usermod.10", "usermod.19"}
+        if status == "默认值写回":
+            previous = config
+            config += edits[n]
+        require((not backup.exists() if previous is None else
+                 backup.read_bytes() == previous and backup.stat().st_mode & 0o7777 == 0o600),
+                key + " unexpected defaults backup")
+        require(defaults.read_bytes() == config and defaults.stat().st_mode & 0o7777 == 0o600,
+                key + " unexpected useradd defaults")
+        wrote_receipt = status in ("受限写入", "定向清除", "默认值写回") or key in {"usermod.10", "usermod.19"}
         require((receipt != state.read_bytes()) == wrote_receipt,
                 key + " unexpected private state change")
         if not success:
@@ -301,10 +319,14 @@ def observe(folder, sandbox, core, gshadow):
             require(not p.stderr, key + " unexpected diagnostic")
         if key in HELP:
             require(b"--workspace" in p.stdout, key + " usage text")
+        elif key == "chage.00":
+            require(p.stdout.count(b"]: ") == 6 and b":1:75:5:4:" in current["shadow"],
+                    key + " interactive fields")
         elif key in ("chage.04", "chage.06"):
             require(b"Last password change" in p.stdout, key + " missing age summary")
         elif key == "useradd.05":
-            require(b"HOME=/home\n" in p.stdout and b"GROUP=1000\n" in p.stdout, key + " defaults")
+            require(b"HOME=/home\n" in p.stdout and b"GROUP=1000\n" in p.stdout and
+                    b"LOG_INIT=no\n" in p.stdout, key + " defaults")
         elif key == "FL01":
             require(p.stdout.startswith(b"count=0 locked=0"), key + " state query")
         elif key == "usermod.09":

@@ -2,11 +2,12 @@
 #include "command.h"
 #include "defaults.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
 /* Fixed synthetic ranges only. No platform reservation, system group force
  * permission, implicit home I/O or alternate root is granted here. */
-enum { SYS_FIRST = 995, SYS_LAST = 999, FIRST_ID = 1000, LAST_ID = 60000 };
 _Static_assert(CLI_BATCH == (int)ACCT_BATCH_MAX, "the projection must hold a full batch");
 
 static ac_span text(const char *s)
@@ -44,15 +45,22 @@ static int append(cli_request *out, ac_change c)
     return 0;
 }
 
-static int in_range(uint64_t id, int system)
+static const ac_def_value *bounds(const cli_config *cfg, ac_kind table, int system)
 {
-    return system ? id >= SYS_FIRST && id <= SYS_LAST : id >= FIRST_ID && id <= LAST_ID;
+    ac_def_key k = table == AC_PASSWD ? (system ? AC_DEF_SYS_UID_MIN : AC_DEF_UID_MIN)
+                                      : (system ? AC_DEF_SYS_GID_MIN : AC_DEF_GID_MIN);
+    return &cfg->login.values[k];
 }
 
-static int allocate(const ac_scratch *index, ac_kind table, uint64_t lo, uint64_t hi, int groupadd,
-                    uint64_t *id)
+static int in_range(const cli_config *cfg, ac_kind table, uint64_t id, int system)
 {
-    int system = lo == SYS_FIRST;
+    const ac_def_value *pair = bounds(cfg, table, system);
+    return id >= pair[0].value && id <= pair[1].value;
+}
+
+static int allocate(const ac_scratch *index, ac_kind table, uint64_t lo, uint64_t hi, int system,
+                    int groupadd, uint64_t *id)
+{
     ac_def_key k = table == AC_PASSWD ? (system ? AC_DEF_SYS_UID_MIN : AC_DEF_UID_MIN)
                                       : (system ? AC_DEF_SYS_GID_MIN : AC_DEF_GID_MIN);
     ac_defaults defs = {.source = 1};
@@ -61,7 +69,7 @@ static int allocate(const ac_scratch *index, ac_kind table, uint64_t lo, uint64_
     ac_alloc_request req = {.table = table,
                             .system = (unsigned)system,
                             .mode = AC_ALLOC_NEXT,
-                            .id_ceiling = LAST_ID,
+                            .id_ceiling = CLI_LAST,
                             .row_limit = AC_ROWS,
                             .probe_limit = AC_ROWS + 1};
     /* Only groupadd prefers the predecessor of the smallest in-range
@@ -85,26 +93,28 @@ static int allocate(const ac_scratch *index, ac_kind table, uint64_t lo, uint64_
     return 0;
 }
 
-static int primary(const ac_cmd_binding *b, const ac_scratch *index, int system, uint64_t *gid)
+static int primary(const cli_config *cfg, const ac_cmd_binding *b, const ac_scratch *index,
+                   int system, uint64_t *gid)
 {
     const ac_ref *row = b->length ? find(index, AC_GROUP, (ac_span){b->group, b->length})
                                   : by_id(index, AC_GROUP, *gid);
-    if (!row || !in_range(row->id, system))
+    if (!row || !in_range(cfg, AC_GROUP, row->id, system))
         return 6;
     *gid = row->id;
     return 0;
 }
 
-static int creation(const ac_cmd_binding *b, const ac_scratch *index, ac_change *c,
-                    cli_request *out)
+static int creation(const cli_config *cfg, const ac_cmd_binding *b, const ac_scratch *index,
+                    ac_change *c, cli_request *out)
 {
     ac_kind table = c->kind == AC_USER_CREATE ? AC_PASSWD : AC_GROUP;
     /* AG-05.2. Ordinary force never authorizes a system-group override. */
     if (b->system && (b->group_force || b->range_min || b->range_max))
         return 2;
-    uint64_t lo = b->system ? SYS_FIRST : (b->range_min ? b->range_min : FIRST_ID);
-    uint64_t hi = b->system ? SYS_LAST : (b->range_max ? b->range_max : LAST_ID);
-    if (!in_range(lo, b->system) || !in_range(hi, b->system) || lo > hi ||
+    const ac_def_value *pair = bounds(cfg, table, b->system);
+    uint64_t lo = b->range_min ? b->range_min : pair[0].value;
+    uint64_t hi = b->range_max ? b->range_max : pair[1].value;
+    if (lo < pair[0].value || hi > pair[1].value || lo > hi ||
         (!b->next && (c->id < lo || c->id > hi)))
         return 4;
     const ac_ref *old = find(index, table, c->name);
@@ -119,20 +129,23 @@ static int creation(const ac_cmd_binding *b, const ac_scratch *index, ac_change 
     if (b->next || by_id(index, table, c->id)) {
         if (!b->next && !b->group_force)
             return 4;
-        if (allocate(index, table, lo, hi, table == AC_GROUP, &c->id))
+        if (allocate(index, table, lo, hi, b->system, table == AC_GROUP, &c->id))
             return 4;
     }
     if (table == AC_GROUP)
         return 0;
+    const ac_def_value *private = &cfg->login.values[AC_DEF_USER_GROUPS];
     if (!b->default_group)
-        return primary(b, index, b->system, &c->primary);
-    if (b->no_group)
-        return 2;
+        return primary(cfg, b, index, b->system, &c->primary);
+    if (b->no_group || (!b->own_group && private->origin && !private->value)) {
+        c->primary = cfg->user.group;
+        return primary(cfg, b, index, b->system, &c->primary);
+    }
     if (find(index, AC_GROUP, c->name))
         return 9;
     /* The private group and user must be prepared and committed together. */
-    if (allocate(index, AC_GROUP, b->system ? SYS_FIRST : FIRST_ID, b->system ? SYS_LAST : LAST_ID,
-                 0, &c->primary))
+    pair = bounds(cfg, AC_GROUP, b->system);
+    if (allocate(index, AC_GROUP, pair[0].value, pair[1].value, b->system, 0, &c->primary))
         return 4;
     return append(out, (ac_change){.kind = AC_GROUP_CREATE, .id = c->primary});
 }
@@ -184,15 +197,104 @@ static int home_field(cli_request *out, ac_span base, ac_span *path)
     return 0;
 }
 
+static int specified(const ac_cmd_request *r, ac_change_kind kind, unsigned field)
+{
+    for (size_t i = 0; i < r->count; ++i)
+        if (r->changes[i].kind == kind && r->changes[i].field == field)
+            return 1;
+    return 0;
+}
+
+static int add_days(cli_request *out, unsigned field, uint64_t value)
+{
+    char *buf = out->days[field - 3];
+    int n = snprintf(buf, sizeof(out->days[0]), "%" PRIu64, value);
+    if (n < 0 || (size_t)n >= sizeof(out->days[0]))
+        return 2;
+    return append(out, (ac_change){.kind = AC_USER_AGE, .field = field, .value = {buf, (size_t)n}});
+}
+
+/* Resolve supplementary group IDs against this snapshot only. Store names
+ * in the executor projection so no borrowed view escapes into commit. */
+static int user_defaults(const ac_cmd_request *request, const ac_cmd_binding *binding,
+                         const ac_scratch *index, const cli_config *cfg, cli_request *out)
+{
+    const ac_user_defaults *d = &cfg->user;
+    if (!specified(request, AC_USER_HOME, 0)) {
+        ac_change def = {.kind = AC_USER_HOME};
+        if (home_field(out, d->values[AC_UD_HOME], &def.value) || append(out, def))
+            return 2;
+    }
+    ac_span shell = d->values[AC_UD_SHELL];
+    if (shell.size && !specified(request, AC_USER_SHELL, 0)) {
+        if (shell.size >= sizeof(out->shell))
+            return 2;
+        memcpy(out->shell, shell.data, shell.size);
+        if (append(out, (ac_change){.kind = AC_USER_SHELL, .value = {out->shell, shell.size}}))
+            return 2;
+    }
+    if (d->group_count && !specified(request, AC_USER_GROUPS, 0)) {
+        size_t used = 0;
+        for (size_t i = 0; i < d->group_count; ++i) {
+            const ac_ref *row = by_id(index, AC_GROUP, d->groups[i]);
+            if (!row || !row->id || row->name.size + (i != 0) > sizeof(out->members) - used)
+                return 6;
+            if (i)
+                out->members[used++] = ',';
+            memcpy(out->members + used, row->name.data, row->name.size);
+            used += row->name.size;
+        }
+        if (append(out, (ac_change){.kind = AC_USER_GROUPS, .value = {out->members, used}}))
+            return 2;
+    }
+    if (binding->system)
+        return 0;
+    if (d->inactive >= 0 && !specified(request, AC_USER_AGE, 7) &&
+        add_days(out, 7, (uint64_t)d->inactive))
+        return 2;
+    for (unsigned j = 0; j < 3; ++j)
+        if (add_days(out, 4 + j, cfg->login.values[AC_DEF_PASS_MIN + j].value))
+            return 2;
+    return 0;
+}
+
+/* Only a unique matching primary group with no other owner, member or
+ * administrator is eligible. Both edits are made in the same operation. */
+static int private_group(const ac_scratch *index, const ac_ref *target, cli_request *out)
+{
+    const ac_ref *group = find(index, AC_GROUP, out->target);
+    if (!group || !group->id || group->id != target->primary)
+        return 0;
+    uint64_t own = 0;
+    for (size_t i = 0; i < index->used[AC_PASSWD]; ++i) {
+        const ac_ref *u = &index->rows[AC_PASSWD][i];
+        if (u == target)
+            own = UINT64_C(1) << i;
+        else if (u->primary == group->id)
+            return 0;
+    }
+    for (size_t i = 0; i < index->used[AC_GROUP]; ++i) {
+        const ac_ref *g = &index->rows[AC_GROUP][i];
+        if (g != group && g->id == group->id)
+            return 0;
+    }
+    const ac_ref *protected = find(index, AC_GSHADOW, out->target);
+    if (!own || (group->member_bits | own) != own ||
+        (protected && (protected->admin_bits | own) != own))
+        return 0;
+    return append(out, (ac_change){.kind = AC_GROUP_DROP});
+}
+
 static int translate(const ac_cmd_request *request, const ac_cmd_binding *binding,
-                     const ac_cmd_list *list, const ac_scratch *index, cli_request *out)
+                     const ac_cmd_list *list, const ac_scratch *index, const cli_config *cfg,
+                     cli_request *out)
 {
     out->target = request->target;
     if (request->kind == AC_CMD_QUERY_FAILURE || request->kind == AC_CMD_RESET_FAILURE) {
         out->mode = request->kind == AC_CMD_QUERY_FAILURE ? CLI_FAIL_QUERY : CLI_FAIL_CLEAR;
         return 0;
     }
-    if (!index)
+    if (!index || !cfg)
         return 2;
     if (request->kind == AC_CMD_CHECK_USERS || request->kind == AC_CMD_CHECK_GROUPS) {
         out->mode = CLI_CHECK;
@@ -207,31 +309,34 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         same(out->target, text("root")))
         return 2;
 
+    if (cfg->login.values[AC_DEF_GROUP_MEMBERS].value) {
+        fputs("Split groups are not available in this workspace.\n", stderr);
+        return 2;
+    }
     int group = request->scope == ACCT_GROUPS;
     ac_kind table = group ? AC_GROUP : AC_PASSWD;
     const ac_ref *target = find(index, table, out->target);
     if (!target && request->tool != AC_TOOL_GROUPADD && request->tool != AC_TOOL_USERADD)
         return 6;
-    int home = 0;
     for (size_t i = 0; i < request->count; ++i) {
         ac_change c = request->changes[i];
         switch (c.kind) {
         case AC_GROUP_CREATE:
         case AC_USER_CREATE: {
-            int rc = creation(binding, index, &c, out);
+            int rc = creation(cfg, binding, index, &c, out);
             if (rc || out->mode == CLI_UNCHANGED)
                 return rc;
             break;
         }
         case AC_GROUP_ID:
         case AC_USER_ID:
-            if (!target || !in_range(target->id, target->id < FIRST_ID) ||
-                !in_range(c.id, target->id < FIRST_ID) ||
+            if (!target || !in_range(cfg, table, target->id, target->id < CLI_FIRST) ||
+                !in_range(cfg, table, c.id, target->id < CLI_FIRST) ||
                 (target->id != c.id && by_id(index, table, c.id)))
                 return 4;
             break;
         case AC_USER_PRIMARY:
-            if (!target || primary(binding, index, target->id < FIRST_ID, &c.id))
+            if (!target || primary(cfg, binding, index, target->id < CLI_FIRST, &c.id))
                 return 6;
             break;
         case AC_USER_GROUPS:
@@ -265,7 +370,6 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         case AC_USER_HOME:
             if (binding->base && home_field(out, c.value, &c.value))
                 return 2;
-            home = 1;
             break;
         case AC_USER_AGE:
             /* The parser can borrow UTC day strings from its local request. */
@@ -283,25 +387,15 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         if (append(out, c))
             return 2;
     }
-    if (request->tool == AC_TOOL_USERADD) {
-        if (!home) {
-            ac_change def = {.kind = AC_USER_HOME};
-            if (home_field(out, text("/home"), &def.value) || append(out, def))
-                return 2;
-        }
-        if (binding->system)
-            return 0;
-        static const char *const ages[] = {"0", "90", "7"};
-        for (unsigned j = 0; j < 3; ++j)
-            if (append(out,
-                       (ac_change){.kind = AC_USER_AGE, .field = 4 + j, .value = text(ages[j])}))
-                return 2;
-    }
+    if (request->tool == AC_TOOL_USERADD)
+        return user_defaults(request, binding, index, cfg, out);
+    if (request->tool == AC_TOOL_USERDEL && target && cfg->login.values[AC_DEF_USER_GROUPS].value)
+        return private_group(index, target, out);
     return 0;
 }
 
 int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *index,
-              cli_request *out)
+              const cli_config *cfg, cli_request *out)
 {
     *out = (cli_request){0};
     if (n >= AC_CMD_ARGS)
@@ -318,21 +412,35 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
         if (ac_cmd_parse_creation(argv, n + 1, &request, &binding, &list) ||
             ac_cmd_home_options(argv, n + 1, &home))
             return 2;
-        if (home.make_home) {
-            /* Only the effective default paths qualify. The library derives
-             * workspace-relative components independently from the target. */
-            if (home.system || (home.skel.size && !same(home.skel, text("/etc/skel"))) ||
-                (home.base.size && !same(home.base, text("/home"))))
+        if (!cfg)
+            return 2;
+        if (cfg->has_user && (cfg->user.log_init || cfg->user.create_mail)) {
+            fputs("The workspace has no login-record or mail provider.\n", stderr);
+            return 2;
+        }
+        if (!home.system && cfg->user.values[AC_UD_EXPIRE].size &&
+            !specified(&request, AC_USER_AGE, 8) &&
+            ac_cmd_add_expiry(&request, cfg->user.values[AC_UD_EXPIRE]))
+            return 2;
+        if (home.make_home ||
+            (!home.no_home && !home.system && cfg->login.values[AC_DEF_CREATE_HOME].value)) {
+            ac_span skel = home.skel.size ? home.skel : cfg->user.values[AC_UD_SKEL];
+            unsigned mode = cfg->user.mode_line || cfg->user.mask_line ? cfg->user.home_mode : 0700;
+            if (home.system || !cli_home_path(skel, 1) || mode > 0777 || (mode & 07722u) != 0700u)
                 return 2;
-            if (home.directory.size &&
-                (home.directory.size != 6 + home.name.size ||
-                 memcmp(home.directory.data, "/home/", 6) ||
-                 memcmp(home.directory.data + 6, home.name.data, home.name.size)))
-                return 2;
+            /* An omitted -k is resolved again by storage from the pinned
+             * configuration. Only an explicit argv value can outlive it. */
+            out->skel = home.skel;
             out->make_home = 1;
         }
     } else if (ac_cmd_parse_dispatch(argv, n + 1, &request, &binding, &list, &error)) {
         return ac_cmd_numeric_group_name(argv, n + 1) ? 3 : 2;
     }
-    return translate(&request, &binding, &list, index, out);
+    int rc = translate(&request, &binding, &list, index, cfg, out);
+    if (rc || !out->make_home)
+        return rc;
+    for (size_t i = 0; i < out->count; ++i)
+        if (out->changes[i].kind == AC_USER_HOME)
+            return cli_home_path(out->changes[i].value, 0) ? 0 : 2;
+    return 2;
 }

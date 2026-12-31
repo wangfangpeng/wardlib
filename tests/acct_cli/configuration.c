@@ -1,0 +1,241 @@
+/* Private synthetic roots only. The test hook is compiled into the local
+ * disk object, never into a workspace executable or library. */
+#include "api_state.h"
+#include "ward_test.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define TEXT(s) ((ac_span){(s), sizeof(s) - 1})
+#define OLD "# retain\r\nLOG_INIT=no\nVENDOR=42\nHOME=/one\n"
+#define NEXT "# retain\r\nLOG_INIT=no\nVENDOR=42\nHOME=/two\n"
+#define BACK "HOME=/zero\n"
+#define USER "default/useradd"
+#define SAVE "default/useradd-"
+
+static unsigned interrupt;
+void ac_disk_interrupt(unsigned step);
+void ac_disk_interrupt(unsigned step)
+{
+    if (step == interrupt)
+        _exit(64 + (int)step);
+}
+
+static acct_rc sample(void *ctx, acct_actor *out)
+{
+    *out = *(acct_actor *)ctx;
+    return ACCT_OK;
+}
+static acct_actor actor(acct_role role)
+{
+    return (acct_actor){.grant = 18,
+                        .session = 5,
+                        .service = 11,
+                        .role = role,
+                        .expires = 200,
+                        .now = 7,
+                        .allowed = role == ACCT_ADMIN ? AC_API_DEFAULTS : 0,
+                        .recipient = role == ACCT_DELIVER ? 1u : 0u};
+}
+
+static int put(int fd, const char *name, const char *s)
+{
+    int f = openat(fd, name, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
+    size_t n = strlen(s);
+    WARD_CHECK(f >= 0 && !fchmod(f, 0600) && write(f, s, n) == (ssize_t)n && !close(f));
+    return 0;
+}
+
+static int expect(int fd, const char *name, const char *s)
+{
+    char text[128];
+    int f = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (!s) {
+        WARD_CHECK(f < 0 && errno == ENOENT);
+    } else {
+        WARD_CHECK(f >= 0 && !fstat(f, &st) && (st.st_mode & 07777) == 0600 && st.st_nlink == 1 &&
+                   read(f, text, sizeof(text)) == (ssize_t)strlen(s) &&
+                   !memcmp(text, s, strlen(s)) && !close(f));
+    }
+    return 0;
+}
+
+static acct_config setup(int gs, acct_actor *a)
+{
+    char name[] = "defaults.XXXXXX";
+    int fd = mkdtemp(name) ? open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    if (fd < 0 || ac_api_store_init(fd, gs) != ACCT_OK || mkdirat(fd, "default", 0700))
+        fd = -1;
+    return (acct_config){
+        .fd = fd, .gshadow = gs, .context = a, .current = sample, .retention = 2, .recipients = 1};
+}
+
+static int child(const acct_config *cfg, acct_query query, unsigned step, int recover)
+{
+    pid_t pid = fork();
+    WARD_CHECK(pid >= 0);
+    if (!pid) {
+        interrupt = step;
+        acct_domain *d = NULL;
+        acct_result result;
+        acct_actor *a = cfg->context;
+        *a = actor(recover ? ACCT_MAINTAIN : ACCT_ADMIN);
+        if (acct_open(cfg, &d) != ACCT_OK)
+            _exit(3);
+        if (recover)
+            (void)acct_recover(d, a, &result);
+        else {
+            acct_view *v = NULL;
+            acct_plan *p = NULL;
+            if (acct_snapshot(d, a, &query, &v) != ACCT_OK ||
+                ac_api_defaults_plan(v, TEXT(NEXT), &p) != ACCT_OK)
+                _exit(4);
+            acct_view_drop(&v);
+            (void)acct_apply(d, a, &p, &result);
+        }
+        _exit(5);
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        WARD_CHECK(errno == EINTR);
+    WARD_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 64 + (int)step);
+    return 0;
+}
+
+static int restart(int gs, unsigned step, const char *damage)
+{
+    acct_actor a = actor(ACCT_ADMIN);
+    acct_config cfg = setup(gs, &a);
+    int fd = cfg.fd;
+    struct stat before, after;
+    WARD_CHECK(fd >= 0 && !put(fd, USER, OLD) && !put(fd, SAVE, BACK) &&
+               !fstatat(fd, "passwd", &before, AT_SYMLINK_NOFOLLOW));
+    acct_domain *d = NULL;
+    acct_scope scope = {10, 100, AC_API_DEFAULTS};
+    acct_query q = {0};
+    WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK && acct_issue_op(d, &a, &scope, &q.id) == ACCT_OK);
+    acct_close(&d);
+    WARD_CHECK(!child(&cfg, q, step, 0));
+    int committed = step != 1 && step != 50;
+    acct_summary summary;
+    WARD_CHECK(acct_workspace_status(fd, &summary) == (committed ? ACCT_RECOVERY : ACCT_OK));
+    if (step == 32)
+        WARD_CHECK(!expect(fd, SAVE, OLD) && !expect(fd, USER, OLD));
+    if (step == 3 && !damage)
+        WARD_CHECK(!child(&cfg, q, 32, 1) && !child(&cfg, q, 31, 1));
+    if (damage) {
+        int f = openat(fd, damage, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+        WARD_CHECK(f >= 0 && write(f, "!", 1) == 1 && !close(f));
+    }
+    a = actor(ACCT_MAINTAIN);
+    acct_result result;
+    WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK);
+    if (damage || step == 50) {
+        WARD_CHECK(acct_recover(d, &a, &result) == ACCT_RECOVERY);
+        if (step == 50)
+            WARD_CHECK(!expect(fd, USER, OLD) && !expect(fd, SAVE, BACK) &&
+                       !expect(fd, ".acct.defaults", NEXT) &&
+                       !expect(fd, ".acct.defaults-old", OLD));
+        if (step == 2)
+            WARD_CHECK(!expect(fd, USER, OLD) && !expect(fd, SAVE, BACK));
+        acct_close(&d);
+        return close(fd);
+    }
+    for (int i = 0; i < 2; ++i) {
+        WARD_CHECK(acct_recover(d, &a, &result) == ACCT_OK &&
+                   result.epoch == (committed ? 2u : 1u));
+        WARD_CHECK(!expect(fd, USER, committed ? NEXT : OLD) &&
+                   !expect(fd, SAVE, committed ? OLD : BACK));
+        WARD_CHECK(!expect(fd, ".acct.defaults", NULL) && !expect(fd, ".acct.defaults-old", NULL));
+        WARD_CHECK(!fstatat(fd, "passwd", &after, AT_SYMLINK_NOFOLLOW) &&
+                   before.st_ino == after.st_ino);
+    }
+    a = actor(ACCT_ADMIN);
+    WARD_CHECK(acct_lookup(d, &a, &q.id, &result) == ACCT_OK &&
+               result.phase == (committed ? ACCT_NEW : ACCT_RESERVED));
+    a = actor(ACCT_DELIVER);
+    acct_event event;
+    if (committed) {
+        WARD_CHECK(acct_notify_next(d, &a, &event) == ACCT_OK &&
+                   event.changed_tables == AD_DEFAULTS && event.changes == 1 &&
+                   event.id.epoch == 2 && acct_notify_ack(d, &a, &event.id) == ACCT_OK);
+    }
+    WARD_CHECK(acct_notify_next(d, &a, &event) == ACCT_NOT_FOUND);
+    acct_close(&d);
+    return close(fd);
+}
+
+static int plans(int gs, int change)
+{
+    acct_actor a = actor(ACCT_ADMIN);
+    acct_config cfg = setup(gs, &a);
+    int fd = cfg.fd;
+    WARD_CHECK(fd >= 0 && !put(fd, USER, OLD));
+    acct_domain *d = NULL;
+    acct_query q = {0};
+    acct_scope scope = {1, 100, AC_API_DEFAULTS | AC_API_BIT(AC_GROUP_CREATE)};
+    WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK);
+    WARD_CHECK(acct_issue_op(d, &a, &scope, &q.id) == ACCT_INVALID);
+    scope.mask = AC_API_DEFAULTS;
+    WARD_CHECK(acct_issue_op(d, &a, &scope, &q.id) == ACCT_OK);
+    acct_view *v = NULL;
+    acct_plan *p = NULL;
+    ac_api_settings s;
+    WARD_CHECK(acct_snapshot(d, &a, &q, &v) == ACCT_OK && ac_api_settings_read(v, &s) == ACCT_OK &&
+               s.has_user && !s.has_login && s.user.size == sizeof(OLD) - 1 && s.generation);
+    WARD_CHECK(ac_api_defaults_plan(v, TEXT(OLD "LOG_INIT=yes\n"), &p) != ACCT_OK && !p);
+    WARD_CHECK(ac_api_defaults_plan(v, TEXT("HOME=/two\n"), &p) == ACCT_DENIED && !p);
+    WARD_CHECK(ac_api_defaults_plan(v, TEXT(OLD "VENDOR_KEY=on\n"), &p) == ACCT_DENIED && !p);
+    WARD_CHECK(ac_api_defaults_plan(v, TEXT(OLD "EXPIRE=2031-02-29\n"), &p) != ACCT_OK && !p);
+    if (change == 4) {
+        WARD_CHECK(!symlinkat("useradd", fd, SAVE));
+        WARD_CHECK(ac_api_defaults_plan(v, TEXT(NEXT), &p) == ACCT_DENIED && !p);
+        WARD_CHECK(!unlinkat(fd, SAVE, 0));
+    }
+    WARD_CHECK(ac_api_defaults_plan(v, change ? TEXT(NEXT) : TEXT(OLD), &p) == ACCT_OK);
+    if (change == 1)
+        WARD_CHECK(!put(fd, "login.defs", "UMASK 027\n"));
+    if (change == 2)
+        WARD_CHECK(!renameat(fd, USER, fd, "original") && !put(fd, USER, OLD));
+    if (change == 3)
+        WARD_CHECK(!put(fd, SAVE, BACK));
+    if (change == 1 || change == 2)
+        WARD_CHECK(ac_api_settings_read(v, &s) == ACCT_CONFLICT);
+    acct_view_drop(&v);
+    acct_result r;
+    acct_rc rc = acct_apply(d, &a, &p, &r);
+    if (change == 4)
+        WARD_CHECK(rc == ACCT_OK && r.phase == ACCT_NEW && r.epoch == 2);
+    else if (change)
+        WARD_CHECK(rc == ACCT_CONFLICT);
+    else
+        WARD_CHECK(rc == ACCT_OK && r.phase == ACCT_OLD && r.epoch == 1);
+    WARD_CHECK(!expect(fd, USER, change == 4 ? NEXT : OLD) && !expect(fd, SAVE,
+                                                                      change == 3   ? BACK
+                                                                      : change == 4 ? OLD
+                                                                                    : NULL));
+    acct_close(&d);
+    return close(fd);
+}
+
+int main(void)
+{
+    static const unsigned cuts[] = {50, 1, 3, 2, 30, 32, 31, 18, 19, 20};
+    for (int gs = 0; gs <= 1; ++gs) {
+        for (int i = 0; i <= 4; ++i)
+            WARD_CHECK(!plans(gs, i));
+        for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); ++i)
+            WARD_CHECK(!restart(gs, cuts[i], NULL));
+        WARD_CHECK(!restart(gs, 2, ".acct.defaults"));
+        WARD_CHECK(!restart(gs, 2, ".acct.defaults-old"));
+        WARD_CHECK(!restart(gs, 32, SAVE));
+        WARD_CHECK(!restart(gs, 31, USER));
+    }
+    return 0;
+}

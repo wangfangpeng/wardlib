@@ -27,6 +27,7 @@ struct acct_view {
     char encoded[AC_ENCODED_MAX];
     size_t encoded_size;
     ac_image *image; /* never retained in an ordinary inspect view */
+    ad_sources *sources;
 };
 
 struct acct_plan {
@@ -39,6 +40,7 @@ struct acct_plan {
     unsigned changed;
     ac_image *image;
     ac_api_home home;
+    ad_config config;
 };
 
 acct_rc ac_api_view_current(const acct_view *v);

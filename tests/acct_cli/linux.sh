@@ -45,7 +45,8 @@ read -r private <<< "$(pkg-config --static --libs-only-other libacct)"
 
 # Keep the real disk object separate from the interruptible one.
 gcc "${flags[@]}" -I"$source_root/src/wardlib" -c "$source_root/src/wardlib/utf8.c" \
-    "$engine"/{api,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
+    "$engine"/{api,api_tree,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
+    "$engine"/{api_config_io,api_settings,defaults,user_defaults}.c \
     "$engine"/{api_policy,policy,records,verify,identity,inventory,image}.c \
     "$common"/{memory,entropy,random}.c
 objects=(*.o)
@@ -74,12 +75,18 @@ gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/restart.c" "$engine/api_disk.c" \
     "${objects[@]}" -o restart-check
 gcc "${flags[@]}" -DACCT_DISK_TEST "$tests/api_fail_restart.c" "$engine/api_disk.c" \
     "${objects[@]}" -o fail-restart-check
+gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/home_tree.c" "$engine/api_disk.c" \
+    "${objects[@]}" -o tree-check
+gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/configuration.c" "$engine/api_disk.c" \
+    "${objects[@]}" -o config-check
 gcc "${flags[@]}" "$checks/provider.c" "$engine/cli/password.c" "$archive" -o provider-check
 gcc "${flags[@]}" "$checks/parallel.c" "$archive" -o parallel-check
 gcc "${flags[@]}" "$checks/channel.c" "$engine"/{api_channel,executor}.c -o channel-check
 ./api-check
 ./restart-check
 ./fail-restart-check
+./tree-check
+./config-check
 mkdir provider parallel
 (cd provider && ../provider-check)
 (cd parallel && ../parallel-check)
@@ -102,8 +109,8 @@ for gs in 0 1; do
     bin="$run_dir/bin-$gs"
     mkdir "$bin"
     gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 \
-        "$engine"/cli/{main,admin,password,parse,age_adapter,settings}.c \
-        "$engine"/{age_display,command,defaults,user_defaults,api_path}.c "$archive" -o "$bin/cli"
+        "$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive}.c \
+        "$engine"/{age_display,command,api_path}.c "$archive" -o "$bin/cli"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/maintain.c" \
         "$engine/api_path.c" "$archive" -o "$bin/maintain"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/preflight.c" \
@@ -140,12 +147,45 @@ for gs in 0 1; do
     grep -q '^work:x:[0-9]*:gamma,beta$' "$fixture/group"
     run_tool chage -d 2024-02-29 -E 2030-01-01 gamma
     run_tool chage -li gamma | grep -q '2024-02-29'
+    # All six answers come from a pipe. Blank answers are a no-op, while
+    # a partial record cannot commit even its first complete answer.
+    cp "$fixture/.acct.state" "$bin/before"
+    cp "$fixture/shadow" "$bin/dates"
+    printf '\n\n\n\n\n\n' | run_tool chage gamma > "$bin/prompts"
+    grep -Fq 'Last Password Change (YYYY-MM-DD) [2024-02-29]' "$bin/prompts"
+    grep -Fq 'Account Expiration Date (YYYY-MM-DD) [2030-01-01]' "$bin/prompts"
+    code=0
+    printf '3\n40' | run_tool chage gamma > /dev/null 2> "$bin/rejected" || code=$?
+    [[ $code == 1 && -s $bin/rejected ]]
+    cmp "$bin/dates" "$fixture/shadow"
+    cmp "$bin/before" "$fixture/.acct.state"
+    printf '3\n42\n2024-02-29\n7\n4\n2032-02-29\n' | run_tool chage gamma > /dev/null
+    awk -F: '$1=="gamma" && $3==19782 && $4==3 && $5==42 && $6==7 && $7==4 {ok++} END{exit ok!=1}' "$fixture/shadow"
+    run_tool chage -li gamma | grep -q '2032-02-29'
     run_tool faillock --user gamma | grep -q '^count=0 locked=0'
     run_tool faillock --user gamma --reset
     if [[ $gs == 1 ]]; then
         grep -q '^work:.*:gamma,beta$' "$fixture/gshadow"
         run_tool pwck -r
         run_tool grpck -r
+        # Explicit read-only operands are fixed fixture names. Check that
+        # neither a valid pair nor a cross-table error changes the source.
+        mkdir "$fixture/candidate"
+        cp "$fixture/.acct.state" "$bin/before"
+        for file in passwd shadow group gshadow; do
+            cp -p "$fixture/$file" "$fixture/candidate/$file"
+        done
+        run_tool pwck -r -q candidate/passwd candidate/shadow
+        run_tool grpck -S -r candidate/group candidate/gshadow
+        sed 's/:2500:/:4444:/' "$fixture/passwd" > "$fixture/candidate/passwd"
+        cp "$fixture/candidate/passwd" "$bin/projection"
+        code=0
+        run_tool pwck -r candidate/passwd candidate/shadow > out 2> err || code=$?
+        [[ $code == 2 && ! -s out ]]
+        grep -q 'Table passwd, line ' err
+        cmp "$bin/projection" "$fixture/candidate/passwd"
+        cmp "$bin/before" "$fixture/.acct.state"
+        for file in passwd shadow group gshadow; do cmp "$fixture/$file" "$fixture/$file-"; done
         run_tool pwck -s
         run_tool grpck -s
         run_tool gpasswd -d beta work
@@ -159,18 +199,66 @@ for gs in 0 1; do
     system_status=$(run_tool acct-status worker)
     [[ $system_status == *" class=system state="* ]]
     mkdir "$fixture/home" "$fixture/etc" "$fixture/etc/skel"
-    printf 'non-empty\n' > "$fixture/etc/skel/item"
+    # A hard-linked file is not an admissible template, even when empty.
+    : > "$bin/retained"
+    ln "$bin/retained" "$fixture/etc/skel/link"
     code=0
     run_tool useradd -m guesthome 2>"$bin/rejected" || code=$?
     [[ $code == 12 && ! -e $fixture/home/guesthome && ! -e $fixture/.acct.home ]]
     if grep -q '^guesthome:' "$fixture/passwd"; then exit 1; fi
-    mv "$fixture/etc/skel/item" "$bin/retained"
+    mv "$fixture/etc/skel/link" "$bin/link"
     run_tool useradd -m -k /etc/skel guesthome
     [[ -d $fixture/home/guesthome && ! -L $fixture/home/guesthome && ! -e $fixture/.acct.home ]]
     [[ $(stat -c '%a:%u' "$fixture/home/guesthome") == "700:$EUID" ]]
     [[ -z $(ls -A "$fixture/home/guesthome") ]]
     grep -q '^guesthome:.*:/home/guesthome:' "$fixture/passwd"
+    # Repeat the original h02 child modes and contents. The root/owner
+    # deliberately remain private, with no handoff to an operating-system ID.
+    source_dir="$fixture/etc/skel"
+    copied="$fixture/home/treehome"
+    mkdir "$source_dir/sub"
+    printf '\000A\377B' > "$source_dir/.note"
+    printf 'nested\n' > "$source_dir/sub/file"
+    chmod 0640 "$source_dir/.note"
+    chmod 0750 "$source_dir/sub"
+    chmod 0755 "$source_dir/sub/file"
+    run_tool useradd -m treehome
+    [[ $(stat -c '%a:%u' "$copied") == "700:$EUID" ]]
+    for child in .note sub sub/file; do
+        [[ ! -L $copied/$child && ! "$source_dir/$child" -ef "$copied/$child" ]]
+        [[ $(stat -c '%a:%u' "$source_dir/$child") == "$(stat -c '%a:%u' "$copied/$child")" ]]
+        if [[ -f $source_dir/$child ]]; then cmp "$source_dir/$child" "$copied/$child"; fi
+    done
     run_tool acct-fsck
+    # Two independent domains. Keep the same name in both to distinguish
+    # the selected age record from a coincidental successful edit.
+    outer="$fixture"
+    outer_files=(passwd shadow group .acct.state)
+    if [[ $gs == 1 ]]; then outer_files+=(gshadow); fi
+    for file in "${outer_files[@]}"; do cp "$outer/$file" "outer-$file"; done
+    code=0
+    run_tool chage -P /image -m 3 beta 2> "$bin/rejected" || code=$?
+    [[ $code == 15 && ! -e $outer/image ]]
+    mkdir "$outer/image" "$outer/image/etc"
+    fixture="$outer/image/etc"
+    run_tool acct-init
+    run_tool useradd beta
+    fixture="$outer"
+    run_tool groupadd -P /image -g 3000 innergroup
+    run_tool groupmod --prefix /image -n renamed innergroup
+    run_tool groupdel -P /image renamed
+    run_tool useradd -P /image -M inside
+    run_tool usermod --prefix /image -c updated inside
+    grep -q '^inside:.*:updated:' "$outer/image/etc/passwd"
+    run_tool userdel -P /image inside
+    if grep -q '^inside:' "$outer/image/etc/passwd"; then exit 1; fi
+    run_tool chage -P /image -m 3 beta
+    awk -F: '$1=="beta" && $4==3 {ok++} END{exit ok!=1}' "$outer/image/etc/shadow"
+    code=0
+    run_tool useradd -P /image -m blocked 2> "$bin/rejected" || code=$?
+    [[ $code == 2 && ! -e $outer/image/etc/home ]]
+    if grep -q '^blocked:' "$outer/image/etc/passwd"; then exit 1; fi
+    for file in "${outer_files[@]}"; do cmp "$outer/$file" "outer-$file"; done
     echo "PASS synthetic CLI core=$((1-gs)) gshadow=$gs"
 done
 
@@ -252,4 +340,6 @@ group_case d04 2 unchanged groupdel -f base
 group_case k01 2 unchanged groupmod -g 1000 -g 1004 base
 group_case k17 2 unchanged groupadd -g 1004 -g 1007 extra
 group_case k18 2 unchanged groupadd -g 1004 --gid=1004 extra
+bash "$checks/linux_defaults.sh" "$bin" "$run_dir"
+bash "$checks/linux_home.sh" "$bin" "$run_dir"
 echo WARD-ACCT-LINUX-PASS

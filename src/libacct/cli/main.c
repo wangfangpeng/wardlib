@@ -1,5 +1,7 @@
 #include "cli.h"
 #include "admin.h"
+#include "api_home.h"
+#include "interactive.h"
 #include "failure_config.h"
 #include "api_path.h"
 #include "settings.h"
@@ -10,6 +12,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -24,7 +27,9 @@ static const struct {
     {"groupdel", "GROUP"},
     {"useradd",
      "[-u UID] [-g GROUP | -U] [-G GROUPS] [-c TEXT] [-b BASE] [-d HOME] [-s SHELL] [-M] [-e DAY] "
-     "[-f DAYS] [-r] [-m [-k /etc/skel]] USER | -D (show optional defaults only)"},
+     "[-f DAYS] [-r] [-m [-k /etc/LEAF]] USER | -D [-b BASE] [-e DAY] [-f DAYS] [-g "
+     "GROUP] [-s "
+     "SHELL]"},
     {"usermod", "[-u UID] [-g GROUP] [-l NEW] [-a|-r] [-G GROUPS] [-c TEXT] [-d HOME] [-s SHELL] "
                 "[-e DAY] [-f DAYS] "
                 "USER | (-L|-U) USER"},
@@ -42,8 +47,12 @@ static const struct {
 #else
     {"gpasswd", "(-a USER | -d USER | -M USERS) GROUP"},
 #endif
-    {"pwck", "-r | -s"},
-    {"grpck", "-r | -s"},
+    {"pwck", "-r [-q] [candidate/passwd candidate/shadow] | -s"},
+    {"grpck", "-r [-S] [candidate/group"
+#if ACCT_GSHADOW
+              " candidate/gshadow"
+#endif
+              "] | -s"},
 #endif
 };
 
@@ -83,7 +92,12 @@ static int report(int code)
     return code;
 }
 
-static int read_days(ac_span value, int64_t *out)
+int cli_home_path(ac_span value, int skel)
+{
+    return ac_api_home_path(value, skel);
+}
+
+int cli_read_days(ac_span value, int64_t *out)
 {
     int64_t n = 0;
     for (size_t i = 0; i < value.size; ++i) {
@@ -115,7 +129,7 @@ static int check_age(const acct_view *view, const cli_request *request)
     }
     int64_t days[6];
     for (size_t i = 0; i < 6; ++i)
-        if (read_days(fields[i], &days[i]))
+        if (cli_read_days(fields[i], &days[i]))
             return 1;
     if (cli_age_validate(days))
         return 2;
@@ -141,7 +155,7 @@ int cli_uncertain(const acct_id *id)
 static int failure(acct_domain *domain, const acct_actor *actor, char *const *args, size_t n)
 {
     cli_request op;
-    if (cli_parse("faillock", args, n, NULL, &op))
+    if (cli_parse("faillock", args, n, NULL, NULL, &op))
         return 2;
     if (op.mode == CLI_FAIL_QUERY) {
         ac_fail_view v;
@@ -172,9 +186,13 @@ static int failure(acct_domain *domain, const acct_actor *actor, char *const *ar
 }
 
 static int commit(acct_domain *domain, const acct_actor *actor, const cli_request *request,
-                  uint64_t expected)
+                  uint64_t expected, uint64_t generation)
 {
-    acct_scope scope = {.until = actor->expires, .mask = request->make_home ? AC_API_HOME : 0};
+    int defaults = request->mode == CLI_EDIT_DEFAULTS;
+    acct_scope scope = {.until = actor->expires,
+                        .mask = defaults             ? AC_API_DEFAULTS
+                                : request->make_home ? AC_API_HOME
+                                                     : 0};
     if (ward_rand_bytes(&scope.request, sizeof(scope.request)) != WARD_OK || !scope.request)
         return 1;
     for (size_t i = 0; i < request->count; ++i)
@@ -196,8 +214,15 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
         .id = query.id, .epoch = expected, .changes = request->changes, .count = request->count};
     acct_rc prepared = ACCT_CONFLICT;
     if (acct_snapshot(domain, actor, &query, &view) == ACCT_OK &&
-        acct_status(view, &live) == ACCT_OK && live.epoch == expected)
-        prepared = acct_prepare(domain, actor, view, &intent, &plan);
+        acct_status(view, &live) == ACCT_OK && live.epoch == expected &&
+        cli_same_settings(view, generation)) {
+        if (defaults)
+            prepared = ac_api_defaults_plan(view, request->rendered, &plan);
+        else if (request->make_home)
+            prepared = ac_api_prepare_home(domain, actor, view, &intent, request->skel, &plan);
+        else
+            prepared = acct_prepare(domain, actor, view, &intent, &plan);
+    }
     acct_view_drop(&view);
     if (prepared != ACCT_OK) {
         acct_plan_drop(&plan);
@@ -213,48 +238,61 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
     return 0;
 }
 
-static int execute(int fd, acct_domain *domain, const acct_actor *actor, const char *tool,
+static int execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
                    char *const *args, size_t n)
 {
-    int admin = cli_admin(fd, domain, actor, tool, args, n);
+    int admin = cli_admin(domain, actor, tool, args, n);
     if (admin >= 0)
         return admin;
-    if (!strcmp(tool, "useradd") && n == 1 &&
-        (!strcmp(args[0], "-D") || !strcmp(args[0], "--defaults")))
-        return cli_defaults(fd, domain, actor, 1);
-
+    int useradd = !strcmp(tool, "useradd");
+    int dialog = !strcmp(tool, "chage") && n == 1 && args[0][0] != '-';
+    int defaults = useradd && n && (!strcmp(args[0], "-D") || !strcmp(args[0], "--defaults"));
+    char *text = defaults ? malloc(AC_LINE_BYTES) : NULL;
+    if (defaults && !text)
+        return 1;
     acct_query query = {0};
     acct_view *view = NULL;
     acct_summary summary = {0};
     ac_scratch index;
-    cli_request request;
+    cli_config cfg;
+    cli_request request = {0};
     int code = 1;
     if (acct_snapshot(domain, actor, &query, &view) == ACCT_OK &&
-        acct_status(view, &summary) == ACCT_OK && ac_api_read_index(view, &index) == ACCT_OK) {
-        code = cli_parse(tool, args, n, &index, &request);
+        acct_status(view, &summary) == ACCT_OK && ac_api_read_index(view, &index) == ACCT_OK &&
+        !cli_settings(view, useradd ? &index : NULL, &cfg)) {
+        if (defaults)
+            code = cli_defaults(&cfg, args, n, text, &request);
+        else if (dialog)
+            code = cli_age_dialog(view, &index, &cfg, args[0], &request);
+        else
+            code = cli_parse(tool, args, n, &index, &cfg, &request);
         if (!code && request.mode == CLI_CHECK) {
             acct_issues issues;
             code = acct_verify(view, &issues) != ACCT_OK;
-        } else if (!code)
+        } else if (!code && !defaults) {
             code = check_age(view, &request);
+            if (dialog && code)
+                code = 1;
+        }
     }
     acct_view_drop(&view);
-    if (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_EDIT)) {
-        code = cli_builtin_only(fd);
-        /* Still report malformed or duplicate creation settings, including
-         * explicit overrides. No account or config edit follows this check. */
-        if (code == 2 && !strcmp(tool, "useradd") && cli_defaults(fd, domain, actor, 0))
-            return 1;
-    }
-    if (!code && request.mode == CLI_UNCHANGED) {
-        /* A forced existing-group success has no reservation. Reconfirm the
-         * original epoch and authorization without any receipt side effect. */
+    /* The prefix anchors account files, not a home-delivery parent. */
+    if (!code && prefix && request.make_home)
+        code = 2;
+    if (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS)) {
+        /* No reservation. Reconfirm the generation of both inputs and
+         * authorization before returning a no-op or printing defaults. */
         acct_summary current = {0};
         code = acct_snapshot(domain, actor, &query, &view) != ACCT_OK ||
-               acct_status(view, &current) != ACCT_OK || current.epoch != summary.epoch;
+               acct_status(view, &current) != ACCT_OK || current.epoch != summary.epoch ||
+               !cli_same_settings(view, cfg.generation);
         acct_view_drop(&view);
-    } else if (!code && request.mode == CLI_EDIT)
-        code = commit(domain, actor, &request, summary.epoch);
+        if (!code && defaults)
+            code = fwrite(text, 1, request.rendered.size, stdout) != request.rendered.size ||
+                   fflush(stdout);
+    } else if (!code && (request.mode == CLI_EDIT || request.mode == CLI_EDIT_DEFAULTS))
+        code = commit(domain, actor, &request, summary.epoch, cfg.generation);
+    free(text);
     return code;
 }
 
@@ -285,6 +323,18 @@ static int usage(const char *tool, int argc, char **argv)
             (append_flag(argv[1]) && help_flag(argv[2])));
 }
 
+static int prefix_code(const char *tool)
+{
+    if (!strcmp(tool, "chage"))
+        return 15;
+    if (!strcmp(tool, "groupadd"))
+        return 10;
+    if (!strcmp(tool, "groupdel") || !strcmp(tool, "groupmod") || !strcmp(tool, "useradd") ||
+        !strcmp(tool, "usermod") || !strcmp(tool, "userdel"))
+        return 6;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 1 || !argv || !argv[0])
@@ -298,15 +348,16 @@ int main(int argc, char **argv)
         return report(2);
     if (usage(tool, argc, argv)) {
         return printf(
-                   "Usage: %s --workspace DIR %s\n"
+                   "Usage: %s --workspace DIR %s%s\n"
                    "Private synthetic workspace only. Owner mode 0700, simulated administrator.\n"
                    "Profile %s, gshadow %s. IDs 1000-60000, synthetic system IDs 995-999.\n"
                    "No system force or system range override. For useradd -m, precreate workspace\n"
-                   "home and empty etc/skel (0700). Default paths and ordinary users only.\n"
-                   "Custom defaults are read-only. Account edits require built-in defaults.\n"
+                   "home and selected etc/LEAF (0700). Ordinary users only.\n"
+                   "For defaults edits, precreate default (0700). Explicit useradd files must\n"
+                   "set LOG_INIT=no for creation in this profile. No mail or login records.\n"
                    "After an uncertain update, query the original ID before any further action.\n",
-                   tool, tools[pos].syntax, ACCT_CORE ? "core" : "standard",
-                   ACCT_GSHADOW ? "on" : "off") < 0 ||
+                   tool, prefix_code(tool) ? "[-P /image] " : "", tools[pos].syntax,
+                   ACCT_CORE ? "core" : "standard", ACCT_GSHADOW ? "on" : "off") < 0 ||
                fflush(stdout) != 0;
     }
     if (argc < 3 || strcmp(argv[1], "--workspace") || !argv[2][0] ||
@@ -315,6 +366,9 @@ int main(int argc, char **argv)
     for (int i = 3; i < argc; ++i)
         if (!strcmp(argv[i], "--workspace"))
             return report(2);
+    int prefix = argc > 3 && (!strcmp(argv[3], "-P") || !strcmp(argv[3], "--prefix"));
+    if (prefix && (!prefix_code(tool) || argc < 6 || strcmp(argv[4], "/image")))
+        return report(2);
     /* Failure accounting, migration and maintenance each use their own
      * provider or policy. They do not read the optional creation defaults. */
     int password = !strcmp(tool, "chpasswd");
@@ -342,6 +396,23 @@ int main(int argc, char **argv)
     int fd = ac_api_workspace(argv[2]);
     if (fd < 0)
         return report(1);
+    if (prefix) {
+        int missing = 0;
+        int inner = ac_api_prefix(fd, &missing);
+        int closed = close(fd);
+        if (inner < 0 && !closed && missing) {
+            fputs("Workspace prefix unavailable.\n", stderr);
+            return prefix_code(tool);
+        }
+        if (inner < 0 || closed) {
+            if (inner >= 0)
+                close(inner);
+            return report(1);
+        }
+        fd = inner;
+        argc -= 2;
+        argv += 2;
+    }
     acct_config cfg = {.fd = fd,
                        .gshadow = ACCT_GSHADOW,
                        .context = &actor,
@@ -352,18 +423,21 @@ int main(int argc, char **argv)
         cli_failure_config(&cfg);
     acct_domain *domain = NULL;
     acct_rc rc = acct_open(&cfg, &domain);
-    int code = rc != ACCT_OK;
+    int code = close(fd) || rc != ACCT_OK;
 #if ACCT_PASSWORD
     if (!code && password) {
-        code = close(fd) ? report(1) : cli_password(domain, &actor, argv + 3, (size_t)argc - 3);
+        code = cli_password(domain, &actor, argv + 3, (size_t)argc - 3);
         acct_close(&domain);
         return code;
     }
 #endif
     if (!code)
         code = accounting ? failure(domain, &actor, argv + 3, (size_t)argc - 3)
-                          : execute(fd, domain, &actor, tool, argv + 3, (size_t)argc - 3);
-    close(fd);
+                          : execute(domain, &actor, tool, prefix, argv + 3, (size_t)argc - 3);
     acct_close(&domain);
+    if (code == 3 && !strcmp(tool, "useradd")) {
+        fputs("Invalid defaults value.\n", stderr);
+        return 3;
+    }
     return code ? report(code) : 0;
 }

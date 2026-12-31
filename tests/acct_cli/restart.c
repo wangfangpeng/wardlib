@@ -1,7 +1,7 @@
 /* Each child stops in a separately compiled disk object. No stop mechanism
  * is present in a shipped library or command. The parent never writes a log
  * on behalf of the interrupted process. */
-#include "api_store.h"
+#include "api_disk.h"
 #include "ward_test.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -79,6 +79,21 @@ static int run(const acct_config *cfg, acct_id id, unsigned point, int replay, i
     return 0;
 }
 
+/* Reframe a test-only decision with the original V1 size, magic and
+ * checksum. Keep V1's short home record and an unchanged metadata payload. */
+static int legacy(int fd, int prepared)
+{
+    const char *name = prepared ? ".acct.prepared" : ".acct.decision";
+    unsigned char data[(5 + 2 * AD_FILES) * 8 + AD_HOME_LEGACY_BYTES + 8];
+    int f = openat(fd, name, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    WARD_CHECK(f >= 0 && read(f, data, sizeof(data)) == (ssize_t)sizeof(data));
+    ad_pack(data, UINT64_C(0x31584e54434341));
+    ad_pack(data + sizeof(data) - 8, ad_checksum(data, sizeof(data) - 8));
+    WARD_CHECK(pwrite(f, data, sizeof(data), 0) == (ssize_t)sizeof(data) &&
+               !ftruncate(f, (off_t)sizeof(data)) && !fsync(f) && !close(f));
+    return 0;
+}
+
 static int read_group(int dir, const char *file, int changed)
 {
     int fd = openat(dir, file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -104,6 +119,8 @@ static int test(unsigned point, int gs, int damage)
     WARD_CHECK(acct_issue_op(d, &a, &scope, &id) == ACCT_OK);
     acct_close(&d);
     WARD_CHECK(!run(&cfg, id, point, 0, 0));
+    if (point == 3 && gs && !damage)
+        WARD_CHECK(!legacy(fd, 0));
     int changed = point != 1;
     acct_summary summary;
     WARD_CHECK(acct_workspace_status(fd, &summary) == (changed ? ACCT_RECOVERY : ACCT_OK));
@@ -195,6 +212,8 @@ static int home_delivery(unsigned step, int gs, int collision)
     WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK && acct_issue_op(d, &a, &scope, &id) == ACCT_OK);
     acct_close(&d);
     WARD_CHECK(!run(&cfg, id, step, 0, 1));
+    if ((step == 1 || step == 3 || step == 20) && gs)
+        WARD_CHECK(!legacy(fd, step == 1));
     struct stat staged, installed;
     const char *target = "home/orchard";
     WARD_CHECK(!fstatat(fd, step == 20 ? target : ".acct.home", &staged, AT_SYMLINK_NOFOLLOW));

@@ -20,7 +20,9 @@ typedef enum {
 } ac_api_action;
 #define AC_API_ALL ((AC_API_BIT(AC_API_ADMIN_END) - UINT64_C(2)) & ~AC_API_IMPORT)
 #define AC_API_HOME AC_API_BIT(AC_API_ADMIN_END)
-#define AC_API_COMMANDS (AC_API_ALL | AC_API_HOME)
+#define AC_API_DEFAULTS AC_API_BIT(AC_API_ADMIN_END + 1)
+#define AC_API_LEGACY (AC_API_ALL | AC_API_HOME)
+#define AC_API_COMMANDS (AC_API_LEGACY | AC_API_DEFAULTS)
 static inline int ac_api_allowed_valid(uint64_t mask)
 {
     if (mask & ~(AC_API_COMMANDS | AC_API_IMPORT))
@@ -30,7 +32,8 @@ static inline int ac_api_allowed_valid(uint64_t mask)
 }
 static inline int ac_api_scope_valid(uint64_t mask)
 {
-    return mask == AC_API_IMPORT || (mask && !(mask & AC_API_IMPORT) && ac_api_allowed_valid(mask));
+    return mask == AC_API_IMPORT || mask == AC_API_DEFAULTS ||
+           (mask && !(mask & (AC_API_IMPORT | AC_API_DEFAULTS)) && ac_api_allowed_valid(mask));
 }
 acct_rc ac_api_admin_plan(const acct_view *v, ac_api_action action, ac_span name, acct_plan **out);
 

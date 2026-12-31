@@ -43,7 +43,7 @@ static int deliver(acct_domain *d, const acct_actor *actor, const acct_id *ack)
            fflush(stdout);
 }
 
-static int maintain(int fd, acct_role role, const acct_id *id, int imported)
+static int maintain(int fd, acct_role role, const acct_id *id, uint64_t permissions)
 {
     time_t now = time(NULL);
     if (now <= 0)
@@ -55,8 +55,7 @@ static int maintain(int fd, acct_role role, const acct_id *id, int imported)
                         .expires = (uint64_t)now + 300,
                         .role = role,
                         .recipient = role == ACCT_DELIVER ? 1u : 0u,
-                        .allowed =
-                            role == ACCT_ADMIN ? (imported ? AC_API_IMPORT : AC_API_COMMANDS) : 0};
+                        .allowed = role == ACCT_ADMIN ? permissions : 0};
     acct_config config = {.fd = fd,
                           .gshadow = ACCT_GSHADOW,
                           .context = &actor,
@@ -105,7 +104,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         printf("usage: %s --workspace DIR%s\n", base,
                events ? " [--ack ID]"
-               : op   ? " [--import|--failure] ID"
+               : op   ? " [--import|--failure|--legacy] ID"
                       : "");
         return 0;
     }
@@ -113,11 +112,12 @@ int main(int argc, char **argv)
         return 2;
     int ack = events && argc == 5 && !strcmp(argv[3], "--ack");
     int imported = op && argc == 5 && !strcmp(argv[3], "--import");
+    int legacy = op && argc == 5 && !strcmp(argv[3], "--legacy");
     int failure = op && argc == 5 && !strcmp(argv[3], "--failure");
     acct_id id = {0};
-    if (argc != (ack || imported || failure ? 5
-                 : op                       ? 4
-                                            : 3) ||
+    if (argc != (ack || imported || legacy || failure ? 5
+                 : op                                 ? 4
+                                                      : 3) ||
         ((op || ack) && !parse_id(argv[argc - 1], &id)))
         return 2;
     int fd = ac_api_workspace(argv[2]);
@@ -129,7 +129,10 @@ int main(int argc, char **argv)
                                  : failure ? ACCT_FAIL_ADMIN
                                  : op      ? ACCT_ADMIN
                                            : ACCT_MAINTAIN,
-                                 (op || ack) ? &id : NULL, imported);
+                                 (op || ack) ? &id : NULL,
+                                 imported ? AC_API_IMPORT
+                                 : legacy ? AC_API_LEGACY
+                                          : AC_API_COMMANDS);
     close(fd);
     if (result)
         fputs("workspace or operation unavailable\n", stderr);

@@ -1,15 +1,28 @@
 #ifndef WARD_ACCT_API_HOME_H
 #define WARD_ACCT_API_HOME_H
 #include "api_internal.h"
+#include "api_tree.h"
 
 struct ac_api_store;
 typedef struct {
     uint64_t device, parent, templates, skel, account, staged;
     char name[AC_ID_NAME_MAX + 1];
+    ad_tree tree;
+    unsigned mode;
+    char template_name[AC_ID_NAME_MAX + 1];
 } ac_api_home;
-enum { AD_HOME_BYTES = 6 * 8 + AC_ID_NAME_MAX + 1 };
-acct_rc ac_api_home_plan(struct ac_api_store *s, const ac_image *before, const ac_image *after,
-                         const acct_intent *intent, ac_api_home *out);
+enum {
+    AD_HOME_LEGACY_BYTES = 304,
+    AD_HOME_BYTES = AD_HOME_LEGACY_BYTES + 6 * 8 + AC_ID_NAME_MAX + 1
+};
+/* One safe component beneath either of the private pre-created parents.
+ * No absolute path reaches the filesystem. An absent override consults
+ * the snapshot's configuration. The public entry never takes an override. */
+int ac_api_home_path(ac_span value, int skel);
+acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view *v,
+                            const acct_intent *in, ac_span selected, acct_plan **out);
+acct_rc ac_api_home_plan(struct ac_api_store *s, const acct_view *v, const ac_image *after,
+                         const acct_intent *intent, ac_span selected, ac_api_home *out);
 int ad_home_prepare(int dir, const ac_api_home *home, unsigned char *bytes);
 int ad_home_confirm(int dir, const unsigned char *bytes, int deliver);
 int ad_home_discard(int dir, const unsigned char *prepared);

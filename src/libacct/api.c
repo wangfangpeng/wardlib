@@ -8,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-_Static_assert(AC_API_ADMIN_END < 64, "the operation mask must cover every edit");
+_Static_assert(AC_API_ADMIN_END + 1 < 64, "the operation mask must cover every edit");
 _Static_assert(sizeof(acct_id) == 16, "IDs are opaque 16-byte values");
 
 static void discard(void *data, size_t size)
@@ -319,7 +319,11 @@ acct_rc acct_snapshot(acct_domain *d, const acct_actor *a, const acct_query *q, 
         return ACCT_LIMIT;
     ac_image *image = calloc(1, sizeof(*image));
     uint64_t epoch = 0;
-    rc = image ? ac_api_store_load(d->store, image, &epoch) : ACCT_LIMIT;
+    int config = who.role == ACCT_ADMIN && who.allowed;
+    if (config)
+        v->sources = malloc(sizeof(*v->sources));
+    rc = image && (!config || v->sources) ? ac_api_store_load(d->store, image, &epoch, v->sources)
+                                          : ACCT_LIMIT;
     if (rc == ACCT_OK)
         rc = ac_api_validate(image, epoch, &v->summary, NULL);
     v->subject = AC_ROWS;
@@ -336,6 +340,7 @@ acct_rc acct_snapshot(acct_domain *d, const acct_actor *a, const acct_query *q, 
         image = NULL;
     }
     if (rc != ACCT_OK) {
+        discard(v->sources, sizeof(*v->sources));
         discard(v, sizeof(*v));
         return rc;
     }
@@ -445,6 +450,7 @@ void acct_view_drop(acct_view **view)
     if (!owned(v->domain) || v->domain->sampling)
         return;
     --v->domain->children;
+    discard(v->sources, sizeof(*v->sources));
     discard(v->image, sizeof(*v->image));
     discard(v, sizeof(*v));
     *view = NULL;
@@ -661,10 +667,19 @@ static acct_rc rewrite(const acct_view *v, const acct_intent *in, acct_plan *pla
 acct_rc acct_prepare(acct_domain *d, const acct_actor *a, const acct_view *v, const acct_intent *in,
                      acct_plan **out)
 {
+    return ac_api_prepare_home(d, a, v, in, (ac_span){0}, out);
+}
+
+acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view *v,
+                            const acct_intent *in, ac_span selected, acct_plan **out)
+{
     if (!out)
         return ACCT_INVALID;
     *out = NULL;
     if (!d || !a || !v || !in || !in->changes || !in->count)
+        return ACCT_INVALID;
+    if ((selected.data || selected.size) &&
+        (!(v->scope.mask & AC_API_HOME) || !ac_api_home_path(selected, 1)))
         return ACCT_INVALID;
     /* Pin the descriptor and bounds before sampling the monitor. The edit
      * array and spans still follow the caller's immutable borrow contract. */
@@ -689,9 +704,12 @@ acct_rc acct_prepare(acct_domain *d, const acct_actor *a, const acct_view *v, co
     if (!plan)
         return ACCT_LIMIT;
     rc = rewrite(v, in, plan);
+    if (!rc)
+        rc = ac_api_config_pin(v, plan);
     if (rc == ACCT_OK && (v->scope.mask & AC_API_HOME))
-        rc = ac_api_home_plan(d->store, v->image, plan->image, in, &plan->home);
+        rc = ac_api_home_plan(d->store, v, plan->image, in, selected, &plan->home);
     if (rc != ACCT_OK) {
+        ac_api_config_clear(&plan->config);
         discard(plan->image, sizeof(*plan->image));
         discard(plan, sizeof(*plan));
         return rc;
@@ -721,6 +739,7 @@ void acct_plan_drop(acct_plan **p)
         return;
     *p = NULL;
     --plan->domain->children;
+    ac_api_config_clear(&plan->config);
     discard(plan->image, sizeof(*plan->image));
     discard(plan, sizeof(*plan));
 }
@@ -749,7 +768,7 @@ static acct_rc commit(acct_domain *d, const acct_actor *a, const acct_plan *p, a
     if (final.now >= p->scope.until || final.expires < p->scope.until)
         return ACCT_DENIED;
     return ac_api_store_commit(d->store, &final, &p->id, p->epoch, p->image, p->changed, p->count,
-                               result, &p->home);
+                               result, &p->home, &p->config);
 }
 
 acct_rc acct_apply(acct_domain *d, const acct_actor *a, acct_plan **consume, acct_result *out)
@@ -801,7 +820,7 @@ acct_rc acct_verify_storage(acct_domain *d, const acct_actor *a, acct_issues *ou
     if (!image)
         return ACCT_LIMIT;
     uint64_t epoch = 0;
-    rc = ac_api_store_load(d->store, image, &epoch);
+    rc = ac_api_store_load(d->store, image, &epoch, NULL);
     if (rc == ACCT_OK)
         rc = ac_api_validate(image, epoch, NULL, out);
     discard(image, sizeof(*image));

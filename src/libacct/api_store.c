@@ -40,9 +40,11 @@ acct_rc ac_api_store_open(const acct_config *cfg, ac_api_store **out)
     return rc;
 }
 
-static acct_rc read_locked(ac_api_store *s, ac_image *out, uint64_t *epoch)
+static acct_rc read_locked(ac_api_store *s, ac_image *out, uint64_t *epoch, ad_sources *sources)
 {
     acct_rc rc = ad_load(s, 0);
+    if (!rc && sources)
+        rc = ad_sources_read(s->dir, sources);
     if (!rc) {
         *out = s->active;
         *epoch = s->active.ids.version.epoch;
@@ -55,15 +57,15 @@ acct_rc ac_api_store_readonly(int fd, ac_image *out, uint64_t *epoch)
     ac_api_store *s = NULL;
     acct_rc rc = ad_attach(fd, 0, -1, &s);
     if (!rc)
-        rc = read_locked(s, out, epoch);
+        rc = read_locked(s, out, epoch, NULL);
     ac_api_store_close(&s);
     return rc;
 }
 
-acct_rc ac_api_store_load(ac_api_store *s, ac_image *out, uint64_t *epoch)
+acct_rc ac_api_store_load(ac_api_store *s, ac_image *out, uint64_t *epoch, ad_sources *sources)
 {
     acct_rc rc = ad_enter(s, 0);
-    return rc ? rc : read_locked(s, out, epoch);
+    return rc ? rc : read_locked(s, out, epoch, sources);
 }
 
 static acct_rc begin(ac_api_store *s, int write)
@@ -182,7 +184,7 @@ acct_rc ac_api_store_lookup(ac_api_store *s, const acct_actor *a, const acct_id 
 
 static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, uint64_t expected,
                       const ac_image *candidate, unsigned tables, size_t changes, acct_result *out,
-                      const ac_api_home *home)
+                      const ac_api_home *home, const ad_config *cfg)
 {
     acct_rc rc = begin(s, 1);
     if (rc)
@@ -198,7 +200,8 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
     uint64_t epoch = s->active.ids.version.epoch;
     if (a->now < s->watermark)
         return ad_leave(s, ACCT_CONFLICT);
-    if (candidate && (!ad_builtin_only(s) || expected != epoch || r->epoch != epoch))
+    if (candidate && (!cfg || !ad_sources_current(s->dir, cfg->pinned) || expected != epoch ||
+                      r->epoch != epoch))
         return ad_leave(s, ACCT_CONFLICT);
     s->watermark = a->now;
     r->keep_until = deadline(s, a->now);
@@ -214,7 +217,9 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
         if (candidate->gshadow != s->gshadow || candidate->split || key.id != s->key.id ||
             key.root != s->key.root || key.ns != s->key.ns ||
             candidate->ids.version.epoch <= epoch || !changes || changes > AC_API_BATCH ||
-            tables > 31 ||
+            (tables > 31 && tables != AD_DEFAULTS) ||
+            ((tables == AD_DEFAULTS) != (r->scope.mask == AC_API_DEFAULTS)) ||
+            ((tables == AD_DEFAULTS) != !!cfg->next) ||
             ac_api_validate(candidate, candidate->ids.version.epoch, NULL, NULL) != ACCT_OK)
             return ad_leave(s, ACCT_FORMAT);
         r->phase = ACCT_NEW;
@@ -225,7 +230,7 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
         uint64_t next = r->epoch;
         if (!!(r->scope.mask & AC_API_HOME) != !!(home && home->account))
             return ad_leave(s, ACCT_DENIED);
-        rc = ad_publish(s, candidate, r->number, home);
+        rc = ad_publish(s, candidate, r->number, home, cfg);
         if (!rc)
             *out = (acct_result){*id, next, ACCT_NEW};
     }
@@ -235,14 +240,15 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
 acct_rc ac_api_store_cancel(ac_api_store *s, const acct_actor *a, const acct_id *id,
                             acct_result *out)
 {
-    return settle(s, a, id, 0, NULL, 0, 0, out, NULL);
+    return settle(s, a, id, 0, NULL, 0, 0, out, NULL, NULL);
 }
 
 acct_rc ac_api_store_commit(ac_api_store *s, const acct_actor *a, const acct_id *id,
                             uint64_t expected, const ac_image *candidate, unsigned tables,
-                            size_t changes, acct_result *out, const ac_api_home *home)
+                            size_t changes, acct_result *out, const ac_api_home *home,
+                            const ad_config *cfg)
 {
-    return settle(s, a, id, expected, candidate, tables, changes, out, home);
+    return settle(s, a, id, expected, candidate, tables, changes, out, home, cfg);
 }
 
 acct_rc ac_api_store_recover(ac_api_store *s, const acct_actor *a, acct_result *out)

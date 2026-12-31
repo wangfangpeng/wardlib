@@ -3,14 +3,33 @@
 
 #include "age_adapter.h"
 #include "image.h"
+#include "user_defaults.h"
 
 /* Only this projection crosses from the command grammar into the new executor.
  * No domain, authority, reservation or private command object crosses with it. */
-enum { CLI_BATCH = 16 };
+enum {
+    CLI_BATCH = 16,
+    CLI_SYS_FIRST = 995,
+    CLI_SYS_LAST = 999,
+    CLI_FIRST = 1000,
+    CLI_LAST = 60000
+};
+
+/* All source spans expire with the read snapshot. The executor keeps only the
+ * generation and the owned/argv-backed projection across reservation. */
+typedef struct {
+    uint64_t generation;
+    int has_user;
+    ac_defaults login;
+    ac_user_source source;
+    ac_user_defaults user;
+} cli_config;
 typedef enum {
     CLI_EDIT,
     CLI_UNCHANGED,
     CLI_CHECK,
+    CLI_SHOW_DEFAULTS,
+    CLI_EDIT_DEFAULTS,
     CLI_AGE,
     CLI_FAIL_QUERY,
     CLI_FAIL_CLEAR
@@ -18,17 +37,19 @@ typedef enum {
 typedef struct {
     cli_mode mode;
     int iso, make_home;
-    ac_span target;
+    ac_span target, rendered, skel;
     size_t count;
     ac_change changes[CLI_BATCH];
     char days[6][20];
     char members[AC_MEMBERS * (AC_ID_NAME_MAX + 1)];
-    char home[4096];
+    char home[4096], shell[4096];
 } cli_request;
+
+int cli_home_path(ac_span value, int skel);
 
 /* Parse against one read snapshot (NULL only for targeted failure operations).
  * On success keep argv and out alive
  * and fixed in memory through preparation. Discard all output on failure. */
 int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *index,
-              cli_request *out);
+              const cli_config *config, cli_request *out);
 #endif
