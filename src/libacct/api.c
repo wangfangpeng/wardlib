@@ -30,8 +30,6 @@ static int same(const acct_actor *a, const acct_actor *b)
            a->role == b->role && a->recipient == b->recipient && a->allowed == b->allowed;
 }
 
-/* No untrusted request can supply the effective actor. The callback is
- * evaluated outside store operations. Its lifetime belongs to the executor. */
 /* No command-line option can supply this authority. During the first
  * sample the directory is not open yet. Recheck its ID before returning. */
 static int log_exception(const acct_domain *d, const acct_actor *a)
@@ -43,6 +41,7 @@ static int log_exception(const acct_domain *d, const acct_actor *a)
            p->grant == a->grant && p->service == a->service && p->session == a->session;
 }
 
+/* The monitor runs outside store operations. Its lifetime belongs to the executor. */
 static acct_rc sample(acct_domain *d, const acct_actor *claimed, acct_actor *who)
 {
     if (!d)
@@ -1081,6 +1080,52 @@ acct_rc ac_api_preflight(acct_domain *d, const acct_actor *a, const acct_view *v
         if (where)
             *where = locations;
     }
+    return rc;
+}
+
+/* Read-only comparison against this domain's pinned identity map. Candidate
+ * files can replace the four tables in a disposable copy only. They cannot
+ * supply their own history or establish ownership of a migrated account. */
+acct_rc ac_api_preflight_candidate(acct_domain *d, const acct_actor *a, const acct_view *v,
+                                   acct_inventory *report)
+{
+    if (!report)
+        return ACCT_INVALID;
+    *report = (acct_inventory){0};
+    if (!d || !a || !v)
+        return ACCT_INVALID;
+    if (v->domain != d || !v->image || !empty(&v->id) || v->scope.mask)
+        return ACCT_DENIED;
+    acct_actor who;
+    acct_rc rc = ac_api_authorize(d, a, ACCT_MIGRATE, &who);
+    if (rc)
+        return rc;
+    if (!same(&who, &v->who) || who.allowed || who.now >= v->who.expires)
+        return ACCT_DENIED;
+    if (!d->cfg.supported_schemes)
+        return ACCT_UNSUPPORTED;
+
+    ac_image *image = malloc(sizeof(*image));
+    if (!image)
+        return ACCT_LIMIT;
+    /* The file reader checks that no byte of the trusted identity and
+     * history objects was replaced, including their unused storage. */
+    memcpy(image, v->image, sizeof(*image));
+    ad_candidate_files *proof = NULL;
+    acct_inventory projected = {0};
+    rc = ad_candidate_pin(v, image, &proof);
+    if (!rc)
+        rc = ac_api_preflight(d, &who, v, image, 2 * AC_ROWS, &projected, NULL);
+    /* Re-read the original physical projection after the last external
+     * monitor callback. Do not expose a stale result, even an aggregate. */
+    if (!rc)
+        rc = ad_candidate_current(v, proof);
+    if (!rc && d->clock >= who.expires)
+        rc = ACCT_DENIED;
+    ad_candidate_drop(&proof);
+    discard(image, sizeof(*image));
+    if (!rc)
+        *report = projected;
     return rc;
 }
 

@@ -1,6 +1,7 @@
 #include "api_disk.h"
 #include "api_groups.h"
 #include "api_state.h"
+#include "api_tree.h"
 #include "ward_io.h"
 
 #include <dirent.h>
@@ -356,6 +357,255 @@ acct_rc ad_candidate(const acct_view *v, int users, ac_issue *issue)
     if (!rc)
         *issue = checked;
     return rc;
+}
+
+/* A migration proof is scoped to a live, read-only view. Keep the original
+ * descriptors open so unlink/recreate cannot recycle an inode mid-check.
+ * Raw physical bytes and the canonical logical group row are distinct. */
+struct ad_candidate_files {
+    const acct_view *view;
+    ac_domain domain;
+    uint64_t epoch;
+    struct stat root, nodes[AC_TABLES];
+    ad_sources settings;
+    ac_table raw[AC_TABLES], logical;
+    int dir, fd[AC_TABLES];
+    unsigned width;
+};
+
+void ad_candidate_drop(ad_candidate_files **proof)
+{
+    if (!proof || !*proof)
+        return;
+    ad_candidate_files *p = *proof;
+    *proof = NULL;
+    for (size_t i = 0; i < AC_TABLES; ++i)
+        if (p->fd[i] >= 0)
+            close(p->fd[i]);
+    if (p->dir >= 0)
+        close(p->dir);
+    (void)ward_memzero(p, sizeof(*p));
+    free(p);
+}
+
+static int candidate_same(const struct stat *a, const struct stat *b)
+{
+#if defined(__APPLE__)
+    struct timespec am = a->st_mtimespec, bm = b->st_mtimespec;
+    struct timespec ac = a->st_ctimespec, bc = b->st_ctimespec;
+#else
+    struct timespec am = a->st_mtim, bm = b->st_mtim;
+    struct timespec ac = a->st_ctim, bc = b->st_ctim;
+#endif
+    return same_file(a, b) && a->st_gid == b->st_gid && am.tv_sec == bm.tv_sec &&
+           am.tv_nsec == bm.tv_nsec && ac.tv_sec == bc.tv_sec && ac.tv_nsec == bc.tv_nsec;
+}
+
+/* Open an independent stream for every pass. Do not share an exhausted
+ * readdir offset with a previous scan through the pinned directory. */
+static int candidate_entries(const ac_api_store *s, const ad_candidate_files *p)
+{
+    int fd = openat(s->dir, "candidate", O_DIRECTORY | O_CLOEXEC | O_RDONLY | O_NOFOLLOW);
+    if (fd < 0)
+        return 0;
+    struct stat st;
+    DIR *dir = directory(fd, &st) && candidate_same(&p->root, &st) && ad_tree_mount(s->dir, fd)
+                   ? fdopendir(fd)
+                   : NULL;
+    if (!dir) {
+        close(fd);
+        return 0;
+    }
+    unsigned expected = (1u << (s->gshadow ? AC_TABLES : AC_GSHADOW)) - 1u;
+    struct dirent *entry;
+    errno = 0;
+    while ((entry = readdir(dir))) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
+            continue;
+        size_t i = 0;
+        while (i < AC_TABLES && strcmp(entry->d_name, names[i]))
+            ++i;
+        if (i == AC_TABLES || !(expected & (1u << i)))
+            break;
+        expected &= ~(1u << i);
+    }
+    int ok = !entry && !errno && !expected;
+    return closedir(dir) == 0 && ok;
+}
+
+static int candidate_directory(const ac_api_store *s, const ad_candidate_files *p)
+{
+    struct stat root, named, held;
+    return directory(s->dir, &root) && root.st_dev == p->root.st_dev &&
+           root.st_ino != p->root.st_ino && directory(p->dir, &held) &&
+           candidate_same(&p->root, &held) && ad_tree_mount(s->dir, p->dir) &&
+           !fstatat(s->dir, "candidate", &named, AT_SYMLINK_NOFOLLOW) &&
+           candidate_same(&p->root, &named);
+}
+
+static int candidate_file(const ad_candidate_files *p, size_t i)
+{
+    struct stat named, held;
+    return inspect(p->dir, names[i], mode_for(i), &named) == 1 &&
+           candidate_same(&p->nodes[i], &named) && !fstat(p->fd[i], &held) &&
+           candidate_same(&p->nodes[i], &held) && ad_tree_mount(p->dir, p->fd[i]);
+}
+
+static int candidate_bytes(int fd, void *data, size_t size)
+{
+    unsigned char *p = data;
+    while (size) {
+        ssize_t n = read(fd, p, size);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return 0;
+        p += (size_t)n;
+        size -= (size_t)n;
+    }
+    return 1;
+}
+
+static acct_rc candidate_open(ac_api_store *s, ad_candidate_files *p)
+{
+    p->dir = openat(s->dir, "candidate", O_DIRECTORY | O_CLOEXEC | O_RDONLY | O_NOFOLLOW);
+    if (p->dir < 0 || !directory(p->dir, &p->root) || !candidate_directory(s, p) ||
+        !candidate_entries(s, p))
+        return ACCT_DENIED;
+    acct_rc rc = ad_sources_read(s->dir, &p->settings);
+    if (rc)
+        return rc;
+    p->domain = s->key;
+    p->epoch = s->active.ids.version.epoch;
+    p->width = s->group_limit;
+    for (size_t i = 0; i < AC_TABLES; ++i) {
+        if (!used(s, i))
+            continue;
+        if (inspect(p->dir, names[i], mode_for(i), &p->nodes[i]) != 1 ||
+            p->nodes[i].st_dev != p->root.st_dev)
+            return ACCT_DENIED;
+        if ((uintmax_t)p->nodes[i].st_size > AC_TABLE_BYTES)
+            return ACCT_LIMIT;
+        p->fd[i] = openat(p->dir, names[i], O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (p->fd[i] < 0 || !candidate_file(p, i))
+            return ACCT_DENIED;
+    }
+    for (size_t i = 0; i < AC_TABLES; ++i) {
+        if (!used(s, i))
+            continue;
+        ac_table *t = &p->raw[i];
+        t->length = (size_t)p->nodes[i].st_size;
+        if (!candidate_bytes(p->fd[i], t->bytes, t->length))
+            return ACCT_IO;
+        if (!candidate_file(p, i))
+            return ACCT_CONFLICT;
+    }
+    return ACCT_OK;
+}
+
+static acct_rc candidate_check(ac_api_store *s, const ad_candidate_files *p)
+{
+    if (p->domain.id != s->key.id || p->domain.root != s->key.root || p->domain.ns != s->key.ns ||
+        p->epoch != s->active.ids.version.epoch || p->width != s->group_limit ||
+        !candidate_directory(s, p) || !candidate_entries(s, p))
+        return ACCT_CONFLICT;
+    for (size_t i = 0; i < AC_TABLES; ++i) {
+        if (!used(s, i))
+            continue;
+        if (!candidate_file(p, i))
+            return ACCT_CONFLICT;
+        int fd = openat(p->dir, names[i], O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0)
+            return ACCT_CONFLICT;
+        struct stat st;
+        size_t n = p->raw[i].length;
+        int ok = !fstat(fd, &st) && candidate_same(&p->nodes[i], &st) &&
+                 ad_tree_mount(p->dir, fd) && candidate_bytes(fd, s->wire, n) &&
+                 !memcmp(s->wire, p->raw[i].bytes, n) && !fstat(fd, &st) &&
+                 candidate_same(&p->nodes[i], &st);
+        if (close(fd) || !ok)
+            return ACCT_CONFLICT;
+    }
+    if (!ad_sources_current(s->dir, &p->settings) || !candidate_entries(s, p))
+        return ACCT_CONFLICT;
+    for (size_t i = 0; i < AC_TABLES; ++i)
+        if (used(s, i) && !candidate_file(p, i))
+            return ACCT_CONFLICT;
+    return candidate_directory(s, p) ? ACCT_OK : ACCT_CONFLICT;
+}
+
+static acct_rc candidate_read(const acct_view *v, ad_candidate_files *first,
+                              const ad_candidate_files *p)
+{
+    if (!v || !v->domain || !v->image)
+        return ACCT_INVALID;
+    if (v != p->view || v->who.role != ACCT_MIGRATE || v->who.allowed || v->scope.request ||
+        v->scope.mask || v->scope.until ||
+        memcmp(v->id.bytes, (unsigned char[16]){0}, sizeof(v->id.bytes)))
+        return ACCT_DENIED;
+    acct_rc rc = ac_api_view_current(v);
+    if (rc)
+        return rc;
+    ac_api_store *s = v->domain->store;
+    rc = ad_enter(s, 0);
+    if (rc)
+        return rc;
+    rc = ad_load(s, 0);
+    if (!rc && (s->active.ids.version.epoch != v->summary.epoch ||
+                v->image->ids.version.epoch != v->summary.epoch || s->gshadow != v->image->gshadow))
+        rc = ACCT_CONFLICT;
+    if (!rc && first) {
+        rc = candidate_open(s, first);
+        if (!rc) {
+            /* Decode the selected physical representation only in lock-local
+             * scratch. The active identity and history never come from files
+             * in candidate/, nor does a new login.defs choose a new width. */
+            memcpy(s->active.tables, p->raw, sizeof(p->raw));
+            rc = ad_groups_unpack(&s->active, p->width, &s->packed_groups, NULL);
+        }
+        if (!rc)
+            rc = ac_api_validate(&s->active, p->epoch, NULL, NULL);
+        if (!rc)
+            first->logical = s->active.tables[AC_GROUP];
+    }
+    if (!rc)
+        rc = candidate_check(s, p);
+    return ad_leave(s, rc);
+}
+
+acct_rc ad_candidate_pin(const acct_view *v, ac_image *image, ad_candidate_files **proof)
+{
+    if (!proof)
+        return ACCT_INVALID;
+    *proof = NULL;
+    if (!v || !v->image || !image || v->image == image)
+        return ACCT_INVALID;
+    ad_candidate_files *p = calloc(1, sizeof(*p));
+    if (!p)
+        return ACCT_LIMIT;
+    p->dir = -1;
+    for (size_t i = 0; i < AC_TABLES; ++i)
+        p->fd[i] = -1;
+    p->view = v;
+    acct_rc rc = candidate_read(v, p, p);
+    if (!rc && (v->image->gshadow != image->gshadow ||
+                memcmp(&image->ids, &v->image->ids, sizeof(image->ids)) ||
+                memcmp(image->history, v->image->history, sizeof(image->history))))
+        rc = ACCT_CONFLICT;
+    if (rc) {
+        ad_candidate_drop(&p);
+        return rc;
+    }
+    memcpy(image->tables, p->raw, sizeof(p->raw));
+    image->tables[AC_GROUP] = p->logical;
+    image->split = 0;
+    *proof = p;
+    return ACCT_OK;
+}
+
+acct_rc ad_candidate_current(const acct_view *v, const ad_candidate_files *proof)
+{
+    return proof ? candidate_read(v, NULL, proof) : ACCT_INVALID;
 }
 
 static int discard(int dir, const char *name, mode_t mode)

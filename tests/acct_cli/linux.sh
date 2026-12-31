@@ -119,6 +119,68 @@ run_tool() {
     "$bin/$1" --workspace "$fixture" "${@:2}"
 }
 
+# Candidate files describe the same accounts. Reorder two original rows,
+# then vary the primary group in both tables without changing identity.
+# The report may contain aggregate counts only. No caller-selected paths.
+joint_inventory() {
+    local fixture path table report code expected
+    local -a tables=(passwd group shadow)
+    if [[ $gs == 1 ]]; then tables+=(gshadow); fi
+    fixture=$(mktemp -d "$run_dir/inventory.XXXXXXXX")
+    path="$fixture/candidate"
+    run_tool acct-init
+    run_tool groupadd -g 2177 cohort
+    run_tool useradd -M -u 1250 -g cohort east
+    run_tool useradd -M -u 1251 -g cohort west
+    cp "$fixture/.acct.state" "$bin/inventory-state"
+    report=$(run_tool acct-preflight)
+    [[ $report == *'marked=3 recognized=0 unsupported=0 damaged=0 blocked=0'* ]]
+    [[ $report == *'history_rows=3 history_entries=0 history_unsupported=0 history_unknown=0' ]]
+    mkdir "$path"
+    for table in "${tables[@]}"; do
+        cp -p "$fixture/$table" "$path/$table"
+        cp "$fixture/$table" "$bin/active-$table"
+    done
+    awk -F: 'NR==1{print} NR==2{one=$0} NR==3{print;print one}' "$fixture/passwd" > "$path/passwd"
+    printf 'source=candidate %s\n' "$report" > expected-report
+    run_tool acct-preflight --candidate > out 2> err
+    [[ ! -s err ]]
+    cmp out expected-report
+    sed 's/:2177:/:2199:/' "$fixture/passwd" > "$path/passwd"
+    printf 'candidate inventory unavailable\n' > expected-error
+    code=0
+    run_tool acct-preflight --candidate > out 2> err || code=$?
+    [[ $code == 1 && ! -s out ]]
+    cmp err expected-error
+    sed 's/:2177:/:2199:/' "$fixture/group" > "$path/group"
+    run_tool acct-preflight --candidate > out 2> err
+    [[ ! -s err ]]
+    cmp out expected-report
+    sed 's/^east:!:/east::/' "$fixture/shadow" > "$path/shadow"
+    cp "$path/shadow" "$bin/inventory-shadow"
+    code=0
+    run_tool acct-preflight --candidate > out 2> err || code=$?
+    [[ $code == 1 && ! -s err ]]
+    expected=${report/empty=0/empty=1}
+    expected=${expected/marked=3/marked=2}
+    expected=${expected/blocked=0/blocked=1}
+    printf 'source=candidate %s\n' "$expected" > expected-report
+    cmp out expected-report
+    cmp "$path/shadow" "$bin/inventory-shadow"
+    if [[ $gs == 1 ]]; then mkdir "$path/.extra"; else : > "$path/gshadow"; fi
+    code=0
+    run_tool acct-preflight --candidate > out 2> err || code=$?
+    [[ $code == 1 && ! -s out ]]
+    cmp err expected-error
+    [[ $(run_tool acct-preflight) == "$report" ]]
+    cmp "$fixture/.acct.state" "$bin/inventory-state"
+    for table in "${tables[@]}"; do
+        cmp "$fixture/$table" "$bin/active-$table"
+        cmp "$fixture/$table-" "$bin/active-$table"
+    done
+    echo "PASS candidate inventory gshadow=$gs"
+}
+
 # Only the synthetic preview's two initialized status rows are listed.
 # Selector strings are logical names interpreted inside this workspace.
 failure_admin() {
@@ -323,6 +385,13 @@ for gs in 0 1; do
     if [[ $gs == 1 ]]; then tools+=(gpasswd pwck grpck); fi
     for name in "${tools[@]}"; do ln "$bin/cli" "$bin/$name"; done
     for name in acct-init acct-events acct-fsck acct-op; do ln "$bin/maintain" "$bin/$name"; done
+    for probe in preflight_files candidate_recheck; do
+        gcc "${flags[@]}" "${profile[@]}" "$checks/$probe.c" "$archive" -o "$probe-check"
+        mkdir "$probe-$gs"
+        (cd "$probe-$gs" && "../$probe-check")
+        echo "PASS $probe gshadow=$gs"
+    done
+    joint_inventory
     failure_admin
     group_pages
     fixture=$(mktemp -d "$run_dir/fixture.XXXXXXXX")

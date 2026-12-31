@@ -198,6 +198,8 @@ typedef struct {
     size_t shadow[AC_ROWS], history[AC_ROWS];
     size_t shadow_count, history_count;
 } ac_api_locations;
+acct_rc ac_api_preflight_candidate(acct_domain *d, const acct_actor *a, const acct_view *v,
+                                   acct_inventory *report);
 acct_rc ac_api_preflight(acct_domain *d, const acct_actor *a, const acct_view *v,
                          const ac_image *candidate, size_t capacity, acct_inventory *out,
                          ac_api_locations *where);

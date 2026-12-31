@@ -1,5 +1,6 @@
 #include "api_path.h"
 #include "failure_config.h"
+#include "output.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -8,7 +9,7 @@
 
 /* The two target formats describe a proposed migration profile only. This
  * offline inventory does not install, invoke or attest a verifier. */
-static acct_rc inventory(int fd, acct_inventory *report)
+static acct_rc inventory(int fd, int candidate, acct_inventory *report)
 {
     time_t t = time(NULL);
     if (t <= 0 || (uint64_t)t > UINT64_MAX - 300)
@@ -32,7 +33,8 @@ static acct_rc inventory(int fd, acct_inventory *report)
     if (rc == ACCT_OK)
         rc = acct_snapshot(d, &actor, &(acct_query){0}, &v);
     if (rc == ACCT_OK)
-        rc = acct_preflight(d, &actor, v, report);
+        rc = candidate ? ac_api_preflight_candidate(d, &actor, v, report)
+                       : acct_preflight(d, &actor, v, report);
     acct_view_drop(&v);
     acct_close(&d);
     return rc;
@@ -41,28 +43,33 @@ static acct_rc inventory(int fd, acct_inventory *report)
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        puts("usage: acct-preflight --workspace DIR");
+        puts("usage: acct-preflight --workspace DIR [--candidate]");
+        puts("Check candidate/ against current identities and history. No external files.");
         puts("Read-only format inventory in a private workspace. No migration or authentication.");
         return 0;
     }
-    if (argc != 3 || strcmp(argv[1], "--workspace")) {
-        fputs("usage: acct-preflight --workspace DIR\n", stderr);
+    int candidate = argc == 4 && !strcmp(argv[3], "--candidate");
+    if ((argc != 3 && !candidate) || strcmp(argv[1], "--workspace")) {
+        fputs("usage: acct-preflight --workspace DIR [--candidate]\n", stderr);
         return 2;
     }
     int fd = ac_api_workspace(argv[2]);
     acct_inventory r = {0};
-    acct_rc rc = fd < 0 ? ACCT_DENIED : inventory(fd, &r);
+    acct_rc rc = fd < 0 ? ACCT_DENIED : inventory(fd, candidate, &r);
     if ((fd >= 0 && close(fd)) || rc != ACCT_OK) {
-        fputs("workspace inventory unavailable\n", stderr);
+        fputs(candidate ? "candidate inventory unavailable\n" : "workspace inventory unavailable\n",
+              stderr);
         return 1;
     }
-    if (printf("format-profile=sm3,sha512 epoch=%" PRIu64
-               " empty=%zu prohibited=%zu marked=%zu recognized=%zu unsupported=%zu damaged=%zu "
-               "blocked=%zu\n"
-               "history_rows=%zu history_entries=%zu history_unsupported=%zu history_unknown=%zu\n",
-               r.epoch, r.empty, r.prohibited, r.marked, r.recognized, r.unsupported, r.damaged,
-               r.blocked, r.history_rows, r.history_entries, r.history_unsupported,
-               r.history_unknown) < 0 ||
+    if (cli_message(
+            stdout,
+            "%sformat-profile=sm3,sha512 epoch=%" PRIu64
+            " empty=%zu prohibited=%zu marked=%zu recognized=%zu unsupported=%zu damaged=%zu "
+            "blocked=%zu\n"
+            "history_rows=%zu history_entries=%zu history_unsupported=%zu history_unknown=%zu\n",
+            candidate ? "source=candidate " : "", r.epoch, r.empty, r.prohibited, r.marked,
+            r.recognized, r.unsupported, r.damaged, r.blocked, r.history_rows, r.history_entries,
+            r.history_unsupported, r.history_unknown) < 0 ||
         fflush(stdout))
         return 1;
     return r.blocked || r.history_unsupported;

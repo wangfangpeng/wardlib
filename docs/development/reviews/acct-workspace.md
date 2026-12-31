@@ -71,6 +71,7 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 - [交互期限](../../../src/libacct/cli/interactive.c) 支持 `chage NAME` 的六项输入。空行沿用当前值，输入不完整或并发变更时不会用旧答案覆盖现值。
 - [前缀](../../../tests/acct_cli/prefix.py) 用 `--workspace OUTER -P /image` 或 `--prefix /image` 指向预建且独立初始化的 `OUTER/image/etc`。只支持 groupadd、groupmod、groupdel、useradd、usermod、userdel、chage。外层也须为有效工作区。路径参数只与固定值比较。前缀下不交付家目录，无真实切根或宿主账号操作。
 - [候选表检查](../../../tests/acct_cli/candidate.py) 在 standard 接受 `pwck -r candidate/passwd candidate/shadow` 或 `grpck -r candidate/group candidate/gshadow`。关闭 gshadow 时仅传 candidate/group。目录 0700，主表 0644，保护表 0600。只在工作区内读取本人所有的常规单链接文件，与另一对活动表做交叉核对。格式问题只报表名、行、字段与检查编号，静默选项不隐藏错误。不会分配操作号、修复、排序或导入候选文件。
+- [联合预检](../../../tests/acct_cli/preflight.py) 以 `acct-preflight --workspace DIR --candidate` 同时读取同一工作区 `candidate/` 下的 passwd、shadow、group 及启用时的 gshadow。只允许这组文件，目录和模式要求同上。使用当前域的身份映射、历史与配置，不接受外来身份或历史。输出前[重验目录、文件和代次](../../../tests/acct_cli/preflight_files.c)，并检查[回调期间的变更、授权和有效期](../../../tests/acct_cli/candidate_recheck.c)。预检不导入数据。语法错误退出 2，无法取得一致盘点时退出 1 且不输出计数。成功盘点输出以 `source=candidate` 开头的聚合结果，存在阻断项或不支持的历史格式时仍退出 1。省略 `--candidate` 时只盘点当前工作区。
 - [状态查询](../../../src/libacct/cli/status.c) 用 `acct-status --workspace DIR NAME` 按 UTC 日、合成类别、管理限制及失败计数显示生命周期。预检命令将 SM3 和 SHA-512 作为拟议迁移格式，不能据此认定平台提供方已支持。
 - [管道测试](../../../tests/acct_cli/channel.c) 在两个普通进程间调用[非阻塞适配](../../../src/libacct/api_channel.c)和已有执行端模型。检查真实管道、文件描述符约束、单调时限、短读、提前关闭、尾随内容、重放及撤权。只传固定合成标记，没有安装特权辅助程序或启用服务代验。
 
@@ -81,11 +82,11 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 | 构建 | 命令与表 | 实测范围 |
 | --- | --- | --- |
 | 默认关闭 | core，gshadow 关 | 43/43，包含拒绝错误组合与无安装检查 |
-| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 473/473，含 32 个候选测试组，保留既有阶段一与账号模型回归 |
-| 候选单开，静态及动态 | standard，gshadow 开 | 75/75，含 32 个候选测试组及 43 个工程检查 |
-| ASan，仅静态 | core，gshadow 关 | 本次定向 8/8，分行版本 24/24 |
-| UBSan，仅动态 | standard，gshadow 关 | 本次定向 8/8，分行版本 25/25 |
-| TSan，静态和动态 | core，gshadow 开 | 本次定向 8/8，分行版本 24/24 |
+| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 476/476，含 35 个候选测试组，保留既有阶段一与账号模型回归 |
+| 候选单开，静态及动态 | standard，gshadow 开 | 78/78，含 35 个候选测试组及 43 个工程检查 |
+| ASan，仅静态 | core，gshadow 关 | 本次定向 6/6，分行版本 24/24 |
+| UBSan，仅动态 | standard，gshadow 关 | 本次定向 7/7，分行版本 25/25 |
+| TSan，静态和动态 | core，gshadow 开 | 本次定向 6/6，分行版本 24/24 |
 
 首轮 TSan 的系统号段测试在 90 秒超时。为带检测器的多进程测试单独设置 300 秒上限，保留进程数及原有断言，重跑通过。
 

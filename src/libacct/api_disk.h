@@ -49,6 +49,13 @@ acct_rc ad_leave(ac_api_store *s, acct_rc rc);
 acct_rc ad_load(ac_api_store *s, int recover);
 /* Read-only candidate pair, closed set of literal filenames. */
 acct_rc ad_candidate(const acct_view *v, int users, ac_issue *issue);
+/* Joint read-only preflight. image must be a disjoint deep copy of v->image.
+ * Keep v alive and immutable until proof is dropped. Revalidate after the
+ * upper-layer checks, before publishing any aggregate to the caller. */
+typedef struct ad_candidate_files ad_candidate_files;
+acct_rc ad_candidate_pin(const acct_view *v, ac_image *image, ad_candidate_files **proof);
+acct_rc ad_candidate_current(const acct_view *v, const ad_candidate_files *proof);
+void ad_candidate_drop(ad_candidate_files **proof);
 acct_rc ad_reset_failures(ac_api_store *s, const acct_actor *a, const ac_fail_policy *policy,
                           ac_fail_time now, ac_api_fail_call *call);
 acct_rc ad_failure_rows(ac_api_store *s, const acct_actor *a, const ac_fail_policy *policy,
