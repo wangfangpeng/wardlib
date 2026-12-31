@@ -4,6 +4,8 @@
 
 **结论　继续 PRE，暂不启动 AC-00。** 在 [E01～05 基线 8b7d89d](https://github.com/wangfangpeng/wardlib/commit/8b7d89d0b1c54cc0e2b980e0596b217d2b5a32b2) 上，11 项直接条件中，8 项待签，A 待补，B2 仍保留两支，LIBC 待验。没有一项具有完整正式登记。现有材料可以支持团队逐项核对，尚缺首发实板、公司库、实际业务和正式签署记录。此次复核未变更登记状态。
 
+**离线交付**　[产品准入工作单](e06/libacct-E06-intake.html) · [团队交接包](e06/libacct-E06-handoff.zip)。两份文件按 [57dfd09](https://github.com/wangfangpeng/wardlib/commit/57dfd099890a3df160c0ce307feafa25709ab58c) 归档。下载后用浏览器打开工作单，支持保存草稿和导出全部 19 行 CSV。交接包另含 14 份表格、收件检查及 HOST 回归明细。登记快照固定在归档时点，实时状态以仓库登记为准。
+
 ## 1. R2～R4 执行方案已确认
 
 2026-12-31　产品负责人确认按下表执行，见[产品决策单](../../architecture_decisions.md)。优先收 M01、M07～09、M14、M17～18，同时向业务团队核实 M16。设备实测、团队签署和联合选型仍按原时点办理。

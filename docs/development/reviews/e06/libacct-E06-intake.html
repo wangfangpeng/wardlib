@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>libacct · 产品准入工作单</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#172f31;font:15px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;--teal:#06645b;--line:#d3d9d2;--muted:#506767}button,input,textarea,select{font:inherit;color:inherit}button{background:white;border:1px solid #b6c4be;border-radius:5px;cursor:pointer;font-size:14px;font-weight:550;padding:8px 14px;white-space:nowrap}button:hover{border-color:var(--teal);color:var(--teal);background:#eaf5ef}button:focus-visible,select:focus-visible,input:focus,textarea:focus{outline:3px solid #83b6ad;outline-offset:2px}.primary{background:var(--teal);color:white;border-color:var(--teal)}.primary:hover{background:#084c47;color:white}.wrap{width:min(1160px,93%);margin:auto}header{background:#132f31;color:#fff}header .wrap,.bar,.pair,.controls,footer,.groupname,.caption,.stats{display:flex;align-items:center;justify-content:space-between;gap:12px}header .wrap{min-height:70px}.brand{display:flex;align-items:center;gap:11px}.brand svg{height:31px;width:37px}.brand b{letter-spacing:-.8px;font-size:22px}.brand .mono{border-left:1px solid #688181;padding-left:13px;color:#cfe0df;font-size:15px}.mono,.id,.counts,.status,.stats,.sectionnom{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}.controls{gap:8px}header button{color:white;background:transparent;border-color:#698486}header button:last-of-type{background:#c5efbd;border-color:#c5efbd;color:#0b4037}header button:last-of-type:hover{background:#ecffea}h1,h2,p{margin:0}h1{font-size:clamp(26px,2.75vw,38px);line-height:1.23;letter-spacing:-1px}h2{font-size:23px;letter-spacing:-.5px}.bar{padding:29px 0 24px;align-items:flex-end;gap:20px}.caption{justify-content:flex-start;align-items:center;gap:11px}.status{background:#f9e8c4;color:#764400;border:1px solid #dec597;font-size:12px;padding:3px 8px;border-radius:4px;white-space:nowrap}.bar p,.footnote,footer,.hint,.fieldnote,.source{font-size:14px;color:var(--muted)}.bar p{margin-top:9px}.meter{width:236px;flex-shrink:0}.stats{font-size:13px;color:var(--muted)}.stats strong{font-size:19px;color:#132f31}.ticks{display:flex;gap:3px;margin:6px 0 2px}.ticks i{flex:1;height:9px;background:#d7ded6;border-radius:1px}.ticks i.full{background:var(--teal)}.ticks i.some{background:#dc982f}.groups{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}.group{border:1px solid var(--line);border-radius:7px;white-space:normal;text-align:left;padding:14px 18px;background:transparent;font-size:14px;color:var(--muted);font-weight:400}.group[aria-pressed=true]{background:#e0f1e7;color:#144c44;border-color:#157563;box-shadow:inset 0 3px #157563}.groupname{font-size:17px;font-weight:650;color:#153436;margin-bottom:5px}.sectionnom{color:var(--teal);font-size:14px;margin-right:8px}.counts{font-size:13px;font-weight:500}.board{display:grid;grid-template-columns:267px minmax(0,1fr);border:1px solid var(--line);border-radius:8px;background:#fff;overflow:hidden}aside{background:#fafbf8;border-right:1px solid var(--line)}aside .pair{padding:15px 17px;border-bottom:1px solid var(--line);font-size:14px}.filters{display:flex;align-items:center;gap:4px;cursor:pointer;font-size:13px;color:var(--muted)}.filters input{accent-color:var(--teal);width:15px;height:15px}#items{max-height:560px;overflow:auto;padding:5px 0;scrollbar-width:thin}.item{display:flex;align-items:center;gap:12px;width:100%;border:0;border-radius:0;text-align:left;padding:9px 18px;font-size:14px;font-weight:450;background:transparent}.item[aria-current=true]{background:#e4f3ef;color:#085e55;font-weight:650;box-shadow:inset 3px 0 #087969}.id{color:#466362;font-size:13px}.mark{margin-left:auto;font-weight:bold;color:#95aba6}.mark.full{color:var(--teal)}.mark.some{color:#a1630b}article{min-width:0;padding:24px 30px}.intro{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}.intro .id{color:var(--teal);font-size:16px;margin-right:11px}.source{margin-top:3px;flex-shrink:0}.hint{margin-top:6px}.fieldnote{margin-top:11px;background:#f3f6f0;border-left:3px solid #85aca1;padding:9px 12px;color:#364f4e}.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;margin:18px 0}.fields label{display:grid;gap:5px;font-size:14px;font-weight:560}.fields input,.fields textarea,#mobile{width:100%;min-width:0;border:1px solid #c3d1cc;border-radius:4px;padding:9px 11px;background:white;font-size:15px;font-weight:400}.fields textarea{resize:vertical;min-height:72px}.fields :is(input,textarea)::placeholder{color:#778885;font-size:14px}.fields label:first-child,.fields label:last-child{grid-column:1/-1}.bottom{border-top:1px solid var(--line);padding-top:15px}.link{color:var(--teal);border:0;font-weight:600;background:transparent;padding:4px}.link:hover{text-decoration:underline}.notice{font-size:13px;line-height:1.5;min-height:23px;color:var(--muted);margin:13px 0}.notice.error{color:#9a3b10;font-weight:650}.empty{padding:15px;color:var(--muted)}details{border-top:1px solid #bdcdc4;border-bottom:1px solid #bdcdc4}summary{padding:15px 0;cursor:pointer;font-weight:650}summary span{font-size:13px;font-weight:450;color:var(--muted);margin-left:14px}.gaterow{display:grid;grid-template-columns:65px 100px 210px 1fr;gap:10px;border-top:1px solid var(--line);font-size:14px;padding:11px 3px}.gaterow b{color:#8b5214}.gaterow em{font-style:normal;font-weight:600}.gaterow .mono{padding-top:2px;font-weight:650}.footnote{margin:7px 0 14px}footer{font-size:12px;margin:18px 0 32px}#mobile{display:none}button:disabled{opacity:.5;cursor:default}
+@media(max-width:940px){.board{grid-template-columns:232px minmax(0,1fr)}.item{padding:9px 12px;gap:7px}article{padding:20px}.group{padding:13px}.intro{display:block}.groupname{font-size:16px}.bar{align-items:flex-start}.meter{width:175px}.gaterow{grid-template-columns:55px 90px 160px 1fr}.groupname{gap:2px}.source{font-size:13px}.bottom{flex-wrap:wrap}}
+@media(max-width:740px){header .wrap,.bar{display:block;padding:16px 0}.brand{margin-bottom:12px}header .controls button{padding:8px 10px;flex:1}.wrap{width:92%}.meter{width:100%;margin-top:10px}.stats strong{font-size:16px}.groups{gap:5px;margin-bottom:10px}.group{padding:10px 7px;font-size:0}.groupname{display:block;font-size:14px;margin:0}.sectionnom{display:block;font-size:12px}.counts{display:none}.board{display:block}aside{border:0;border-bottom:1px solid var(--line);padding:10px 14px}aside .pair{border:0;padding:0 0 8px}#items{display:none}#mobile{display:block}article{padding:16px 14px}.fields{grid-template-columns:1fr;gap:11px}.fields textarea{min-height:85px}h2{font-size:20px}.bottom{gap:7px}.bottom .controls{gap:5px}button{padding:8px 11px}.gaterow{grid-template-columns:53px 72px 1fr;gap:6px}.gaterow span:last-child{grid-column:1/-1;color:var(--muted)}summary span{display:block;margin:6px 0 0}footer{align-items:flex-start;flex-direction:column}.caption{flex-wrap:wrap}.notice{min-height:0}.status{font-size:11px}.brand svg{width:29px}.brand b{font-size:20px}}
+</style></head><body>
+<header><div class="wrap"><div class="brand"><svg viewBox="0 0 40 32" fill="none" aria-hidden="true"><path d="M2 4l7 23h6l6-18 6 18h5l6-23" stroke="#c5efbd" stroke-width="4" stroke-linejoin="bevel"/><path d="M15 4h12" stroke="#c5efbd" stroke-width="4"/></svg><b>wardlib</b><span class="mono">libacct / E06</span></div><div class="controls"><input id="draft" type="file" accept=".json" hidden><button id="read">打开草稿</button><button id="save">保存草稿</button><button id="csv">导出 CSV ↓</button></div></div></header>
+<main class="wrap">
+<div class="bar"><div><div class="caption"><h1>产品准入工作单</h1><span class="status">PRE · 待补证</span></div><p>R2～R4 执行方案已确认。请按实际镜像分别填报首发配置、业务入口和恢复责任。</p></div>
+<div class="meter"><div class="stats"><span>已填齐的输入项</span><span><strong id="count">0</strong> / 19</span></div><div class="ticks" id="ticks" aria-hidden="true"></div></div></div>
+<div id="groups" class="groups" role="group" aria-label="输入组"></div>
+<div class="board"><aside><div class="pair"><b id="listTitle">填报清单</b><label class="filters"><input type="checkbox" id="priority">产品先填</label></div><div id="items"></div><select id="mobile" aria-label="选择填报项"></select></aside>
+<article><div class="intro"><h2><span class="id" id="code"></span><span id="title"></span></h2><span class="source" id="owner"></span></div>
+<p id="hint" class="hint"></p><p class="fieldnote" id="advice"></p>
+<div class="fields" id="fields"></div>
+<div class="pair bottom"><span class="footnote" id="fieldcount"></span><div class="controls"><button id="prev">上一项</button><button id="next">下一项</button><button id="missing" class="primary">下个未填齐项 →</button></div></div>
+</article></div>
+<div id="message" class="notice" role="status" aria-live="polite">内容仅留在当前页面。关闭或刷新前请保存 JSON 草稿，导出 CSV 可交责任团队复核。仅填证据编号，请勿录入敏感数据。</div>
+<details><summary>查看 11 项准入条件 <span>登记快照 57dfd09 · 8 项待签，A 待补，B2 保留两支，LIBC 待验</span></summary><p class="footnote">填报进度只按六个字段是否都有内容计算。工作单不改变签署状态。B1+B7 需在正式 AT-16 采样前签署，结果通过阶段一退出影响 A。</p><div id="gates"></div></details>
+<footer><span>本地工作单 · 不联网，不自动保存，不代替责任方签署</span><span class="mono">wardlib / E06 · 57dfd09</span></footer></main>
+<script>
+'use strict';
+const data={"rows": [["M01", "R2", "首发型号与标准镜像", "板卡修订及镜像版本", "产品及项目组"], ["M02", "R2", "实际硬件", "CPU 核数频率调频策略及物理内存", "OS及性能"], ["M03", "R2", "构建基线", "自研 OS SDK 固件及工具链版本与编译选项", "OS及构建"], ["M04", "R2", "运行依赖", "公司 C 库 libcrypt 算法库及设备包版本", "平台及库团队"], ["M05", "R2", "词库与策略", "词库版本字节数来源及策略版本", "产品及测试"], ["M06", "R2", "组保护表", "设备存量和调用者以及 gshadow 开关与迁移依据", "产品及迁移测试"], ["M07", "R2", "业务高峰", "按入口分别报窗口秒数与读写请求每秒及并发", "业务及性能"], ["M08", "R2", "响应目标", "各入口 P95 P99 毫秒及端到端延时口径", "产品及业务"], ["M09", "R2", "可分配总内存", "字节且区分常驻峰值与并发和重载重叠", "产品及OS"], ["M10", "R2", "最大账号及组规模", "账号数及组数和各表行数与最大单行字节", "业务及迁移测试"], ["M11", "R2", "最大组及批次", "每组最大成员人数与单批操作上限", "业务及迁移测试"], ["M12", "R2", "回执和通知保留", "重试维护确认各窗口秒数与最大积压条数", "业务及运维"], ["M13", "R2", "存储预算", "逐挂载可用字节和目录项及恢复预留", "OS及运维"], ["M14", "R3", "业务范围", "账号类别与必需可选入口的 E03 通道表编号", "业务及产品"], ["M15", "R3", "兼容调用者", "依赖命令选项输出和副作用的脚本或服务编号", "业务及迁移测试"], ["M16", "R3", "代验责任", "服务是否代其他账号验证及 E03 服务表编号", "业务及安全"], ["M17", "R4", "等待容忍", "受影响业务与单次连续及累计等待容忍秒数", "产品及业务"], ["M18", "R4", "恢复岗位", "告警接收团队与授权恢复人及交接流程编号", "运维及安全"], ["M19", "R4", "设备记录", "冷启动重启授时与失联样本对应 E04 时钟行号", "OS及运维"]], "header": ["编号", "问题", "填报项", "口径或单位", "提供方", "适用机型与构建", "实际值或清单编号", "来源及时间窗", "责任人", "证据位置", "复核记录"], "gates": [["A", "阶段二前", "产品与阶段一各团队", "A1至A4联签和阶段一正式验收含首发标准镜像与AST2600级代表板及设备差异", "待补", "", "", "", ""], ["B1", "阶段二前", "产品与OS", "默认格式和轮数互通证据及持久文件系统与挂载组合", "待签", "", "", "", ""], ["B2", "阶段一中期应签且欠签阻断阶段二", "业务与安全联合决定及C库会签", "选定代验分支及服务构建清单和权限与记账矩阵", "保留两支", "", "", "", ""], ["B3.1", "阶段二前", "账号内核与OS及安全", "引导导入与稳定身份代次及完整性和回执保留与容量和恢复证据", "待签", "", "", "", ""], ["B3.2", "阶段二前", "账号内核与OS及安全", "本地判定与独立维护身份和修复流程", "待签", "", "", "", ""], ["B4.1", "阶段二前", "产品与OS及账号内核和安全", "有效计数域与授权矩阵及root豁免安全复核", "待签", "", "", "", ""], ["B4.2", "阶段二前", "产品与OS及账号内核", "未授时容忍范围与连续启动次数上限和累计等待上限及恢复责任人", "待签", "", "", "", ""], ["B5.1", "阶段二前", "产品与迁移测试及PAM", "逐类账号必需和可选通道表及必需通道与策略的字节字符集实测交集及写前复验和同域历史与计数冲突及历史与期限默认值", "待签", "", "", "", ""], ["B5.2", "阶段二前", "产品与迁移测试及PAM", "IPMI存量清理与关闭依据及写入删除边界", "待签", "", "", "", ""], ["B7.1", "阶段二前", "项目组与可靠性", "每场景TST-05故障次数和故障点分配及真实掉电计划", "待签", "", "", "", ""], ["LIBC", "阶段二前", "C库与测试", "NSS和CRYPT-01及02和FILE所需接口逐架构就绪", "待验", "", "", "", ""]]};
+const $=id=>document.getElementById(id),rows=data.rows,header=data.header;
+const defs={R2:['首发基线','确定镜像、实板与资源预算'],R3:['业务入口','明确必需通道与调用方'],R4:['恢复责任','确认等待范围与告警岗位']};
+const tips=['首组采用实际首发 standard 镜像及 AST2600 级代表板。其他适用架构保留验证。','按实际样机记录，区分物理内存和本产品可分配预算。','关联版本清单或可复核的构建记录，后续测试沿用同一编号。','核对实际交付库。开发期间采用的参考版本不能直接当作签署版本。','记录词库实际字节数、来源和策略版本，明确验收时启用的规则。','gshadow 单独核实。依据存量和实际调用者决定构建取值。','按入口分别报高峰时间窗、读写请求每秒和并发量，保留原始统计索引。','区分业务端到端目标和单次引擎测量，按入口注明分位值。','请计入映射、回退、重载重叠、堆和线程栈，并说明并发条件。','标明实际存量及计划上限，区分记录条数和单条字节数。','最大组成员数与单次批处理上限分别登记。','列出重试、维护、确认窗口与积压上限，和存储预算一起复核。','按挂载分别核对可用空间、目录项和恢复预留。','按账号类别核对 Web、Redfish、SSH、控制台等实际登录通道，分必需、可选两类。CLI 和脚本在 M15 单列。','逐项列出依赖命令行为的调用方和脚本版本，注明选项、输出和副作用。','先确认非 root 服务是否确需代验。无此需求时建议 B，确需时评估 A。由业务与安全联合决定，C 库会签。','先写哪些业务需要在授时前工作。普通失败锁的 300 秒不能代作未授时等待上限。','请给出告警接收岗位、获授权的恢复岗位和交接流程编号。','关联 E04 的 T01～05。用设备数据复核未授时连续启动次数与累计等待上限。'];
+const priority=new Set(['M01','M07','M08','M09','M14','M17','M18']);
+let current=0,dirty=false,values=rows.map(()=>Array(6).fill(''));
+const text=(id,v)=>$(id).textContent=v;
+const node=(tag,content,cls='')=>{let el=document.createElement(tag);el.textContent=content;el.className=cls;return el};
+const filled=i=>values[i].filter(s=>s.trim().length).length;
+const state=i=>filled(i)===6?'full':filled(i)?'some':'';
+const candidates=()=>rows.map((r,i)=>i).filter(i=>!$('priority').checked||priority.has(rows[i][0]));
+const visible=g=>candidates().filter(i=>rows[i][1]===g);
+function notice(s,err=false){text('message',s);$('message').className='notice'+(err?' error':'')}
+for(const [g,parts] of Object.entries(defs)){
+ const btn=node('button','','group'),name=node('div','','groupname'),label=node('span','');
+ label.append(node('span',g,'sectionnom'),parts[0]);name.append(label,node('span','','counts'));btn.append(name,node('span',parts[1]));btn.id=g;
+ btn.onclick=()=>{const list=visible(g);select(list.find(i=>filled(i)<6)??list[0])};$('groups').append(btn)
+}
+const hints=['各行使用同一型号和镜像编号','请填写实际条件，暂未确认可留空','资料编号、统计区间或测量时间','团队及对接人','填写可追溯的记录编号','复核人、日期与结论或记录编号'];
+for(const j of [1,0,3,2,4,5]){
+ const l=node('label',header[j+5]),input=node(j===1?'textarea':'input','');input.id='v'+j;input.placeholder=hints[j];input.autocomplete='off';input.maxLength=4000;
+ input.oninput=()=>{values[current][j]=input.value;dirty=true;update();notice('有未保存的修改。关闭前请保存草稿，切换输入项会保留当前内容。')};
+ l.append(input);$('fields').append(l)
+}
+function update(){
+ const list=candidates();text('count',rows.filter((_,i)=>filled(i)===6).length);text('fieldcount','本项已填 '+filled(current)+' / 6');
+ $('ticks').replaceChildren(...rows.map((r,i)=>node('i','',state(i))));
+ for(const g of Object.keys(defs)){
+  const ids=visible(g);$(g).setAttribute('aria-pressed',String(rows[current][1]===g));$(g).querySelector('.counts').textContent=ids.filter(i=>filled(i)===6).length+' / '+ids.length;
+ }
+ for(const el of $('items').children){
+  const i=+el.dataset.item,icon=el.lastChild;
+  icon.className='mark '+state(i);icon.textContent=filled(i)===6?'✓':filled(i)?'◐':'○';el.setAttribute('aria-label',rows[i][0]+' '+rows[i][2]+' 已填 '+filled(i)+' 项')
+ }
+ $('prev').disabled=current===list[0];$('next').disabled=current===list[list.length-1];$('missing').disabled=!list.some(i=>i!==current&&filled(i)<6)
+}
+function select(i){
+ current=i;
+ const [key,g,title,what,owner]=rows[i];text('code',key);text('title',title);text('owner','提供方 · '+owner);text('hint',what);text('advice',tips[i]);text('listTitle',g+' · '+visible(g).length+' 项');
+ for(let j=0;j<6;j++)$('v'+j).value=values[i][j];
+ if(window.innerWidth<=740&&$('mobile').getBoundingClientRect().bottom<0)$('mobile').scrollIntoView({block:'start'});
+ $('items').replaceChildren();$('mobile').replaceChildren();
+ for(const k of visible(g)){
+  const r=rows[k],b=node('button','','item');b.append(node('span',r[0],'id'),node('span',r[2]),node('span',''));b.dataset.item=k;
+  b.setAttribute('aria-current',String(k===i));b.onclick=()=>select(k);$('items').append(b);$('mobile').add(new Option(r[0]+'　'+r[2],String(k),false,k===i));
+ }
+ update();const chosen=$('items').querySelector('[aria-current=true]'),box=$('items');if(chosen.offsetTop+chosen.clientHeight-box.offsetTop>box.scrollTop+box.clientHeight||chosen.offsetTop-box.offsetTop<box.scrollTop)box.scrollTop=chosen.offsetTop-box.offsetTop-box.clientHeight/2
+}
+$('mobile').onchange=e=>select(+e.target.value);$('priority').onchange=()=>select(candidates().includes(current)?current:visible(rows[current][1])[0]);
+function move(step){const list=candidates();select(list[list.indexOf(current)+step])}
+$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
+$('missing').onclick=()=>{const list=candidates(),p=list.indexOf(current);select(list.slice(p+1).concat(list.slice(0,p)).find(i=>filled(i)<6))};
+for(const r of data.gates){
+ const line=node('div','','gaterow');line.append(node('span',r[0],'mono'),node('b',r[4]),node('em',r[2]),node('span',r[3]));$('gates').append(line)
+}
+function download(s,type,name){
+ const a=node('a',''),uri=URL.createObjectURL(new Blob([s],{type}));a.href=uri;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(uri),30000)
+}
+$('save').onclick=()=>{download(JSON.stringify({schema:'wardlib-e06-v1',ids:rows.map(r=>r[0]),values,current},null,2),'application/json','libacct-E06-draft.json');dirty=false;notice('已请求保存 JSON 草稿。请核对下载文件，下次用“打开草稿”继续。')};
+$('read').onclick=()=>$('draft').click();
+$('draft').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{
+ if(f.size>2000000)throw Error();
+ const obj=JSON.parse(await f.text());
+ if(obj.schema!=='wardlib-e06-v1'||JSON.stringify(obj.ids)!==JSON.stringify(rows.map(r=>r[0]))||!Array.isArray(obj.values)||obj.values.length!==rows.length||!obj.values.every(v=>Array.isArray(v)&&v.length===6&&v.every((s,j)=>typeof s==='string'&&s.length<=4000&&!s.includes('\0')&&(j===1||!/[\r\n]/.test(s))))||!Number.isInteger(obj.current)||!rows[obj.current])throw Error();
+ if(dirty&&!confirm('当前有未保存的修改。确定用草稿替换吗？'))return;
+ values=obj.values;dirty=false;$('priority').checked=false;select(obj.current);notice('草稿已载入。可继续填写或导出完整的 19 项 CSV。')
+ }catch{notice('草稿读取失败。请使用本工作单保存的 JSON 文件，当前填写内容已保留。',true)}
+};
+$('csv').onclick=()=>{
+ for(let i=0;i<values.length;i++)for(let j=0;j<6;j++)if(/^[\s\u0000-\u001f]*[=+@-]/.test(values[i][j].normalize('NFKC'))){$('priority').checked=false;select(i);$('v'+j).focus();notice(rows[i][0]+' 的“'+header[j+5]+'”以表格公式符号开头。请改用文字说明后再导出。',true);return}
+ const quote=s=>'"'+s.replaceAll('"','""')+'"',lines=[header,...rows.map((r,i)=>r.concat(values[i]))];download('\ufeff'+lines.map(r=>r.map(quote).join(',')).join('\r\n')+'\r\n','text/csv;charset=utf-8','acct-e01-input.csv');notice('已请求导出全部 19 项，未填字段保持空白。请另存 JSON 草稿以便续填。')
+};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+select(0)
+</script></body></html>
