@@ -311,11 +311,13 @@ ward_apply_flags(acct_pre05_settings)
 add_test(NAME acct.pre05_settings COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/pre05_settings.py" --probe "$<TARGET_FILE:acct_pre05_settings>")
 set_tests_properties(acct.pre05_settings PROPERTIES LABELS acct TIMEOUT 20)
-foreach(name IN ITEMS catalog recovery command_scope evidence pre03 pre05 pre06 entry admission)
+foreach(name IN ITEMS catalog recovery command_scope evidence pre03 pre05 pre06 entry admission intake platform_matrix)
     add_test(NAME acct.${name} COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/${name}.py")
     set_tests_properties(acct.${name} PROPERTIES LABELS acct TIMEOUT 20)
 endforeach()
-add_test(NAME acct.admission_self_test COMMAND "${Python3_EXECUTABLE}" -B
-    "${CMAKE_CURRENT_SOURCE_DIR}/admission.py" --self-test)
-set_tests_properties(acct.admission_self_test PROPERTIES LABELS acct TIMEOUT 20)
+foreach(name IN ITEMS admission intake)
+    add_test(NAME acct.${name}_self_test COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/${name}.py" --self-test)
+    set_tests_properties(acct.${name}_self_test PROPERTIES LABELS acct TIMEOUT 20)
+endforeach()

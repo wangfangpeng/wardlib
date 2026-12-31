@@ -20,6 +20,8 @@
 
 按 [E06 复核顺序](../reviews/acct-e06.md)归档。用[材料索引](acct-e06-materials.csv)串联收件与准入登记，按[阶段一底稿](../reviews/acct-e06-stage1.md)逐项核对 [Q03 和 Q09](acct-e06-compat.csv)。
 
+按[操作说明](../reviews/acct-intake.md)合并同一构建的团队副本。按[逐项关联表](acct-e06-routing.csv)定位各组证据，M07～09 另附[业务负载与总内存记录](acct-e06-workload.csv)，M19 另附[设备时钟记录](acct-e06-time.csv)。
+
 **优先收件。** 产品与各组先提交 M01、M07～09、M14、M17～18。同步核实 M16，供业务与安全团队办理 B2。其余条目由各责任团队并行补充。方案确认日期不填入设备记录或团队签署日期。
 
 ## 01 · A 已选　首批验收环境
