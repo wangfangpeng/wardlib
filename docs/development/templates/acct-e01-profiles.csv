@@ -1,0 +1,5 @@
+profile,gshadow,role,shadow_tools,shadow_rows,faillock,required,reject,binary_device
+core,OFF,HOST,chage+chpasswd+groupadd+groupdel+groupmod+useradd+userdel+usermod,112,FL01+FL02,114,25,pending
+core,ON,HOST,chage+chpasswd+groupadd+groupdel+groupmod+useradd+userdel+usermod,112,FL01+FL02,114,25,pending
+standard,OFF,HOST,chage+chpasswd+gpasswd+groupadd+groupdel+groupmod+grpck+pwck+useradd+userdel+usermod,134,FL01+FL02+FL03+FL04+FL05,139,0,pending
+standard,ON,HOST,chage+chpasswd+gpasswd+groupadd+groupdel+groupmod+grpck+pwck+useradd+userdel+usermod,134,FL01+FL02+FL03+FL04+FL05,139,0,pending

@@ -1,12 +1,22 @@
 # AC-00 产品输入与会签表
 
-基线 [PRE-02 · f65628c](https://github.com/wangfangpeng/wardlib/commit/f65628c92c8be7e3ba899a043e267ee67a571d0b)　·　[产品决策](../../architecture_decisions.md)　·　[正式准入表](libacct-entry.csv)
+基线 [PRE-06 · 4fdd688](https://github.com/wangfangpeng/wardlib/commit/4fdd68870de2fb4e0994124f060ab107daa007d2)　·　[产品决策](../../architecture_decisions.md)　·　[正式准入表](libacct-entry.csv)
 
 **2026-12-27　产品负责人确认 01～03 全部选 A。** 以下按决策填写首发构建、通道与恢复证据。待填项保持未签，正式批准须按实际构建逐项登记。
 
 ## R1 · 首发命令档位已确认
 
 2026-12-31 已选 A。标准镜像采用 `CLI_PROFILE=standard`，含阶段二全部 P0 和 P1 工具。另验 core 的最小 `faillock` 和关闭行为。`ENABLE_GSHADOW` 单列，P2 不默认启用。下文 01～03 分别对应[产品化评审](../reviews/acct-product-gap.md)的 R2～R4，仍须填报实际条件。
+
+## E01～E05 实际填报入口
+
+2026-12-31　下列选择继续有效。实际填报时对每个适用设备构建使用同一个镜像编号，分表复用该编号和资料索引。未提供设备实测、责任人或签署版本时保留空白，不能把 HOST 数据填成产品值。
+
+| 归口 | 需要明确的事项 | 对应材料 |
+| --- | --- | --- |
+| R2，产品与项目组 | 首发实板、标准镜像、对接人和资源预算。逐项核实 [M01～13](acct-e01-input.csv) | [档位与组保护表](acct-e01-profiles.csv) · [阶段一补证](../reviews/acct-e02.md) · [设备试验](acct-e05-device.csv) |
+| R3，业务与产品 | 按 [M14～16](acct-e01-input.csv) 列出每类账号、必需和可选入口、调用脚本及责任人 | [服务与代验](acct-e03-service.csv) · [通道、历史与存量](acct-e03-channel.csv) |
+| R4，产品与运维 | 按 [M17～19](acct-e01-input.csv) 明确未授时期间要保障的业务、最长容忍等待与恢复岗位 | [恢复和计数域](acct-e04-recovery.csv) · [目标接口](acct-e04-platform.csv) |
 
 ## 01 · A 已选　首批验收环境
 

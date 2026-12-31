@@ -27,7 +27,7 @@ DETAIL = ("case_id upstream build actor fixture branch exit stdout stderr fields
 TARGET = "shadow-4.14.3"
 ORIGINAL = "A3-arm64-noPAM-shadowgrp-noSELinux-noNLS"
 SOURCES = {
-    "reference": "dad482b7933d4b9705ca0cd5bae41b3ca84a48dc98be15973761c9856c9227fa",
+    "reference": "6b21898acfe7db994f3afed04b3bcff5ff40af172c94ed3699da46dc1a35d182",
     "host": "db48d3258ea95d58b8e8db941e5677eccea4069f378376f684507f0cda57146e",
 }
 BATCHES = {
