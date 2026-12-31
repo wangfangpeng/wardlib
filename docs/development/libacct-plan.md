@@ -17,7 +17,7 @@
 
 ## 开工前证据
 
-2026-12-27 的 [AC-00 三项产品决策](../architecture_decisions.md)均为 A。用[产品输入与会签表](templates/libacct-input.md)登记首发标准镜像和代表性 AST2600 级板卡、各类账号必需通道的实测交集、未授时等待与恢复责任。正式 AT-16 采样前先预采样，再核定性能与总内存预算。首版 IPMI 双关停，B2 保留两支。三个方案已选定，具体参数、证据与签署仍按下表办理。
+2026-12-27 的 [AC-00 三项产品决策](../architecture_decisions.md)均为 A。用[产品输入与会签表](templates/libacct-input.md)登记首发标准镜像和代表性 AST2600 级板卡、各类账号必需通道的实测交集、未授时等待与恢复责任。正式 AT-16 采样前先预采样，再核定性能与总内存预算。首版 IPMI 双关停，B2 保留两支。2026-12-31 产品负责人确认按 [R2～R4 执行方案](../architecture_decisions.md)推进，按每个首发构建分别收集 [M01～19](templates/acct-e01-input.csv)，具体参数、证据与签署仍按下表办理。
 
 [入口证据登记表](templates/libacct-entry.csv)按时点分别填写签署人、日期、版本和证据。空白项不得当作已签。
 

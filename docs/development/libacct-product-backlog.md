@@ -2,7 +2,7 @@
 
 2026-12-31　·　[专项评审](reviews/acct-product-gap.md)　·　[批次与移交计划](libacct-plan.md)　·　[准入状态](templates/libacct-entry.csv)
 
-**[R1 已选 A](../architecture_decisions.md)。** 首发 `CLI_PROFILE=standard`，阶段二全部 P0、P1 命令纳入开发，core 单独验证。PRE-03～06 已完成宿主验证并推送至 [4fdd688](https://github.com/wangfangpeng/wardlib/commit/4fdd68870de2fb4e0994124f060ab107daa007d2)。E01～05 已完成本轮 HOST 补证，产品与设备证据待补。清单含 4 项宿主预研、6 项补证和准入核查、26 项正式开发与验收任务。准入后先在自研 OS 上验证一次可恢复的组变更，再扩展到全部操作与命令。下列编号用于拆分工作，不改变 SRS 的 P0/P1/P2，也不代表已开工。PRE-01/02 及前轮两级 HOST 成果按[既有证据](reviews/acct-evidence.md)保留。
+**[R1 已选 A](../architecture_decisions.md)。** 首发 `CLI_PROFILE=standard`，阶段二全部 P0、P1 命令纳入开发，core 单独验证。PRE-03～06 已完成宿主验证并推送至 [4fdd688](https://github.com/wangfangpeng/wardlib/commit/4fdd68870de2fb4e0994124f060ab107daa007d2)。E01～05 [HOST 补证已推送](https://github.com/wangfangpeng/wardlib/commit/8b7d89d0b1c54cc0e2b980e0596b217d2b5a32b2)，产品与设备证据待补。清单含 4 项宿主预研、6 项补证和准入核查、26 项正式开发与验收任务。准入后先在自研 OS 上验证一次可恢复的组变更，再扩展到全部操作与命令。下列编号用于拆分工作，不改变 SRS 的 P0/P1/P2，也不代表已开工。PRE-01/02 及前轮两级 HOST 成果按[既有证据](reviews/acct-evidence.md)保留。
 
 | 任务组 | 当前状态 | 下一次可检查的结果 |
 | --- | --- | --- |
@@ -44,7 +44,7 @@
 | [E04　平台与恢复](reviews/acct-e04.md) | 15 个 HOST 夹具，4 架构、14 族、376 条候选接口与约束，复核容量与恢复 | 自研平台逐项 TST-07、文件系统、恢复责任、计数域与授时记录 |
 | [E05　性能与可靠性](reviews/acct-e05.md) | 60 组宿主计时，23 个待签分配组合，三种故障逐点安排 | 实板预采样、B1+B7 性能签署、B7.1 设备计划及之后的真实试验 |
 
-**决策次序。** 产品先指定 R2 首发构建与对接人，业务同步提交 R3 的账号类别、必需通道和脚本，运维与产品明确 R4 失去可信时间后的容忍范围和责任人。建议优先核实实际代验需求。若全部业务均可走已批准的特权入口，建议 B2 选 B。确有非 root 服务跨账号代验需求才选 A。依原决策由业务与安全团队联合选择并由 C 库会签。不要用 HOST 数字代替未定的设备门槛。
+**2026-12-31　[R2～R4 执行方案](../architecture_decisions.md)已确认。** 项目组按 R2 固定实际首发标准镜像、代表板及版本清单。业务按 R3 盘点各类账号的必需、可选入口及 CLI 脚本。运维与产品按 R4 收集未授时业务容忍范围和恢复责任，依据实测确定上限。三组同步推进，优先核实实际代验需求。若全部业务均可走已批准的特权入口，建议 B2 选 B。确有非 root 服务跨账号代验需求才选 A。依原决策由业务与安全团队联合选择并由 C 库会签。不要用 HOST 数字代替未定的设备门槛。
 
 ### 责任与交付时点
 
