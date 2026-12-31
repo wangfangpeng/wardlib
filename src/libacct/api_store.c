@@ -1,0 +1,300 @@
+#include "api_disk.h"
+#include "ward_common.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+void ac_api_store_close(ac_api_store **store)
+{
+    if (!store || !*store)
+        return;
+    ac_api_store *s = *store;
+    *store = NULL;
+    if (s->dir >= 0)
+        close(s->dir);
+    (void)ward_memzero(s, sizeof(*s));
+    free(s);
+}
+
+acct_rc ac_api_store_init(int fd, int gshadow)
+{
+    ac_api_store *s = NULL;
+    acct_rc rc = ad_attach(fd, 1, gshadow, &s);
+    if (!rc)
+        rc = ad_leave(s, ad_bootstrap(s));
+    ac_api_store_close(&s);
+    return rc;
+}
+
+acct_rc ac_api_store_open(const acct_config *cfg, ac_api_store **out)
+{
+    acct_rc rc = ad_attach(cfg->fd, 0, cfg->gshadow, out);
+    if (!rc) {
+        (*out)->retention = cfg->retention;
+        (*out)->recipients = cfg->recipients;
+        rc = ad_leave(*out, ACCT_OK);
+        if (rc)
+            ac_api_store_close(out);
+    }
+    return rc;
+}
+
+static acct_rc read_locked(ac_api_store *s, ac_image *out, uint64_t *epoch)
+{
+    acct_rc rc = ad_load(s, 0);
+    if (!rc) {
+        *out = s->active;
+        *epoch = s->active.ids.version.epoch;
+    }
+    return ad_leave(s, rc);
+}
+
+acct_rc ac_api_store_readonly(int fd, ac_image *out, uint64_t *epoch)
+{
+    ac_api_store *s = NULL;
+    acct_rc rc = ad_attach(fd, 0, -1, &s);
+    if (!rc)
+        rc = read_locked(s, out, epoch);
+    ac_api_store_close(&s);
+    return rc;
+}
+
+acct_rc ac_api_store_load(ac_api_store *s, ac_image *out, uint64_t *epoch)
+{
+    acct_rc rc = ad_enter(s, 0);
+    return rc ? rc : read_locked(s, out, epoch);
+}
+
+static acct_rc begin(ac_api_store *s, int write)
+{
+    acct_rc rc = ad_enter(s, write);
+    if (rc)
+        return rc;
+    rc = ad_load(s, write);
+    return rc ? ad_leave(s, rc) : ACCT_OK;
+}
+
+static uint64_t deadline(const ac_api_store *s, uint64_t now)
+{
+    return s->retention > UINT64_MAX - now ? UINT64_MAX : now + s->retention;
+}
+
+static int owned(const ad_receipt *r, const acct_actor *a)
+{
+    return r->grant == a->grant && r->session == a->session && r->service == a->service &&
+           r->allowed == a->allowed;
+}
+
+static acct_id label(const ac_api_store *s, const ad_receipt *r)
+{
+    acct_id id;
+    ad_pack(id.bytes, s->key.id);
+    ad_pack(id.bytes + 8, r->number);
+    return id;
+}
+
+static int expired(const ad_receipt *r, const acct_actor *a)
+{
+    return r->keep_until != UINT64_MAX && a->now >= r->keep_until;
+}
+
+static ad_receipt *find(ac_api_store *s, const acct_id *id)
+{
+    uint64_t number = ad_unpack(id->bytes + 8);
+    if (!number || ad_unpack(id->bytes) != s->key.id)
+        return NULL;
+    for (size_t i = 0; i < AD_SLOTS; ++i)
+        if (s->slots[i].number == number)
+            return &s->slots[i];
+    return NULL;
+}
+
+static acct_rc bound(ac_api_store *s, const acct_actor *a, const acct_id *id, ad_receipt **out)
+{
+    ad_receipt *r = find(s, id);
+    if (!r || expired(r, a) || (r->keep_until != UINT64_MAX && s->watermark >= r->keep_until) ||
+        !owned(r, a))
+        return ACCT_UNKNOWN;
+    *out = r;
+    return ACCT_OK;
+}
+
+acct_rc ac_api_store_reserve(ac_api_store *s, const acct_actor *a, const acct_scope *scope,
+                             acct_id *out)
+{
+    acct_rc rc = begin(s, 1);
+    if (rc)
+        return rc;
+    if (a->now < s->watermark)
+        return ad_leave(s, ACCT_CONFLICT);
+    ad_receipt *slot = NULL;
+    for (size_t i = 0; i < AD_SLOTS; ++i) {
+        ad_receipt *r = &s->slots[i];
+        int stale = expired(r, a);
+        if (r->number && r->scope.request == scope->request && owned(r, a)) {
+            if (stale)
+                return ad_leave(s, ACCT_UNKNOWN);
+            if (r->scope.mask != scope->mask || r->scope.until != scope->until)
+                return ad_leave(s, ACCT_CONFLICT);
+            *out = label(s, r);
+            return ad_leave(s, ACCT_OK);
+        }
+        if (!slot && (!r->number || (stale && !r->outstanding)))
+            slot = r;
+    }
+    if (!slot || s->serial == INT64_MAX)
+        return ad_leave(s, ACCT_LIMIT);
+    *slot = (ad_receipt){.number = ++s->serial,
+                         .grant = a->grant,
+                         .session = a->session,
+                         .service = a->service,
+                         .allowed = a->allowed,
+                         .scope = *scope,
+                         .epoch = s->active.ids.version.epoch,
+                         .keep_until = deadline(s, scope->until),
+                         .phase = ACCT_RESERVED};
+    s->watermark = a->now;
+    rc = ad_save(s);
+    if (!rc)
+        *out = label(s, slot);
+    return ad_leave(s, rc);
+}
+
+acct_rc ac_api_store_lookup(ac_api_store *s, const acct_actor *a, const acct_id *id,
+                            acct_result *out, acct_scope *reserved)
+{
+    acct_rc rc = begin(s, 0);
+    if (rc)
+        return rc;
+    ad_receipt *r = NULL;
+    rc = bound(s, a, id, &r);
+    if (!rc) {
+        acct_phase phase = r->phase;
+        if (phase == ACCT_RESERVED && (a->now >= r->scope.until || s->watermark >= r->scope.until))
+            phase = ACCT_OLD;
+        if (phase == ACCT_RESERVED && reserved)
+            *reserved = r->scope;
+        *out = (acct_result){*id, r->epoch, phase};
+    }
+    return ad_leave(s, rc);
+}
+
+static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, uint64_t expected,
+                      const ac_image *candidate, unsigned tables, size_t changes, acct_result *out,
+                      const ac_api_home *home)
+{
+    acct_rc rc = begin(s, 1);
+    if (rc)
+        return rc;
+    ad_receipt *r = NULL;
+    rc = bound(s, a, id, &r);
+    if (rc)
+        return ad_leave(s, rc);
+    if (r->phase != ACCT_RESERVED) {
+        *out = (acct_result){*id, r->epoch, r->phase};
+        return ad_leave(s, ACCT_OK);
+    }
+    uint64_t epoch = s->active.ids.version.epoch;
+    if (a->now < s->watermark)
+        return ad_leave(s, ACCT_CONFLICT);
+    if (candidate && (!ad_builtin_only(s) || expected != epoch || r->epoch != epoch))
+        return ad_leave(s, ACCT_CONFLICT);
+    s->watermark = a->now;
+    r->keep_until = deadline(s, a->now);
+    if (r->keep_until < r->scope.until)
+        r->keep_until = r->scope.until;
+    if (!candidate || !tables || a->now >= r->scope.until) {
+        r->phase = ACCT_OLD;
+        rc = ad_save(s);
+        if (!rc)
+            *out = (acct_result){*id, r->epoch, ACCT_OLD};
+    } else {
+        ac_domain key = candidate->ids.version.domain;
+        if (candidate->gshadow != s->gshadow || candidate->split || key.id != s->key.id ||
+            key.root != s->key.root || key.ns != s->key.ns ||
+            candidate->ids.version.epoch <= epoch || !changes || changes > AC_API_BATCH ||
+            tables > 31 ||
+            ac_api_validate(candidate, candidate->ids.version.epoch, NULL, NULL) != ACCT_OK)
+            return ad_leave(s, ACCT_FORMAT);
+        r->phase = ACCT_NEW;
+        r->epoch = candidate->ids.version.epoch;
+        r->outstanding = s->recipients == 64 ? UINT64_MAX : (UINT64_C(1) << s->recipients) - 1;
+        r->changes = changes;
+        r->tables = tables;
+        uint64_t next = r->epoch;
+        if (!!(r->scope.mask & AC_API_HOME) != !!(home && home->account))
+            return ad_leave(s, ACCT_DENIED);
+        rc = ad_publish(s, candidate, r->number, home);
+        if (!rc)
+            *out = (acct_result){*id, next, ACCT_NEW};
+    }
+    return ad_leave(s, rc);
+}
+
+acct_rc ac_api_store_cancel(ac_api_store *s, const acct_actor *a, const acct_id *id,
+                            acct_result *out)
+{
+    return settle(s, a, id, 0, NULL, 0, 0, out, NULL);
+}
+
+acct_rc ac_api_store_commit(ac_api_store *s, const acct_actor *a, const acct_id *id,
+                            uint64_t expected, const ac_image *candidate, unsigned tables,
+                            size_t changes, acct_result *out, const ac_api_home *home)
+{
+    return settle(s, a, id, expected, candidate, tables, changes, out, home);
+}
+
+acct_rc ac_api_store_recover(ac_api_store *s, const acct_actor *a, acct_result *out)
+{
+    (void)a;
+    acct_rc rc = begin(s, 1);
+    if (rc)
+        return rc;
+    out->epoch = s->active.ids.version.epoch;
+    out->phase = ACCT_PHASE_NONE; /* Stable storage alone proves no individual request. */
+    return ad_leave(s, ACCT_OK);
+}
+
+acct_rc ac_api_store_notify_next(ac_api_store *s, const acct_actor *a, acct_event *out)
+{
+    if (!a->recipient || a->recipient > s->recipients)
+        return ACCT_DENIED;
+    acct_rc rc = begin(s, 0);
+    if (rc)
+        return rc;
+    uint64_t bit = UINT64_C(1) << (a->recipient - 1);
+    const ad_receipt *first = NULL;
+    for (size_t i = 0; i < AD_SLOTS; ++i) {
+        const ad_receipt *r = &s->slots[i];
+        if ((r->outstanding & bit) && (!first || r->epoch < first->epoch))
+            first = r;
+    }
+    if (!first)
+        return ad_leave(s, ACCT_NOT_FOUND);
+    out->id = (acct_event_id){label(s, first), first->epoch, a->recipient};
+    out->changed_tables = (unsigned)first->tables;
+    out->changes = (size_t)first->changes;
+    return ad_leave(s, ACCT_OK);
+}
+
+acct_rc ac_api_store_notify_ack(ac_api_store *s, const acct_actor *a, const acct_event_id *id)
+{
+    if (!a->recipient || a->recipient > s->recipients || a->recipient != id->recipient)
+        return ACCT_DENIED;
+    acct_rc rc = begin(s, 1);
+    if (rc)
+        return rc;
+    ad_receipt *r = find(s, &id->id);
+    if (!r || r->phase != ACCT_NEW || id->epoch != r->epoch)
+        return ad_leave(s, ACCT_NOT_FOUND);
+    uint64_t bit = UINT64_C(1) << (a->recipient - 1);
+    if (r->outstanding & bit) {
+        if (a->now < s->watermark)
+            return ad_leave(s, ACCT_CONFLICT);
+        s->watermark = a->now;
+        r->outstanding &= ~bit;
+        rc = ad_save(s);
+    }
+    return ad_leave(s, rc);
+}

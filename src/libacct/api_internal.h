@@ -1,0 +1,117 @@
+#ifndef WARD_ACCT_API_INTERNAL_H
+#define WARD_ACCT_API_INTERNAL_H
+
+/* Trusted execution boundary, never the public or installed account ABI. */
+#include <ward/acct.h>
+#include "image.h"
+#include "failure.h"
+
+enum { AC_API_BATCH = 16 };
+#define AC_API_BIT(kind) (UINT64_C(1) << (kind))
+#define AC_API_IMPORT AC_API_BIT(AC_EDIT_BOUND)
+typedef enum {
+    AC_API_SORT_USERS = AC_EDIT_BOUND + 1,
+    AC_API_SORT_GROUPS,
+    AC_API_USER_LOCK,
+    AC_API_USER_UNLOCK,
+    AC_API_GROUP_CLEAR,
+    AC_API_GROUP_RESTRICT,
+    AC_API_ADMIN_END
+} ac_api_action;
+#define AC_API_ALL ((AC_API_BIT(AC_API_ADMIN_END) - UINT64_C(2)) & ~AC_API_IMPORT)
+#define AC_API_HOME AC_API_BIT(AC_API_ADMIN_END)
+#define AC_API_COMMANDS (AC_API_ALL | AC_API_HOME)
+static inline int ac_api_allowed_valid(uint64_t mask)
+{
+    if (mask & ~(AC_API_COMMANDS | AC_API_IMPORT))
+        return 0;
+    return !(mask & AC_API_HOME) ||
+           ((mask & AC_API_BIT(AC_USER_CREATE)) && !(mask & AC_API_IMPORT));
+}
+static inline int ac_api_scope_valid(uint64_t mask)
+{
+    return mask == AC_API_IMPORT || (mask && !(mask & AC_API_IMPORT) && ac_api_allowed_valid(mask));
+}
+acct_rc ac_api_admin_plan(const acct_view *v, ac_api_action action, ac_span name, acct_plan **out);
+
+typedef enum {
+    ACCT_INSPECT = 1,
+    ACCT_ADMIN,
+    ACCT_DELIVER,
+    ACCT_MAINTAIN,
+    ACCT_MIGRATE,
+    ACCT_FAIL_ADMIN,
+    ACCT_FINALIZE,
+    ACCT_VERIFY_ONLY
+} acct_role;
+struct acct_actor {
+    uint64_t grant, session, service, now, expires, allowed, recipient;
+    acct_role role;
+};
+/* The monitor context must remain alive and non-reentrant until close.
+ * fd is borrowed at open only. The store keeps its own pinned reference.
+ * The monitor replaces grant on principal, rights or credential change.
+ * now is a conservative nondecreasing age bound. Deadlines are exclusive. */
+typedef struct ac_api_profile ac_api_profile;
+struct acct_config {
+    int fd, gshadow;
+    void *context;
+    acct_rc (*current)(void *context, acct_actor *out);
+    uint64_t retention, recipients; /* count, 1 through 64 */
+    unsigned supported_schemes;     /* 1u << AC_SCHEME_*, migration only */
+    ac_fail_policy failure_policy;
+    acct_rc (*clock)(void *context, ac_fail_time *out);
+    acct_rc (*compare)(void *context, ac_scheme scheme, ac_span encoded, acct_secret_span input,
+                       acct_verdict *out);
+    /* Pinned migration authority, includes an audit of unavailable plaintext
+     * checks. No implicit exceptions or client-controlled policy flags. */
+    acct_rc (*approve_seed)(void *context, const acct_id *operation, const ac_id_snapshot *target,
+                            ac_scheme scheme, uint32_t rounds);
+    acct_rc (*profile)(void *context, const ac_id_snapshot *target, ac_api_profile *out);
+};
+struct acct_scope {
+    uint64_t request, until, mask;
+};
+struct acct_query {
+    acct_id id;      /* all zero for a read-only snapshot */
+    ac_span subject; /* required only for ACCT_VERIFY_ONLY */
+};
+struct acct_intent {
+    acct_id id;
+    uint64_t epoch;
+    const ac_change *changes;
+    size_t count;
+};
+
+struct acct_failure {
+    acct_id id;
+    ac_fail_ticket ticket;
+    ac_fail_outcome outcome;
+};
+
+acct_rc ac_api_fail_query(acct_domain *d, const acct_actor *a, ac_span name, ac_fail_view *out);
+acct_rc ac_api_fail_reserve(acct_domain *d, const acct_actor *a, ac_span name, uint64_t request,
+                            uint64_t until, acct_failure *event);
+acct_rc ac_api_fail_checkpoint(acct_domain *d, const acct_actor *a, ac_span name);
+
+/* Executor projection. Names, dates and indexes expire with the view. */
+acct_rc ac_api_read_index(const acct_view *v, ac_scratch *out);
+acct_rc ac_api_age(const acct_view *v, ac_span name, ac_span fields[6]);
+int ac_api_plan_unchanged(const acct_plan *p);
+acct_rc ac_api_validate(const ac_image *image, uint64_t epoch, acct_summary *summary,
+                        acct_issues *issues);
+
+/* One-based, local positions only. This optional projection is confined to
+ * the trusted migration executor and never printed by the command client.
+ * A separate immutable candidate must already carry the complete trusted
+ * owner map and one history row per owner (including explicit empty rows).
+ * NULL selects the active view. Capacity counts both sets of locations. */
+typedef struct {
+    size_t shadow[AC_ROWS], history[AC_ROWS];
+    size_t shadow_count, history_count;
+} ac_api_locations;
+acct_rc ac_api_preflight(acct_domain *d, const acct_actor *a, const acct_view *v,
+                         const ac_image *candidate, size_t capacity, acct_inventory *out,
+                         ac_api_locations *where);
+
+#endif

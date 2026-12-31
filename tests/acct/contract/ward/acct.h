@@ -1,3 +1,6 @@
+#if defined(WARD_ACCT_H)
+#error "Never mix the isolated library and the compile-only contract"
+#endif
 #if defined(WARD_ACCT_DOMAIN_H)
 #error "Private domain fixtures and the candidate interface are distinct"
 #endif

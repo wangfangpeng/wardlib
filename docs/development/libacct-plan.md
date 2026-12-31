@@ -4,6 +4,8 @@
 
 [宿主进展与复现](reviews/acct-host.md)以 [PRE-02](reviews/acct-pre02.md) 为起点，使用下表的批次编号定位预研成果。设备准入和验收状态只依据[入口证据](templates/libacct-entry.csv)。
 
+2027-01-01　[隔离库与命令交付](reviews/acct-workspace.md)按[139 项命令观测](reviews/acct-workspace-coverage.md)记录当前可执行范围。旧模型与候选实现分别构建和测试。
+
 2026-12-31　[产品化差距专项评审](reviews/acct-product-gap.md)基于 `86adbe9` 核对宿主代码、平台依赖与产品范围。[后续开发任务清单](libacct-product-backlog.md)列出 PRE-03～06、并行补证及正式准入后的分批验收。[R1 已选 A](../architecture_decisions.md)，首发采用 `CLI_PROFILE=standard`，按 AC-09/10 交付阶段二全部 P0、P1 工具并独立复验 core。
 
 2026-12-31　[并行补证汇总](libacct-product-backlog.md#2-与研发并行的补证工作)对应 PRE-06 基线。E01～05 已完成当前可做的 HOST 复核，尚需产品输入、责任团队及实板证据。[E01 的 19 项输入](templates/acct-e01-input.csv)沿用 R2～R4 的编号，[E06 首轮复核](reviews/acct-e06.md)已整理 11 项准入依据和 [30 条差异](templates/acct-e06-compat.csv)，尚未放行。

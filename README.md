@@ -14,6 +14,8 @@
 
 ## 开发与验证
 
+**2027-01-01　[libacct 隔离候选与运行方法](docs/development/reviews/acct-workspace.md) · [139 项命令观测](docs/development/reviews/acct-workspace-coverage.md)**　已提供静态和共享库、20 个对外符号、core 9 个与 standard 12 个命令入口，另附初始化、预检、状态、恢复、回执和通知工具。仅在私有目录操作合成数据，预览默认关闭。支持范围见逐项观测，正式准入及设备验收仍待核。
+
 **2026-12-28　[libacct 事务恢复与家目录联动](docs/development/reviews/acct-integration.md) · [shadow 4.14.3 的 52 项逐项对照](docs/development/reviews/acct-command-scope.md#52-项逐项对照)**　[账号层源码](src/libacct/)与[回归用例](tests/acct/)限隔离 HOST。新增 32 项受限功能，10 项按策略拒绝，10 项按构建配置裁剪。真实 CLI、提供方、目标板和产品签署仍待完成。
 
 **2026-12-27　[libacct 宿主验证](docs/development/reviews/acct-host.md) · [分批交付](docs/development/reviews/acct-evidence.md) · [AC-00 产品输入](docs/development/templates/libacct-input.md)**　01～03 已选 A。宿主模型默认关闭，设备验证和团队会签继续按[准入登记表](docs/development/templates/libacct-entry.csv)跟踪。
@@ -30,6 +32,7 @@
 
 | 宿主预览开关 | 实现与验证 |
 | --- | --- |
+| `-DWARD_ACCT_PREVIEW=ON` | [libacct 候选库、命令和进程级检查](docs/development/reviews/acct-workspace.md)。使用独立 HOST 构建目录，配合 `-DCLI_PROFILE=standard` 和 `-DENABLE_GSHADOW=ON` 复现标准组合 |
 | `-DWARD_ACCT_MODEL=ON` | [libacct 宿主开发与验证](./docs/development/reviews/acct-host.md) · [PRE-02](./docs/development/reviews/acct-pre02.md)。独立开关，叠加 DEV-02 验证本地存储，叠加 DEV-06 联测原生检查及批次，限定 HOST |
 | `-DWARD_DEV03_PREVIEW=ON` | [DEV-03 原生策略与快照](./docs/development/reviews/dev-03.md) |
 | `-DWARD_DEV04_PREVIEW=ON` | [DEV-04 字符与基础规则](./docs/development/reviews/dev-04.md) |

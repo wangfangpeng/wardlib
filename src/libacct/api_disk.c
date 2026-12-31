@@ -1,0 +1,482 @@
+#include "api_disk.h"
+#include "ward_io.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* Only names from this closed inventory are used by the storage engine.
+ * The private directory itself is the lock object. Every operation reopens
+ * it at attach, so the caller's descriptor is never the lock owner. */
+static const char *const names[AD_FILES] = {"passwd",  "shadow",   "group",
+                                            "gshadow", "passwd-",  "shadow-",
+                                            "group-",  "gshadow-", ".acct.state"};
+static const char *const staged[AD_FILES] = {".acct.n0", ".acct.n1", ".acct.n2",
+                                             ".acct.n3", ".acct.n4", ".acct.n5",
+                                             ".acct.n6", ".acct.n7", ".acct.n8"};
+static const char anchor[] = ".acct.root";
+static const char decision[] = ".acct.decision";
+static const char prepared[] = ".acct.prepared";
+enum {
+    META = AD_FILES - 1,
+    MARKER_SIZE = 48,
+    HOME_OFFSET = (5 + 2 * AD_FILES) * 8,
+    DECISION_SIZE = HOME_OFFSET + AD_HOME_BYTES + 8
+};
+_Static_assert(AC_TABLES == 4, "review projection layout");
+
+#ifdef ACCT_DISK_TEST
+/* Linked only into a separate test executable. Never enabled in libacct. */
+extern void ac_disk_interrupt(unsigned step);
+#define INTERRUPT(n) ac_disk_interrupt(n)
+#else
+#define INTERRUPT(n) ((void)0)
+#endif
+
+static mode_t mode_for(size_t i)
+{
+    return (i == AC_PASSWD || i == AC_GROUP || i == AC_TABLES + AC_PASSWD ||
+            i == AC_TABLES + AC_GROUP)
+               ? 0644
+               : 0600;
+}
+
+static int used(const ac_api_store *s, size_t i)
+{
+    return i == META || i % AC_TABLES != AC_GSHADOW || s->gshadow;
+}
+
+static int directory(int fd, struct stat *st)
+{
+    return !fstat(fd, st) && S_ISDIR(st->st_mode) && st->st_uid == geteuid() &&
+           (st->st_mode & 07777) == 0700 && st->st_nlink && getuid() == geteuid() &&
+           getgid() == getegid();
+}
+
+static int sync_fd(int fd)
+{
+    int rc;
+    do {
+        rc = fsync(fd);
+    } while (rc && errno == EINTR);
+    return rc == 0;
+}
+
+static int lock_dir(int fd, int write)
+{
+    int rc;
+    do {
+        rc = flock(fd, (write ? LOCK_EX : LOCK_SH) | LOCK_NB);
+    } while (rc && errno == EINTR);
+    return rc;
+}
+
+/* 1 = expected single regular file, 0 = absent, -1 = wrong object or I/O. */
+static int inspect(int dir, const char *name, mode_t mode, struct stat *st)
+{
+    if (fstatat(dir, name, st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT ? 0 : -1;
+    return S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_uid == geteuid() &&
+                   (st->st_mode & 07777) == mode && st->st_size >= 0
+               ? 1
+               : -1;
+}
+
+static int same_file(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
+           a->st_mode == b->st_mode && a->st_nlink == b->st_nlink && a->st_uid == b->st_uid;
+}
+
+static int read_file(int dir, const char *name, mode_t mode, void *bytes, size_t cap, size_t *n)
+{
+    struct stat a, b;
+    *n = 0;
+    int found = inspect(dir, name, mode, &a);
+    if (found != 1)
+        return found;
+    if ((uintmax_t)a.st_size > cap)
+        return -1;
+    int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int ok = fstat(fd, &b) == 0 && same_file(&a, &b);
+    while (ok && *n < (size_t)a.st_size) {
+        ssize_t k = read(fd, (unsigned char *)bytes + *n, (size_t)a.st_size - *n);
+        if (k < 0 && errno == EINTR)
+            continue;
+        if (k <= 0)
+            ok = 0;
+        else
+            *n += (size_t)k;
+    }
+    if (close(fd))
+        ok = 0;
+    return ok && inspect(dir, name, mode, &b) == 1 && same_file(&a, &b) ? 1 : -1;
+}
+
+static int create_file(int dir, const char *name, mode_t mode, const void *bytes, size_t length)
+{
+    int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return 0;
+    const unsigned char *p = bytes;
+    while (length) {
+        ssize_t k = write(fd, p, length);
+        if (k < 0 && errno == EINTR)
+            continue;
+        if (k <= 0)
+            break;
+        p += (size_t)k;
+        length -= (size_t)k;
+    }
+    struct stat a, b;
+    int ok = !length && !fchmod(fd, mode) && sync_fd(fd) && !fstat(fd, &a);
+    if (close(fd))
+        ok = 0;
+    return ok && inspect(dir, name, mode, &b) == 1 && same_file(&a, &b);
+}
+
+static int empty(int dir)
+{
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    DIR *d = fdopendir(fd);
+    if (!d) {
+        close(fd);
+        return 0;
+    }
+    errno = 0;
+    struct dirent *entry;
+    while ((entry = readdir(d)))
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+            break;
+    int ok = !entry && !errno;
+    return closedir(d) == 0 && ok;
+}
+
+static int marker(ac_api_store *s, int init)
+{
+    struct stat st;
+    if (!directory(s->dir, &st))
+        return 0;
+    unsigned char data[MARKER_SIZE];
+    const uint64_t magic = UINT64_C(0x31564c4452415750);
+    if (init) {
+        uint64_t id = 0;
+        if (!empty(s->dir) || ward_rand_bytes(&id, sizeof(id)) || !id)
+            return 0;
+        ad_pack(data, magic);
+        ad_pack(data + 8, (uint64_t)st.st_dev);
+        ad_pack(data + 16, (uint64_t)st.st_ino);
+        ad_pack(data + 24, id);
+        ad_pack(data + 32, (uint64_t)s->gshadow);
+        ad_pack(data + 40, ad_checksum(data, 40));
+        if (!create_file(s->dir, anchor, 0600, data, sizeof(data)) || !sync_fd(s->dir))
+            return 0;
+    }
+    size_t n;
+    if (read_file(s->dir, anchor, 0600, data, sizeof(data), &n) != 1 || n != sizeof(data) ||
+        ad_unpack(data) != magic || ad_unpack(data + 8) != (uint64_t)st.st_dev ||
+        ad_unpack(data + 16) != (uint64_t)st.st_ino || !ad_unpack(data + 24) ||
+        ad_unpack(data + 32) > 1 || ad_unpack(data + 40) != ad_checksum(data, 40))
+        return 0;
+    if (s->gshadow >= 0 && (uint64_t)s->gshadow != ad_unpack(data + 32))
+        return 0;
+    if (s->key.id && s->key.id != ad_unpack(data + 24))
+        return 0;
+    s->gshadow = (int)ad_unpack(data + 32);
+    s->key =
+        (ac_domain){ad_unpack(data + 16), ad_unpack(data + 8) | UINT64_C(1), ad_unpack(data + 24)};
+    return 1;
+}
+
+acct_rc ad_attach(int fd, int initialize, int gshadow, ac_api_store **out)
+{
+    *out = NULL;
+    if (fd < 0 || gshadow < (initialize ? 0 : -1) || gshadow > 1)
+        return ACCT_INVALID;
+    ac_api_store *s = calloc(1, sizeof(*s));
+    if (!s)
+        return ACCT_LIMIT;
+    s->dir = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    s->gshadow = gshadow;
+    acct_rc rc = ACCT_DENIED;
+    if (s->dir >= 0 && !lock_dir(s->dir, initialize)) {
+        if (marker(s, initialize)) {
+            *out = s;
+            return ACCT_OK;
+        }
+    } else if (s->dir >= 0)
+        rc = errno == EWOULDBLOCK ? ACCT_BUSY : ACCT_IO;
+    ac_api_store_close(&s);
+    return rc;
+}
+
+acct_rc ad_leave(ac_api_store *s, acct_rc rc)
+{
+    (void)ward_memzero(s->wire, sizeof(s->wire));
+    ac_image_clear(&s->active);
+    (void)ward_memzero(s->slots, sizeof(s->slots));
+    (void)ward_memzero(&s->failures, sizeof(s->failures));
+    if (flock(s->dir, LOCK_UN))
+        return ACCT_UNKNOWN;
+    return rc;
+}
+
+acct_rc ad_enter(ac_api_store *s, int write)
+{
+    if (lock_dir(s->dir, write))
+        return errno == EWOULDBLOCK ? ACCT_BUSY : ACCT_IO;
+    if (!marker(s, 0))
+        return ad_leave(s, ACCT_DENIED);
+    return ACCT_OK;
+}
+
+static int digest(ac_api_store *s, const char *name, mode_t mode, uint64_t *value)
+{
+    size_t n;
+    int rc = read_file(s->dir, name, mode, s->wire, AD_WIRE, &n);
+    if (rc == 1)
+        *value = ad_checksum(s->wire, n);
+    return rc;
+}
+
+static int stable(ac_api_store *s)
+{
+    ac_image_clear(&s->active);
+    for (size_t i = 0; i < AC_TABLES; ++i) {
+        ac_table *t = &s->active.tables[i];
+        int rc = read_file(s->dir, names[i], mode_for(i), t->bytes, sizeof(t->bytes), &t->length);
+        if (rc != used(s, i))
+            return 0;
+        uint64_t value = 0;
+        size_t b = i + AC_TABLES;
+        if (digest(s, names[b], mode_for(b), &value) != rc)
+            return 0;
+        if (rc && value != ad_checksum(t->bytes, t->length))
+            return 0;
+        s->before[i] = s->before[b] = value;
+    }
+    size_t n;
+    if (read_file(s->dir, names[META], 0600, s->wire, AD_WIRE, &n) != 1 || !ad_decode(s, n))
+        return 0;
+    s->before[META] = ad_checksum(s->wire, n);
+    return 1;
+}
+
+static int discard(int dir, const char *name, mode_t mode)
+{
+    struct stat info;
+    int rc = inspect(dir, name, mode, &info);
+    if (rc < 0 && mode != 0600)
+        rc = inspect(dir, name, 0600, &info);
+    return rc == 0 || (rc == 1 && !unlinkat(dir, name, 0));
+}
+
+static int clear_stages(const ac_api_store *s)
+{
+    int dir = s->dir;
+    unsigned char d[DECISION_SIZE];
+    size_t n = 0;
+    int valid = read_file(dir, prepared, 0600, d, sizeof(d), &n) == 1 && n == sizeof(d) &&
+                ad_unpack(d) == UINT64_C(0x31584e54434341) && ad_unpack(d + 8) == s->key.id &&
+                ad_unpack(d + 24) == s->active.ids.version.epoch &&
+                ad_unpack(d + sizeof(d) - 8) == ad_checksum(d, sizeof(d) - 8);
+    if (!ad_home_discard(dir, valid ? d + HOME_OFFSET : NULL) || !discard(dir, prepared, 0600))
+        return 0;
+    for (size_t i = 0; i < AD_FILES; ++i)
+        if (!discard(dir, staged[i], mode_for(i)))
+            return 0;
+    return 1;
+}
+
+/* A published decision binds every old and new file. Validate the entire
+ * write set before the first rename. An interrupted replay is itself replayable.
+ * No allocation on disk takes place after the decision. */
+static int finish(ac_api_store *s, const unsigned char *d)
+{
+    if (ad_unpack(d) != UINT64_C(0x31584e54434341) || ad_unpack(d + 8) != s->key.id ||
+        !ad_unpack(d + 16) || ad_unpack(d + 24) >= ad_unpack(d + 32) ||
+        ad_unpack(d + DECISION_SIZE - 8) != ad_checksum(d, DECISION_SIZE - 8))
+        return 0;
+    if (!ad_home_confirm(s->dir, d + HOME_OFFSET, 0))
+        return 0;
+    int replace[AD_FILES] = {0};
+    for (size_t i = 0; i < AD_FILES; ++i) {
+        uint64_t old = ad_unpack(d + 40 + i * 16), next = ad_unpack(d + 48 + i * 16);
+        uint64_t live = 0, pending = 0;
+        int a = digest(s, names[i], mode_for(i), &live);
+        int b = digest(s, staged[i], mode_for(i), &pending);
+        if (!used(s, i)) {
+            if (a || b || old || next)
+                return 0;
+            continue;
+        }
+        if (a != 1 || (live != old && live != next) || (b != 1 && !(b == 0 && live == next)) ||
+            (b == 1 && pending != next))
+            return 0;
+        replace[i] = b;
+    }
+    for (size_t i = 0; i < AD_FILES; ++i) {
+        if (replace[i] && (renameat(s->dir, staged[i], s->dir, names[i]) || !sync_fd(s->dir)))
+            return 0;
+        INTERRUPT(10u + (unsigned)i);
+    }
+    if (!stable(s) || s->active.ids.version.epoch != ad_unpack(d + 32))
+        return 0;
+    int found = 0;
+    for (size_t i = 0; i < AD_SLOTS; ++i) {
+        ad_receipt *r = &s->slots[i];
+        if (r->number == ad_unpack(d + 16) && r->phase == ACCT_NEW &&
+            r->epoch == s->active.ids.version.epoch &&
+            ad_home_binding(d + HOME_OFFSET, &s->active, &r->scope))
+            found = 1;
+    }
+    INTERRUPT(19u);
+    if (!found || !ad_home_confirm(s->dir, d + HOME_OFFSET, 1))
+        return 0;
+    INTERRUPT(20u);
+    return found && !unlinkat(s->dir, decision, 0) && sync_fd(s->dir);
+}
+
+acct_rc ad_load(ac_api_store *s, int recover)
+{
+    unsigned char d[DECISION_SIZE];
+    size_t n;
+    int found = read_file(s->dir, decision, 0600, d, sizeof(d), &n);
+    if (found < 0)
+        return ACCT_RECOVERY;
+    if (found)
+        return recover && n == sizeof(d) && sync_fd(s->dir) && finish(s, d) ? ACCT_OK
+                                                                            : ACCT_RECOVERY;
+    if (!stable(s))
+        return ACCT_RECOVERY;
+    if (recover && !clear_stages(s))
+        return ACCT_RECOVERY;
+    return ACCT_OK;
+}
+
+acct_rc ad_bootstrap(ac_api_store *s)
+{
+    static const ac_span seed[AC_TABLES] = {
+        {"root:x:0:0::/:/bin/sh\n", sizeof("root:x:0:0::/:/bin/sh\n") - 1},
+        {"root:!:::::::\n", sizeof("root:!:::::::\n") - 1},
+        {"root:x:0:\n", sizeof("root:x:0:\n") - 1},
+        {"root:!::\n", sizeof("root:!::\n") - 1},
+    };
+    ac_span files[AC_TABLES];
+    memcpy(files, seed, sizeof(files));
+    if (!s->gshadow)
+        files[AC_GSHADOW] = (ac_span){0};
+    ac_scratch scratch;
+    if (ac_image_import(&s->active, s->key, files, s->gshadow, 0, &scratch) != AC_ID_OK)
+        return ACCT_FORMAT;
+    for (size_t i = 0; i < META; ++i) {
+        ac_span f = files[i % AC_TABLES];
+        if (used(s, i) && !create_file(s->dir, names[i], mode_for(i), f.data, f.size))
+            return ACCT_IO;
+    }
+    size_t n = ad_encode(s, &s->active);
+    return n && create_file(s->dir, names[META], 0600, s->wire, n) && sync_fd(s->dir) && stable(s)
+               ? ACCT_OK
+               : ACCT_IO;
+}
+
+/* Reservation, cancellation and acknowledgment change one file only. */
+acct_rc ad_save(ac_api_store *s)
+{
+    size_t n = ad_encode(s, &s->active);
+    if (!n || !create_file(s->dir, staged[META], 0600, s->wire, n))
+        return ACCT_IO;
+    uint64_t old;
+    if (digest(s, names[META], 0600, &old) != 1 || old != s->before[META])
+        return ACCT_RECOVERY;
+    INTERRUPT(40u);
+    if (renameat(s->dir, staged[META], s->dir, names[META]))
+        return ACCT_IO;
+    INTERRUPT(41u);
+    if (!sync_fd(s->dir))
+        return ACCT_UNKNOWN;
+    INTERRUPT(42u);
+    return ACCT_OK;
+}
+
+/* Business edits currently use immutable built-ins. Revalidate the absence
+ * of both optional configuration sources under the publication lock. A
+ * concurrent configuration writer must take this same directory lock. */
+int ad_builtin_only(const ac_api_store *s)
+{
+    struct stat st;
+    if (!fstatat(s->dir, "login.defs", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+        return 0;
+    int dir = openat(s->dir, "default", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir < 0)
+        return errno == ENOENT;
+    int absent =
+        directory(dir, &st) && fstatat(dir, "useradd", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
+    return close(dir) == 0 && absent;
+}
+
+acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
+                   const ac_api_home *home)
+{
+    unsigned char d[DECISION_SIZE] = {0};
+    ad_pack(d, UINT64_C(0x31584e54434341));
+    ad_pack(d + 8, s->key.id);
+    ad_pack(d + 16, number);
+    ad_pack(d + 24, s->active.ids.version.epoch);
+    ad_pack(d + 32, candidate->ids.version.epoch);
+    if (ad_unpack(d + 24) >= ad_unpack(d + 32))
+        return ACCT_CONFLICT;
+    for (size_t i = 0; i < AD_FILES; ++i) {
+        if (!used(s, i))
+            continue;
+        const void *bytes;
+        size_t len;
+        if (i == META) {
+            len = ad_encode(s, candidate);
+            bytes = s->wire;
+            if (!len)
+                return ACCT_LIMIT;
+        } else {
+            ac_span file = ac_image_table(candidate, (ac_kind)(i % AC_TABLES));
+            bytes = file.data;
+            len = file.size;
+        }
+        ad_pack(d + 40 + 16 * i, s->before[i]);
+        ad_pack(d + 48 + 16 * i, ad_checksum(bytes, len));
+        if (!create_file(s->dir, staged[i], mode_for(i), bytes, len))
+            return ACCT_IO;
+    }
+    if (!ad_home_prepare(s->dir, home, d + HOME_OFFSET))
+        return ACCT_CONFLICT;
+    ad_pack(d + sizeof(d) - 8, ad_checksum(d, sizeof(d) - 8));
+    if (!create_file(s->dir, prepared, 0600, d, sizeof(d)) || !sync_fd(s->dir))
+        return ACCT_IO;
+    for (size_t i = 0; i < AD_FILES; ++i) {
+        if (!used(s, i))
+            continue;
+        uint64_t value;
+        if (digest(s, names[i], mode_for(i), &value) != 1 || value != s->before[i] ||
+            digest(s, staged[i], mode_for(i), &value) != 1 || value != ad_unpack(d + 48 + 16 * i))
+            return ACCT_RECOVERY;
+    }
+    if (!ad_builtin_only(s) || !ad_home_prepared(s->dir, d + HOME_OFFSET))
+        return ACCT_CONFLICT;
+    INTERRUPT(1u);
+    if (renameat(s->dir, prepared, s->dir, decision))
+        return ACCT_IO;
+    INTERRUPT(3u);
+    if (!sync_fd(s->dir))
+        return ACCT_UNKNOWN;
+    INTERRUPT(2u);
+    return finish(s, d) ? ACCT_OK : ACCT_UNKNOWN;
+}

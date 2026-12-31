@@ -1,6 +1,6 @@
 # libacct 产品化开发任务清单
 
-2026-12-31　·　[专项评审](reviews/acct-product-gap.md)　·　[批次与移交计划](libacct-plan.md)　·　[准入状态](templates/libacct-entry.csv)
+2027-01-01　·　[本轮实现及待验范围](reviews/acct-workspace.md)　·　[专项评审](reviews/acct-product-gap.md)　·　[批次与移交计划](libacct-plan.md)　·　[准入状态](templates/libacct-entry.csv)
 
 **[R1 已选 A](../architecture_decisions.md)。** 首发 `CLI_PROFILE=standard`，阶段二全部 P0、P1 命令纳入开发，core 单独验证。PRE-03～06 已完成宿主验证并推送至 [4fdd688](https://github.com/wangfangpeng/wardlib/commit/4fdd68870de2fb4e0994124f060ab107daa007d2)。E01～05 [HOST 补证已推送](https://github.com/wangfangpeng/wardlib/commit/8b7d89d0b1c54cc0e2b980e0596b217d2b5a32b2)，产品与设备证据待补。清单含 4 项宿主预研、6 项补证和准入核查、26 项正式开发与验收任务。准入后先在自研 OS 上验证一次可恢复的组变更，再扩展到全部操作与命令。批次编号与 SRS 优先级分别管理。PRE-01/02 及前轮两级 HOST 成果按[既有证据](reviews/acct-evidence.md)保留。
 
@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | PRE-03～06 | HOST 验证完成，见下表 | 结合实测输入复核 19 项接口映射、容量预算、差分台账和恢复场景表 |
 | E01～E06 | E01～05 已交 HOST 记录，E06 未放行 | 产品输入、签署版本与证据、缺项和责任人。E06 核实放行条件 |
-| AC-00～07 | 隔离开发先行，正式准入待核 | 独立库、只读视图、合成建组与重开。另核目标库、标准文件、运行期与开机恢复及业务写回 |
-| AC-08～10 | 先行验证已具备库支持的隔离命令 | 核 standard、core 与 gshadow 的组合，逐项补交本人辅助程序、核心及运维工具的独立进程测试 |
+| AC-00～07 | 隔离开发先行，正式准入待核 | 候选静动态库、私有目录事务、恢复、审批回调、计数和生命周期已接通。待补设备锁、实际提供方、配置变更与签署 |
+| AC-08～10 | 已逐项记录[隔离命令观测](reviews/acct-workspace-coverage.md) | 核 standard、core 与 gshadow 的组合，逐项补交本人辅助程序、核心及运维工具的独立进程测试 |
 | AC-11 | 待产品实现和设备证据 | 逐构建差异批准记录、实板报告、阶段二退出结论 |
 
 **协作规则**　Codex 负责范围、集成和复测。开发子 Agent 先列判据再实施，独立审核子 Agent 直接对照 [SRS](../requirements_specification.md)、[设计](../design/libacct/README.md)和原始结果复核。分歧以最小可重复用例解决，修订后复审，双方一致才进入依赖批次。每项留源码或文档、测试、版本、复现命令、失败样例与尚未验证部分。产品选择和外部签署按原责任分工办理。所有验证使用隔离环境和合成记录。

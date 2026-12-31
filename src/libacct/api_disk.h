@@ -1,0 +1,45 @@
+#ifndef WARD_ACCT_API_DISK_H
+#define WARD_ACCT_API_DISK_H
+
+#include "api_store.h"
+#include "api_failure.h"
+
+enum { AD_SLOTS = 1024, AD_WIRE = 1048576, AD_FILES = AC_TABLES * 2 + 1 };
+typedef struct {
+    uint64_t number, grant, session, service, allowed;
+    acct_scope scope;
+    uint64_t epoch, keep_until, outstanding, changes, tables;
+    acct_phase phase;
+} ad_receipt;
+
+/* Stateless between calls except for the private descriptor, domain key and
+ * frozen configuration. No borrowed caller storage or process-global handles. */
+struct ac_api_store {
+    int dir, gshadow;
+    ac_domain key;
+    uint64_t retention, recipients;
+    uint64_t serial, watermark;
+    ad_receipt slots[AD_SLOTS];
+    ac_api_fail_book failures;
+    ac_image active;
+    uint64_t before[AD_FILES];
+    unsigned char wire[AD_WIRE];
+};
+
+/* Local, versioned, bounded encoding. This preview checks accidental damage,
+ * not authenticity against a writer with access to the private workspace. */
+uint64_t ad_checksum(const void *bytes, size_t length);
+void ad_pack(unsigned char *out, uint64_t n);
+uint64_t ad_unpack(const unsigned char *in);
+size_t ad_encode(ac_api_store *s, const ac_image *image);
+int ad_decode(ac_api_store *s, size_t length);
+acct_rc ad_attach(int fd, int initialize, int gshadow, ac_api_store **out);
+acct_rc ad_bootstrap(ac_api_store *s);
+acct_rc ad_enter(ac_api_store *s, int write);
+acct_rc ad_leave(ac_api_store *s, acct_rc rc);
+acct_rc ad_load(ac_api_store *s, int recover);
+acct_rc ad_save(ac_api_store *s);
+int ad_builtin_only(const ac_api_store *s);
+acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
+                   const ac_api_home *home);
+#endif

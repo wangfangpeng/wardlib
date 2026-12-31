@@ -36,6 +36,8 @@ endforeach()
 
 add_test(NAME no_products COMMAND "${CMAKE_COMMAND}"
     "-DBUILD=${CMAKE_BINARY_DIR}" "-DROOT=${PROJECT_SOURCE_DIR}"
+    "-DPREVIEW=${WARD_ACCT_PREVIEW}" "-DSTATIC=${WARD_BUILD_STATIC}"
+    "-DSHARED=${WARD_BUILD_SHARED}" "-DSUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/inspect.cmake")
 set_tests_properties(no_products PROPERTIES RUN_SERIAL TRUE)
 
@@ -57,6 +59,11 @@ reject_config(case "Invalid CLI_PROFILE" -DCLI_PROFILE=CORE)
 reject_config(empty "Invalid CLI_PROFILE" -DCLI_PROFILE=)
 reject_config(boolean "Invalid ENABLE_IPMI_CRED" -DENABLE_IPMI_CRED=typo)
 reject_config(role "Invalid WARD_BUILD_ROLE" -DWARD_BUILD_ROLE=BOTH)
+reject_config(account-no-tests "WARD_ACCT_PREVIEW requires HOST" -DWARD_ACCT_PREVIEW=ON)
+reject_config(account-ipmi "account preview supports" -DBUILD_TESTING=ON
+              -DWARD_ACCT_PREVIEW=ON -DENABLE_IPMI_CRED=ON)
+reject_config(account-full "account preview supports" -DBUILD_TESTING=ON
+              -DWARD_ACCT_PREVIEW=ON -DCLI_PROFILE=full)
 reject_config(product "excludes product" -DWARD_BUILD_PRODUCT=ON)
 reject_config(install "excludes product" -DWARD_ENABLE_INSTALL=ON)
 reject_config(static CON-05 -DWARD_BUILD_SHARED=OFF)
