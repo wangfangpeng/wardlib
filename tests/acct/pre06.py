@@ -6,12 +6,14 @@ mount combination. Cuts divide that allocation. No row is an observed result.
 
 import argparse
 import csv
+import io
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
+import evidence
 import recovery as model
 
 HERE = Path(__file__).resolve().parent
@@ -100,12 +102,57 @@ def allocations(cases):
     return result
 
 
-def check_gates():
-    with ENTRY.open(encoding="utf-8-sig", newline="") as f:
-        entries = list(csv.DictReader(f))
+def review_dependencies(stream):
+    """Validate the register without treating a newer approval as a model result."""
+    items = evidence.register(stream, evidence.milestones(evidence.read(evidence.MANIFEST)))
+    changed = []
     for gate in ("B3.1", "B3.2", "B7.1"):
-        selected = [r for r in entries if r["条目"] == gate]
-        require(len(selected) == 1 and selected[0]["状态"] == "待签", "review gate " + gate)
+        stage, _, state, _ = items[gate]
+        require(stage == "准入" and state not in {"首版关闭", "保留两支"}, "review gate " + gate)
+        if state != "待签":
+            changed.append(gate)
+    return changed
+
+
+def check_gates():
+    # The PRE-06 allocation remains a proposal even when the register advances.
+    with ENTRY.open(encoding="utf-8-sig", newline="") as f:
+        changed = review_dependencies(f)
+    if changed:
+        print("Review current records against PRE-06 before use:", ", ".join(changed),
+              "(HOST proposal only)", file=sys.stderr)
+
+
+def check_register_transitions():
+    """Exercise partial sign-off in memory, without changing the real register."""
+    with ENTRY.open(encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f, strict=True))
+    gates = ("B3.1", "B3.2", "B7.1")
+    targets = {r["条目"]: r for r in rows if r["条目"] in gates}
+
+    def review(records):
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=evidence.COLUMNS)
+        writer.writeheader()
+        writer.writerows(records)
+        buf.seek(0)
+        return review_dependencies(buf)
+
+    for row in targets.values():
+        row.update(状态="待签", 适用版本="", 签署人="", 日期="", 证据="")
+    require(not review(rows), "unexpected change before review")
+    for n, key in enumerate(gates, 1):
+        row = targets[key]
+        row.update(状态="已签", 适用版本="fixture", 签署人="fixture", 日期="2026-01-01", 证据="fixture")
+        require(review(rows) == list(gates[:n]), "missed gate transition " + key)
+        for field, value in (("适用版本", ""), ("日期", "2026-02-30"), ("状态", "首版关闭")):
+            invalid = [{**r, field: value} if r is row else r for r in rows]
+            try:
+                review(invalid)
+            except ValueError as exc:
+                require(key in str(exc), "wrong register rejection")
+            else:
+                raise ValueError("accepted invalid gate " + key)
 
 
 def partial(n):
@@ -514,6 +561,7 @@ def main():
         modes.add_argument("--" + flag, action="store_true")
     args = parser.parse_args()
     check_gates()
+    check_register_transitions()
     cases = scenarios()
     if not args.render:
         with TABLE.open(encoding="utf-8", newline="") as f:
@@ -537,7 +585,7 @@ def main():
         stages = {r["scenario"]: r["phase"] for r in cases}
         print("PRE-06 obligations by stage:", dict(Counter(stages.values())))
         print("Expanded expectations:", dict(Counter(stages[r["scenario"]] for r in matrix)))
-        print(f"{len(budgets)} proposed allocation keys, shared across points, no signed counts")
+        print(f"{len(budgets)} proposed allocation keys, shared across points, proposal only")
         print(f"{checks} symbolic second restarts, {rejected} negative checks, no device runs")
 
 

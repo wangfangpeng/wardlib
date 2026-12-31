@@ -18,6 +18,8 @@
 | R3，业务与产品 | 按 [M14～16](acct-e01-input.csv) 列出每类账号、必需和可选入口、调用脚本及责任人 | [服务与代验](acct-e03-service.csv) · [通道、历史与存量](acct-e03-channel.csv) |
 | R4，产品与运维 | 按 [M17～19](acct-e01-input.csv) 明确未授时期间要保障的业务、最长容忍等待与恢复岗位 | [恢复和计数域](acct-e04-recovery.csv) · [目标接口](acct-e04-platform.csv) |
 
+按 [E06 复核顺序](../reviews/acct-e06.md)归档。用[材料索引](acct-e06-materials.csv)串联收件与准入登记，按[阶段一底稿](../reviews/acct-e06-stage1.md)逐项核对 [Q03 和 Q09](acct-e06-compat.csv)。
+
 ## 01 · A 已选　首批验收环境
 
 以实际首发标准镜像及其代表性 AST2600 级板卡为首组，固定自研 OS、SDK、固件、词库和设备包版本。其他适用架构保留验证责任。

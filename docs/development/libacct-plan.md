@@ -6,7 +6,7 @@
 
 2026-12-31　[产品化差距专项评审](reviews/acct-product-gap.md)基于 `86adbe9` 核对宿主代码、平台依赖与产品范围。[后续开发任务清单](libacct-product-backlog.md)列出 PRE-03～06、并行补证及正式准入后的分批验收。[R1 已选 A](../architecture_decisions.md)，首发采用 `CLI_PROFILE=standard`，按 AC-09/10 交付阶段二全部 P0、P1 工具并独立复验 core。
 
-2026-12-31　[并行补证汇总](libacct-product-backlog.md#2-与研发并行的补证工作)对应 PRE-06 基线。E01～05 已完成当前可做的 HOST 复核，尚需产品输入、责任团队及实板证据。[E01 的 19 项输入](templates/acct-e01-input.csv)沿用 R2～R4 的编号，E06 尚未放行。
+2026-12-31　[并行补证汇总](libacct-product-backlog.md#2-与研发并行的补证工作)对应 PRE-06 基线。E01～05 已完成当前可做的 HOST 复核，尚需产品输入、责任团队及实板证据。[E01 的 19 项输入](templates/acct-e01-input.csv)沿用 R2～R4 的编号，[E06 首轮复核](reviews/acct-e06.md)已整理 11 项准入依据和 [30 条差异](templates/acct-e06-compat.csv)，尚未放行。
 
 ## 分界与责任
 
