@@ -32,7 +32,7 @@ typedef struct {
     int root;
 } fixture;
 
-static int start(fixture *f, int root)
+static int start_with_recipients(fixture *f, int root, uint64_t recipients)
 {
     *f = (fixture){.who = {.grant = 4,
                            .session = 2,
@@ -43,8 +43,14 @@ static int start(fixture *f, int root)
                    .root = root};
     f->cfg = (acct_config){
         .key = {9, 8, 7}, .current = current, .context = &f->who, .retention = 1, .gshadow = 1};
+    f->cfg.recipients = recipients;
     WARD_CHECK(!acct_archive_open(&f->cfg, root, seed, &f->d));
     return 0;
+}
+
+static int start(fixture *f, int root)
+{
+    return start_with_recipients(f, root, 0);
 }
 
 static int reopen(fixture *f)
@@ -321,23 +327,68 @@ static int authority(int root)
     return 0;
 }
 
+static int delivered(fixture *f, acct_id id)
+{
+    acct_event event;
+    f->who.role = ACCT_DELIVER;
+    f->who.recipient = 1;
+    WARD_CHECK(!acct_notify_next(f->d, &event) && event.operation == id.number.number);
+    WARD_CHECK(event.changed_tables == ACCT_FAILURE_BIT && !acct_notify_ack(f->d, &event));
+    WARD_CHECK(acct_notify_next(f->d, &event) == ACCT_UNKNOWN && !event.operation);
+    f->who.role = ACCT_ADMIN;
+    f->who.recipient = 0;
+    return 0;
+}
+
 static int retention(int root)
 {
+    _Static_assert(AC_BOOK_RECEIPTS == 64, "review settlement receipt boundary");
     fixture f;
-    WARD_CHECK(!start(&f, root));
+    WARD_CHECK(!start_with_recipients(&f, root, 1));
     WARD_CHECK(!perform(&f, S("a"), 1, 0, 0, AC_FAIL_NEUTRAL));
+    WARD_CHECK(!delivered(&f, f.id));
+    acct_id last = {0};
     for (uint64_t n = 1; n <= AC_BOOK_RECEIPTS; ++n) {
         ++f.who.now;
         WARD_CHECK(!perform(&f, S("a"), n + 1, n, n, AC_FAIL_SUCCESS));
+        last = f.id;
+        if (n >= 63) {
+            WARD_CHECK(!reopen(&f) && !count(&f, S("a"), 0, n + 1));
+            WARD_CHECK(f.d->tx.epoch == n + 2 && last.number.number == n + 1);
+            WARD_CHECK(ac_archive_books(f.d)[f.d->tx.epoch & 1u].used == n);
+        }
+        if (n < AC_BOOK_RECEIPTS)
+            WARD_CHECK(!delivered(&f, last));
     }
-    WARD_CHECK(!reopen(&f) && !count(&f, S("a"), 0, 1 + AC_BOOK_RECEIPTS));
+    /* The 65th distinct settlement must allocate neither number nor event.
+     * The first business receipt expired but its settlement key survived. */
+    WARD_CHECK(perform(&f, S("a"), 66, 65, 65, AC_FAIL_WRONG) == AC_LEDGER_LIMIT);
+    WARD_CHECK(!f.id.number.number && f.d->tx.last_request == 65 && f.d->tx.issued == 65);
+    WARD_CHECK(!reopen(&f) && !acct_recover(f.d) && !count(&f, S("a"), 0, 65));
+    WARD_CHECK(f.d->tx.epoch == 66 && ac_archive_books(f.d)[0].used == 64);
     WARD_CHECK(perform(&f, S("a"), 2, 1, 1, AC_FAIL_SUCCESS) == AC_LEDGER_REPEATED &&
                f.id.number.number == 2 && f.id.request == 2);
     ac_tx_result result;
     WARD_CHECK(acct_lookup(f.d, f.id, &result) == ACCT_UNKNOWN);
-    WARD_CHECK(perform(&f, S("a"), 70, 70, 1 + AC_BOOK_RECEIPTS, AC_FAIL_WRONG) == AC_LEDGER_LIMIT);
-    WARD_CHECK(!f.id.number.number && f.d->tx.last_request == 1 + AC_BOOK_RECEIPTS);
-    WARD_CHECK(!reopen(&f) && !count(&f, S("a"), 0, 1 + AC_BOOK_RECEIPTS));
+    WARD_CHECK(!acct_lookup(f.d, last, &result) && result.outcome == AC_TX_NEW &&
+               result.pending == 1 && result.epoch == 66);
+    acct_audit_record audit;
+    WARD_CHECK(!acct_audit_lookup(f.d, last, &audit) && audit.kind == ACCT_AUDIT_FAILURE &&
+               audit.operation == 65 && audit.epoch == 66);
+    WARD_CHECK(!delivered(&f, last) && !reopen(&f));
+    WARD_CHECK(!acct_lookup(f.d, last, &result) && !result.pending);
+
+    /* Ordinary slots can be reused, and initialization consumes no key.
+     * A second account cannot get a fresh settlement budget in this domain. */
+    ++f.who.now;
+    WARD_CHECK(!perform(&f, S("b"), 66, 0, 0, AC_FAIL_NEUTRAL));
+    WARD_CHECK(f.id.number.number == 66 && !delivered(&f, f.id));
+    WARD_CHECK(perform(&f, S("b"), 67, 1, 1, AC_FAIL_WRONG) == AC_LEDGER_LIMIT);
+    WARD_CHECK(!f.id.number.number && !reopen(&f) && !count(&f, S("b"), 0, 1));
+    WARD_CHECK(!count(&f, S("a"), 0, 65) && f.d->tx.epoch == 67 && f.d->tx.issued == 66);
+    WARD_CHECK(ac_archive_books(f.d)[1].used == 64);
+    WARD_CHECK(perform(&f, S("a"), 65, 64, 64, AC_FAIL_SUCCESS) == AC_LEDGER_REPEATED &&
+               f.id.number.number == last.number.number && f.id.request == last.request);
     WARD_CHECK(!acct_archive_close(&f.d));
     return 0;
 }

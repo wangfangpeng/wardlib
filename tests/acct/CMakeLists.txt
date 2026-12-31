@@ -72,7 +72,21 @@ acct_model_test(sort "${model}/sort.c" ${image_core} "${common_memory}")
 acct_model_test(domain ${domain_core} "${common_memory}")
 acct_model_test(pre03_binding ${domain_core} "${common_memory}")
 target_link_libraries(acct_pre03_binding PRIVATE Threads::Threads)
+acct_model_test(pre04_capacity ${domain_core} "${common_memory}")
+target_link_libraries(acct_pre04_capacity PRIVATE Threads::Threads)
 acct_model_test(ledger ${ledger_core})
+# PRE-04 measures only the private domain's own allocation requests. All
+# other targets (including the common allocator) keep the ordinary domain.
+add_library(acct_domain_measured OBJECT "${model}/domain.c")
+target_include_directories(acct_domain_measured PRIVATE "${model}" "${PROJECT_SOURCE_DIR}/src/common")
+target_compile_options(acct_domain_measured PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/pre04_alloc.h")
+target_compile_definitions(acct_domain_measured PRIVATE ACCT_PRE04_TRACE)
+target_link_libraries(acct_domain_measured PRIVATE Threads::Threads)
+ward_apply_flags(acct_domain_measured)
+set(measured_core ${domain_core})
+list(REMOVE_ITEM measured_core "${model}/domain.c")
+acct_model_test(pre04_budget ${measured_core} "$<TARGET_OBJECTS:acct_domain_measured>" "${common_memory}")
+target_link_libraries(acct_pre04_budget PRIVATE Threads::Threads)
 acct_model_test(dispatch ${dispatch_core} "${common_memory}")
 set(group_cli_core ${dispatch_core} "${model}/group_cli.c" "${model}/option_policy.c")
 acct_model_test(groups ${group_cli_core} "${common_memory}")
@@ -229,7 +243,9 @@ if(WARD_DEV09_FUZZ)
     endforeach()
 endif()
 
-set(acct_sources "${CMAKE_CURRENT_SOURCE_DIR}/pre03_binding.c"
+set(acct_sources "${CMAKE_CURRENT_SOURCE_DIR}/pre04_capacity.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pre04_budget.c" "${CMAKE_CURRENT_SOURCE_DIR}/pre04_alloc.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pre03_binding.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/pre03_consumer.c"
     "${model}/verify.c" "${model}/domain_internal.h" "${model}/domain_state.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/option_policy_vectors.c"
