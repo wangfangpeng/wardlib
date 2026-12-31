@@ -22,16 +22,30 @@ typedef enum {
 #define AC_API_HOME AC_API_BIT(AC_API_ADMIN_END)
 #define AC_API_DEFAULTS AC_API_BIT(AC_API_ADMIN_END + 1)
 #define AC_API_LEGACY (AC_API_ALL | AC_API_HOME)
-#define AC_API_COMMANDS (AC_API_LEGACY | AC_API_DEFAULTS)
+#define AC_API_V2 (AC_API_LEGACY | AC_API_DEFAULTS)
+#define AC_API_MOVE AC_API_BIT(AC_API_ADMIN_END + 2)
+#define AC_API_REMOVE AC_API_BIT(AC_API_ADMIN_END + 3)
+#define AC_API_DIRECTORIES (AC_API_HOME | AC_API_MOVE | AC_API_REMOVE)
+#define AC_API_COMMANDS (AC_API_V2 | AC_API_MOVE | AC_API_REMOVE)
 static inline int ac_api_allowed_valid(uint64_t mask)
 {
     if (mask & ~(AC_API_COMMANDS | AC_API_IMPORT))
+        return 0;
+    if ((mask & AC_API_MOVE) && !(mask & AC_API_BIT(AC_USER_HOME)))
+        return 0;
+    if ((mask & AC_API_REMOVE) && !(mask & AC_API_BIT(AC_USER_DROP)))
+        return 0;
+    if ((mask & AC_API_DIRECTORIES) && (mask & AC_API_IMPORT))
         return 0;
     return !(mask & AC_API_HOME) ||
            ((mask & AC_API_BIT(AC_USER_CREATE)) && !(mask & AC_API_IMPORT));
 }
 static inline int ac_api_scope_valid(uint64_t mask)
 {
+    if (mask & AC_API_MOVE)
+        return mask == (AC_API_MOVE | AC_API_BIT(AC_USER_HOME));
+    if (mask & AC_API_REMOVE)
+        return (mask & ~AC_API_BIT(AC_GROUP_DROP)) == (AC_API_REMOVE | AC_API_BIT(AC_USER_DROP));
     return mask == AC_API_IMPORT || mask == AC_API_DEFAULTS ||
            (mask && !(mask & (AC_API_IMPORT | AC_API_DEFAULTS)) && ac_api_allowed_valid(mask));
 }

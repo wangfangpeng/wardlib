@@ -41,10 +41,10 @@ PLANS = {
                 "-P missing NEW", "-s /bin/sh NEW", "-u 4444 NEW", "-U NEW",
                 "-Z unused NEW", "--selinux-range unused NEW", "-D -b /unused", "-D -e 2030-01-23",
                 "-D -f 7", "-D -g team", "-D -s /bin/sh"],
-    "userdel": ["dropuser", "-f @", "--help", "-r @", "-R missing @", "-P missing @", "-Z @"],
+    "userdel": ["dropuser", "-f @", "--help", "-r useraddx12", "-R missing @", "-P missing @", "-Z @"],
     "usermod": ["@", "-a -G ytest @", "-b @", "-c Test @", "-d /private/fixture @",
                 "-e 2031-11-12 @", "-f 5 @", "-g ops @", "-G ytest @", "-l theta @",
-                "-L @", "-m -d /other @", "-o -u 1400 @", "-p", "-r -G ytest @",
+                "-L @", "-m -d /home/moved useraddx15", "-o -u 1400 @", "-p", "-r -G ytest @",
                 "-R missing @", "-P missing @", "-s /bin/sh @", "-u 1888 @", "-U @",
                 "-v 5000-5001 @", "-V 5000-5001 @", "-w 5000-5001 @", "-W 5000-5001 @",
                 "-Z unused @", "--selinux-range unused @"],
@@ -109,6 +109,10 @@ def observation(key, tool, n, form, enabled):
         return "受限写入", "交互输入六项合成期限，另测取消与并发"
     if key in ("useradd.12", "useradd.15"):
         return "受限写入", "工作区内预建父目录与模板，矩阵使用空模板"
+    if key == "userdel.03":
+        return "受限写入", "已交付目录隔离留存，核原目录对象和账号移除"
+    if key == "usermod.11":
+        return "受限写入", "同卷已交付目录迁移，核旧对象和新路径"
     if tool == "useradd" and n >= 28:
         return "默认值写回", "核受控配置字节、回执及账号表不变"
     if key in ("useradd.20", "groupadd.07"):
@@ -151,16 +155,14 @@ def observation(key, tool, n, form, enabled):
         if "-P" in form.split() and tool != "chpasswd":
             return "拒绝", "矩阵测未授权前缀，另验固定 /image"
         return "拒绝", "不接受切根或外部前缀"
-    if key in ("groupdel.01", "userdel.01", "userdel.03"):
-        return "拒绝", "无强制删除或目录删除"
+    if key in ("groupdel.01", "userdel.01"):
+        return "拒绝", "无强制删除"
     if tool == "gpasswd":
         return "拒绝", "无交互输入"
     if tool in ("grpck", "pwck"):
         return "拒绝", "无交互、修复或特殊命名模式"
     if n == 0:
         return "拒绝", "未指定变更"
-    if key == "usermod.11":
-        return "拒绝", "无目录搬移"
     if key == "useradd.14":
         return "拒绝", "未授予跳过登录记录初始化的独立许可"
     return "拒绝", "未开放共享 ID、特殊命名、子 ID 或安全标签"
@@ -175,7 +177,7 @@ def targets(key, tool, gshadow):
         return {"group"}
     if tool == "chage" or key in {"usermod.05", "usermod.06"}:
         return {"shadow"}
-    if key in {"useradd.09", "useradd.17", "userdel.00", "pwck.06"}:
+    if key in {"useradd.09", "useradd.17", "userdel.00", "userdel.03", "pwck.06"}:
         return {"passwd", "shadow"}
     if tool == "useradd" or key == "usermod.09":
         return {"passwd", "shadow"} | groups
@@ -257,7 +259,8 @@ def observe(folder, sandbox, core, gshadow):
     fixture("acct-init")
     for path in ("etc", "etc/skel", "home", "default"):
         (sandbox / path).mkdir(mode=0o700)
-    homes = set()
+    homes = {}
+    retired = {}
     defaults = sandbox / "default" / "useradd"
     config = b"LOG_INIT=no\n"
     defaults.write_bytes(config)
@@ -300,8 +303,21 @@ def observe(folder, sandbox, core, gshadow):
             home = sandbox / "home" / name
             require(not home.is_symlink() and home.is_dir() and not list(home.iterdir()) and
                     home.stat().st_mode & 0o7777 == 0o700, key + " missing private empty home")
-            homes.add(name)
-        require({p.name for p in (sandbox / "home").iterdir()} == homes, key + " unexpected home")
+            homes[name] = home.stat().st_ino
+        if key == "userdel.03":
+            held = list(sandbox.glob(".acct.retired.*"))
+            require(len(held) == 1 and held[0].is_dir() and not held[0].is_symlink() and
+                    all(not any(line.startswith(b"useraddx12:") for line in current[t].splitlines())
+                        for t in ("passwd", "shadow")), key + " retirement or record mismatch")
+            retired[held[0].name] = homes.pop("useraddx12")
+        if key == "usermod.11":
+            homes["moved"] = homes.pop("useraddx15")
+            fields = [s.split(b":")[5] for s in current["passwd"].splitlines()
+                      if s.startswith(b"useraddx15:")]
+            require(fields == [b"/home/moved"], key + " move metadata")
+        require({p.name: p.lstat().st_ino for p in (sandbox / "home").iterdir()} == homes and
+                {p.name: p.lstat().st_ino for p in sandbox.glob(".acct.retired.*")} == retired,
+                key + " unexpected home or quarantine object")
         if status == "默认值写回":
             previous = config
             config += edits[n]

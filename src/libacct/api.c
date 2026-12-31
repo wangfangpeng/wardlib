@@ -8,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-_Static_assert(AC_API_ADMIN_END + 1 < 64, "the operation mask must cover every edit");
+_Static_assert(AC_API_ADMIN_END + 3 < 64, "the operation mask must cover every edit");
 _Static_assert(sizeof(acct_id) == 16, "IDs are opaque 16-byte values");
 
 static void discard(void *data, size_t size)
@@ -708,6 +708,8 @@ acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view
         rc = ac_api_config_pin(v, plan);
     if (rc == ACCT_OK && (v->scope.mask & AC_API_HOME))
         rc = ac_api_home_plan(d->store, v, plan->image, in, selected, &plan->home);
+    if (rc == ACCT_OK && !(v->scope.mask & AC_API_HOME))
+        rc = ac_api_managed_plan(d->store, v, plan->image, in, &plan->home);
     if (rc != ACCT_OK) {
         ac_api_config_clear(&plan->config);
         discard(plan->image, sizeof(*plan->image));

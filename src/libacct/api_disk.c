@@ -28,6 +28,7 @@ enum {
     META = AD_FILES - 1,
     MARKER_SIZE = 48,
     HOME_OFFSET = (5 + 2 * AD_FILES) * 8,
+    V2_SIZE = HOME_OFFSET + AD_HOME_V2_BYTES + AD_CONFIG_BYTES + 8,
     LEGACY_SIZE = HOME_OFFSET + AD_HOME_LEGACY_BYTES + 8,
     CONFIG_OFFSET = HOME_OFFSET + AD_HOME_BYTES,
     DECISION_SIZE = CONFIG_OFFSET + AD_CONFIG_BYTES + 8
@@ -229,6 +230,7 @@ acct_rc ad_leave(ac_api_store *s, acct_rc rc)
     ac_image_clear(&s->active);
     (void)ward_memzero(s->slots, sizeof(s->slots));
     (void)ward_memzero(&s->failures, sizeof(s->failures));
+    (void)ward_memzero(&s->homes, sizeof(s->homes));
     if (flock(s->dir, LOCK_UN))
         return ACCT_UNKNOWN;
     return rc;
@@ -355,20 +357,28 @@ static int discard(int dir, const char *name, mode_t mode)
     return rc == 0 || (rc == 1 && !unlinkat(dir, name, 0));
 }
 
-/* Read a sealed V1 decision using its original extent before extending the
+/* Read a sealed V1/V2 decision using its original extent before extending the
  * in-memory representation. The old on-disk record remains replayable. */
-#define DECISION_MAGIC UINT64_C(0x32584e54434341)
+#define DECISION_MAGIC UINT64_C(0x33584e54434341)
 static int normalize_decision(unsigned char *d, size_t n)
 {
-    if (n != LEGACY_SIZE && n != DECISION_SIZE)
+    if (n != LEGACY_SIZE && n != V2_SIZE && n != DECISION_SIZE)
         return 0;
     if (ad_unpack(d + n - 8) != ad_checksum(d, n - 8))
         return 0;
     if (n == DECISION_SIZE)
         return ad_unpack(d) == DECISION_MAGIC;
-    if (ad_unpack(d) != UINT64_C(0x31584e54434341))
-        return 0;
-    memset(d + n - 8, 0, DECISION_SIZE - n + 8);
+    if (n == V2_SIZE) {
+        if (ad_unpack(d) != UINT64_C(0x32584e54434341))
+            return 0;
+        unsigned char *old = d + HOME_OFFSET + AD_HOME_V2_BYTES;
+        memmove(d + CONFIG_OFFSET, old, AD_CONFIG_BYTES);
+        memset(old, 0, AD_HOME_BYTES - AD_HOME_V2_BYTES);
+    } else {
+        if (ad_unpack(d) != UINT64_C(0x31584e54434341))
+            return 0;
+        memset(d + n - 8, 0, DECISION_SIZE - n + 8);
+    }
     ad_pack(d, DECISION_MAGIC);
     ad_pack(d + DECISION_SIZE - 8, ad_checksum(d, DECISION_SIZE - 8));
     return 1;
@@ -438,7 +448,8 @@ static int finish(ac_api_store *s, const unsigned char *d)
         if (r->number == ad_unpack(d + 16) && r->phase == ACCT_NEW &&
             r->epoch == s->active.ids.version.epoch &&
             ad_config_bound(d + CONFIG_OFFSET, &r->scope, (unsigned)r->tables) &&
-            ad_home_binding(d + HOME_OFFSET, &s->active, &r->scope))
+            ad_home_binding(d + HOME_OFFSET, &s->active, &r->scope) &&
+            ad_homes_bound(s, r->number, d + HOME_OFFSET))
             found = 1;
     }
     INTERRUPT(19u);
@@ -511,6 +522,18 @@ acct_rc ad_save(ac_api_store *s)
     return ACCT_OK;
 }
 
+/* Before a prepare record is durable this process is the only holder of
+ * the provenance of its stages. If an ordinary I/O failure is reported
+ * here, release only those stages we can still bind to this exact plan.
+ * A killed process without a verifiable record must leave them alone. */
+static acct_rc abandon(int dir, const unsigned char *decision_bytes, acct_rc cause)
+{
+    if (!ad_config_clear(dir, decision_bytes + CONFIG_OFFSET) ||
+        !ad_home_discard(dir, decision_bytes + HOME_OFFSET))
+        return ACCT_RECOVERY;
+    return cause;
+}
+
 acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
                    const ac_api_home *home, const ad_config *config)
 {
@@ -528,10 +551,15 @@ acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
         const void *bytes;
         size_t len;
         if (i == META) {
+            if (!ad_home_prepare(s->dir, home, d + HOME_OFFSET))
+                return ACCT_CONFLICT;
+            acct_rc projected = ad_homes_project(s, candidate, number, d + HOME_OFFSET);
+            if (projected)
+                return abandon(s->dir, d, projected);
             len = ad_encode(s, candidate);
             bytes = s->wire;
             if (!len)
-                return ACCT_LIMIT;
+                return abandon(s->dir, d, ACCT_LIMIT);
         } else {
             ac_span file = ac_image_table(candidate, (ac_kind)(i % AC_TABLES));
             bytes = file.data;
@@ -545,14 +573,15 @@ acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
             continue;
         }
         if (!create_file(s->dir, staged[i], mode_for(i), bytes, len))
-            return ACCT_IO;
+            return i == META ? abandon(s->dir, d, ACCT_IO) : ACCT_IO;
     }
-    if (!ad_config_prepare(s->dir, config, d + CONFIG_OFFSET) ||
-        !ad_home_prepare(s->dir, home, d + HOME_OFFSET))
-        return ACCT_CONFLICT;
+    if (!ad_config_prepare(s->dir, config, d + CONFIG_OFFSET))
+        return abandon(s->dir, d, ACCT_CONFLICT);
     INTERRUPT(50u);
     ad_pack(d + sizeof(d) - 8, ad_checksum(d, sizeof(d) - 8));
-    if (!create_file(s->dir, prepared, 0600, d, sizeof(d)) || !sync_fd(s->dir))
+    if (!create_file(s->dir, prepared, 0600, d, sizeof(d)))
+        return abandon(s->dir, d, ACCT_IO);
+    if (!sync_fd(s->dir))
         return ACCT_IO;
     for (size_t i = 0; i < AD_FILES; ++i) {
         if (!used(s, i))

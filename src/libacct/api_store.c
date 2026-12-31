@@ -207,6 +207,9 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
     r->keep_until = deadline(s, a->now);
     if (r->keep_until < r->scope.until)
         r->keep_until = r->scope.until;
+    if (candidate && !tables && (r->scope.mask & AC_API_MOVE) &&
+        (!home || !home->account || !ad_managed_layout(s->dir, home, 1, 0)))
+        return ad_leave(s, ACCT_CONFLICT);
     if (!candidate || !tables || a->now >= r->scope.until) {
         r->phase = ACCT_OLD;
         rc = ad_save(s);
@@ -228,7 +231,7 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
         r->changes = changes;
         r->tables = tables;
         uint64_t next = r->epoch;
-        if (!!(r->scope.mask & AC_API_HOME) != !!(home && home->account))
+        if (!!(r->scope.mask & AC_API_DIRECTORIES) != !!(home && home->account))
             return ad_leave(s, ACCT_DENIED);
         rc = ad_publish(s, candidate, r->number, home, cfg);
         if (!rc)

@@ -34,9 +34,11 @@ typedef enum {
     CLI_FAIL_QUERY,
     CLI_FAIL_CLEAR
 } cli_mode;
+typedef enum { CLI_HOME_NONE, CLI_HOME_CREATE, CLI_HOME_MOVE, CLI_HOME_REMOVE } cli_home_op;
 typedef struct {
     cli_mode mode;
-    int iso, make_home;
+    cli_home_op home_op;
+    int iso;
     ac_span target, rendered, skel;
     size_t count;
     ac_change changes[CLI_BATCH];

@@ -26,7 +26,7 @@ if(APPLE)
     set_source_files_properties("${common}/memory.c" PROPERTIES COMPILE_DEFINITIONS
         "__STDC_WANT_LIB_EXT1__=1;WARD_DEV01_APPLE_HOST=1")
 endif()
-set(engine api.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_home.c api_admin.c sort.c api_import.c api_secret.c
+set(engine api.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_managed.c api_home.c api_admin.c sort.c api_import.c api_secret.c
     api_failure.c failure.c api_store.c api_codec.c records.c verify.c identity.c inventory.c image.c
     api_policy.c policy.c "${PROJECT_SOURCE_DIR}/src/wardlib/utf8.c"
     "${common}/memory.c" "${common}/entropy.c" "${common}/random.c")
@@ -59,7 +59,7 @@ function(acct_check test)
     add_test(NAME workspace.${test} COMMAND ${ARGN})
     # Instrumented CLI sweeps launch hundreds of independent processes.
     set(timeout 90)
-    if(test MATCHES "^(commands|matrix|system_ids|maintenance)$" AND ward_detector)
+    if(test MATCHES "^(commands|matrix|system_ids|maintenance|lifecycle|retention|prefix|candidate)$" AND ward_detector)
         set(timeout 300)
     endif()
     set_tests_properties(workspace.${test} PROPERTIES TIMEOUT ${timeout} LABELS "acct;workspace")
@@ -100,6 +100,9 @@ acct_check(commands "${Python3_EXECUTABLE}" -B "${checks}/cli.py" ${cli_args})
 if(CLI_PROFILE STREQUAL "standard")
     acct_check(candidate "${Python3_EXECUTABLE}" -B "${checks}/candidate.py" ${cli_args})
 endif()
+acct_check(lifecycle "${Python3_EXECUTABLE}" -B "${checks}/lifecycle.py" ${cli_args})
+acct_check(retention "${Python3_EXECUTABLE}" -B "${checks}/retention.py" --bin "${stage}/bin")
+acct_check(inventory "${Python3_EXECUTABLE}" -B "${checks}/inventory.py" --bin "${stage}/bin")
 acct_check(prefix "${Python3_EXECUTABLE}" -B "${checks}/prefix.py" ${cli_args})
 acct_check(maintenance "${Python3_EXECUTABLE}" -B "${checks}/maintenance.py" ${cli_args})
 
@@ -117,7 +120,7 @@ acct_check(api acct_api_tests)
 
 add_executable(acct_interruptions "${checks}/restart.c" api_disk.c $<TARGET_OBJECTS:acct_engine>)
 acct_fixture(acct_interruptions)
-foreach(case IN ITEMS home_tree configuration)
+foreach(case IN ITEMS home_tree configuration managed)
   add_executable(acct_${case} "${checks}/${case}.c" api_disk.c $<TARGET_OBJECTS:acct_engine>)
   acct_fixture(acct_${case})
   target_compile_definitions(acct_${case} PRIVATE ACCT_DISK_TEST)

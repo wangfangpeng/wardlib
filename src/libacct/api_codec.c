@@ -3,9 +3,9 @@
 #include <string.h>
 
 /* Frame header and digest, bounded identity rows, every receipt slot and
- * the full failure extension must fit simultaneously before publication. */
+ * both home and failure extensions must fit simultaneously before publication. */
 _Static_assert(256 + AC_ROWS * (9 * 8 + AC_ID_NAME_MAX + AC_HISTORY_BYTES) + AD_SLOTS * 14 * 8 +
-                       AC_API_FAIL_BYTES <=
+                       AD_HOMES_BYTES + AC_API_FAIL_BYTES <=
                    AD_WIRE,
                "metadata frame capacity");
 
@@ -202,9 +202,14 @@ size_t ad_encode(ac_api_store *s, const ac_image *image)
     }
     wire cursor = {s->wire, AD_WIRE - 8, 0, 0, 0};
     records(&cursor, s, copy);
-    size_t extra = 0;
+    size_t homes = 0;
     if (cursor.bad ||
-        ac_api_fail_encode(&s->failures, s->wire + cursor.pos, cursor.size - cursor.pos, &extra) !=
+        ad_homes_encode(s, s->wire + cursor.pos, cursor.size - cursor.pos, &homes) != ACCT_OK ||
+        homes > cursor.size - cursor.pos)
+        return 0;
+    cursor.pos += homes;
+    size_t extra = 0;
+    if (ac_api_fail_encode(&s->failures, s->wire + cursor.pos, cursor.size - cursor.pos, &extra) !=
             ACCT_OK ||
         extra > cursor.size - cursor.pos)
         return 0;
@@ -225,6 +230,11 @@ int ad_decode(ac_api_store *s, size_t length)
     if (cursor.bad || cursor.pos > cursor.size ||
         ac_api_validate(&s->active, s->active.ids.version.epoch, NULL, NULL) != ACCT_OK)
         return 0;
+    size_t homes = 0;
+    if (ad_homes_decode(s, s->wire + cursor.pos, cursor.size - cursor.pos, &homes) != ACCT_OK ||
+        homes > cursor.size - cursor.pos)
+        return 0;
+    cursor.pos += homes;
     return cursor.pos < cursor.size &&
            ac_api_fail_decode(&s->failures, s->wire + cursor.pos, cursor.size - cursor.pos,
                               &s->active.ids) == ACCT_OK;

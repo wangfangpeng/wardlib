@@ -3,6 +3,7 @@
 
 #include "api_store.h"
 #include "api_failure.h"
+#include "api_managed.h"
 
 enum { AD_SLOTS = 1024, AD_WIRE = 1048576, AD_FILES = AC_TABLES * 2 + 1 };
 typedef struct {
@@ -21,6 +22,7 @@ struct ac_api_store {
     uint64_t serial, watermark;
     ad_receipt slots[AD_SLOTS];
     ac_api_fail_book failures;
+    ad_home_book homes;
     ac_image active;
     uint64_t before[AD_FILES];
     unsigned char wire[AD_WIRE];

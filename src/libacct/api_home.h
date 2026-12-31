@@ -6,6 +6,7 @@
 struct ac_api_store;
 typedef struct {
     uint64_t device, parent, templates, skel, account, staged;
+    uint64_t action, serial, previous, number;
     char name[AC_ID_NAME_MAX + 1];
     ad_tree tree;
     unsigned mode;
@@ -13,7 +14,8 @@ typedef struct {
 } ac_api_home;
 enum {
     AD_HOME_LEGACY_BYTES = 304,
-    AD_HOME_BYTES = AD_HOME_LEGACY_BYTES + 6 * 8 + AC_ID_NAME_MAX + 1
+    AD_HOME_V2_BYTES = AD_HOME_LEGACY_BYTES + 6 * 8 + AC_ID_NAME_MAX + 1,
+    AD_HOME_BYTES = AD_HOME_V2_BYTES + 4 * 8
 };
 /* One safe component beneath either of the private pre-created parents.
  * No absolute path reaches the filesystem. An absent override consults

@@ -1,6 +1,7 @@
 /* Private synthetic roots only. The test hook is compiled into the local
  * disk object, never into a workspace executable or library. */
 #include "api_state.h"
+#include "api_disk.h"
 #include "ward_test.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -19,9 +20,12 @@
 #define SAVE "default/useradd-"
 
 static unsigned interrupt;
+static int block_prepare = -1;
 void ac_disk_interrupt(unsigned step);
 void ac_disk_interrupt(unsigned step)
 {
+    if (step == 50 && block_prepare >= 0 && mkdirat(block_prepare, ".acct.prepared", 0700))
+        _exit(8);
     if (step == interrupt)
         _exit(64 + (int)step);
 }
@@ -108,6 +112,27 @@ static int child(const acct_config *cfg, acct_query query, unsigned step, int re
     return 0;
 }
 
+/* A V2 decision carried the same defaults record, immediately after the
+ * shorter home area. Converting the frame must not discard that record. */
+static int v2_frame(int fd, int prepared)
+{
+    enum {
+        PREFIX = (5 + 2 * AD_FILES) * 8,
+        PREVIOUS_SIZE = PREFIX + AD_HOME_V2_BYTES + AD_CONFIG_BYTES + 8,
+        CURRENT = PREFIX + AD_HOME_BYTES + AD_CONFIG_BYTES + 8
+    };
+    unsigned char data[CURRENT];
+    int f =
+        openat(fd, prepared ? ".acct.prepared" : ".acct.decision", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    WARD_CHECK(f >= 0 && read(f, data, sizeof(data)) == (ssize_t)sizeof(data));
+    memmove(data + PREFIX + AD_HOME_V2_BYTES, data + PREFIX + AD_HOME_BYTES, AD_CONFIG_BYTES);
+    ad_pack(data, UINT64_C(0x32584e54434341));
+    ad_pack(data + PREVIOUS_SIZE - 8, ad_checksum(data, PREVIOUS_SIZE - 8));
+    WARD_CHECK(pwrite(f, data, PREVIOUS_SIZE, 0) == PREVIOUS_SIZE && !ftruncate(f, PREVIOUS_SIZE) &&
+               !fsync(f) && !close(f));
+    return 0;
+}
+
 static int restart(int gs, unsigned step, const char *damage)
 {
     acct_actor a = actor(ACCT_ADMIN);
@@ -122,6 +147,8 @@ static int restart(int gs, unsigned step, const char *damage)
     WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK && acct_issue_op(d, &a, &scope, &q.id) == ACCT_OK);
     acct_close(&d);
     WARD_CHECK(!child(&cfg, q, step, 0));
+    if (gs && !damage && step != 50)
+        WARD_CHECK(!v2_frame(fd, step == 1));
     int committed = step != 1 && step != 50;
     acct_summary summary;
     WARD_CHECK(acct_workspace_status(fd, &summary) == (committed ? ACCT_RECOVERY : ACCT_OK));
@@ -209,10 +236,17 @@ static int plans(int gs, int change)
         WARD_CHECK(ac_api_settings_read(v, &s) == ACCT_CONFLICT);
     acct_view_drop(&v);
     acct_result r;
+    if (change == 5)
+        block_prepare = fd;
     acct_rc rc = acct_apply(d, &a, &p, &r);
+    block_prepare = -1;
     if (change == 4)
         WARD_CHECK(rc == ACCT_OK && r.phase == ACCT_NEW && r.epoch == 2);
-    else if (change)
+    else if (change == 5) {
+        WARD_CHECK(rc == ACCT_IO && !expect(fd, ".acct.defaults", NULL) &&
+                   !expect(fd, ".acct.defaults-old", NULL));
+        WARD_CHECK(!unlinkat(fd, ".acct.prepared", AT_REMOVEDIR));
+    } else if (change)
         WARD_CHECK(rc == ACCT_CONFLICT);
     else
         WARD_CHECK(rc == ACCT_OK && r.phase == ACCT_OLD && r.epoch == 1);
@@ -228,7 +262,7 @@ int main(void)
 {
     static const unsigned cuts[] = {50, 1, 3, 2, 30, 32, 31, 18, 19, 20};
     for (int gs = 0; gs <= 1; ++gs) {
-        for (int i = 0; i <= 4; ++i)
+        for (int i = 0; i <= 5; ++i)
             WARD_CHECK(!plans(gs, i));
         for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); ++i)
             WARD_CHECK(!restart(gs, cuts[i], NULL));

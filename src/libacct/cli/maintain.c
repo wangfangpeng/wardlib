@@ -1,5 +1,7 @@
 #include "api_path.h"
 #include "api_store.h"
+#include "api_disk.h"
+#include "api_state.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -43,7 +45,44 @@ static int deliver(acct_domain *d, const acct_actor *actor, const acct_id *ack)
            fflush(stdout);
 }
 
-static int maintain(int fd, acct_role role, const acct_id *id, uint64_t permissions)
+/* This is a consistency report at one observed generation, never a
+ * recovery operation or permission to erase an unrecognized directory. */
+static int inventory(acct_domain *d, const acct_actor *actor)
+{
+    acct_actor pinned, final;
+    if (ac_api_authorize(d, actor, ACCT_MAINTAIN, &pinned) != ACCT_OK)
+        return 1;
+    ac_api_store *s = d->store;
+    acct_rc rc = ad_enter(s, 0);
+    if (rc)
+        return 1;
+    rc = ad_load(s, 0);
+    uint64_t epoch = 0;
+    size_t active = 0, retired = 0, unmatched = 0;
+    if (!rc) {
+        epoch = s->active.ids.version.epoch;
+        for (size_t i = 0; i < s->homes.count; ++i) {
+            const ad_home_claim *r = &s->homes.rows[i];
+            if (r->action == AD_HOME_REMOVE)
+                ++retired;
+            else
+                ++active;
+            if (!ad_home_matches(s->dir, r))
+                ++unmatched;
+        }
+    }
+    rc = ad_leave(s, rc);
+    if (rc || ac_api_authorize(d, &pinned, ACCT_MAINTAIN, &final) != ACCT_OK)
+        return 1;
+    FILE *stream = unmatched ? stderr : stdout;
+    if (fprintf(stream, "epoch=%" PRIu64 " active=%zu retired=%zu unmatched=%zu\n", epoch, active,
+                retired, unmatched) < 0 ||
+        fflush(stream))
+        return 1;
+    return unmatched ? 2 : 0;
+}
+
+static int maintain(int fd, acct_role role, const acct_id *id, uint64_t permissions, int homes)
 {
     time_t now = time(NULL);
     if (now <= 0)
@@ -69,7 +108,9 @@ static int maintain(int fd, acct_role role, const acct_id *id, uint64_t permissi
         return 1;
     int result;
     acct_result receipt;
-    if (role == ACCT_DELIVER)
+    if (homes)
+        result = inventory(d, &actor);
+    else if (role == ACCT_DELIVER)
         result = deliver(d, &actor, id);
     else if (role == ACCT_ADMIN || role == ACCT_FAIL_ADMIN) {
         result = acct_lookup(d, &actor, id, &receipt) != ACCT_OK;
@@ -103,21 +144,24 @@ int main(int argc, char **argv)
         return 2;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         printf("usage: %s --workspace DIR%s\n", base,
-               events ? " [--ack ID]"
-               : op   ? " [--import|--failure|--legacy] ID"
-                      : "");
+               events  ? " [--ack ID]"
+               : op    ? " [--import|--failure|--legacy|--v2] ID"
+               : !init ? " [--homes]"
+                       : "");
         return 0;
     }
     if (argc < 3 || strcmp(argv[1], "--workspace"))
         return 2;
+    int homes = !init && !op && !events && argc == 4 && !strcmp(argv[3], "--homes");
     int ack = events && argc == 5 && !strcmp(argv[3], "--ack");
     int imported = op && argc == 5 && !strcmp(argv[3], "--import");
+    int v2 = op && argc == 5 && !strcmp(argv[3], "--v2");
     int legacy = op && argc == 5 && !strcmp(argv[3], "--legacy");
     int failure = op && argc == 5 && !strcmp(argv[3], "--failure");
     acct_id id = {0};
-    if (argc != (ack || imported || legacy || failure ? 5
-                 : op                                 ? 4
-                                                      : 3) ||
+    if (argc != (ack || imported || v2 || legacy || failure ? 5
+                 : op || homes                              ? 4
+                                                            : 3) ||
         ((op || ack) && !parse_id(argv[argc - 1], &id)))
         return 2;
     int fd = ac_api_workspace(argv[2]);
@@ -131,10 +175,12 @@ int main(int argc, char **argv)
                                            : ACCT_MAINTAIN,
                                  (op || ack) ? &id : NULL,
                                  imported ? AC_API_IMPORT
+                                 : v2     ? AC_API_V2
                                  : legacy ? AC_API_LEGACY
-                                          : AC_API_COMMANDS);
+                                          : AC_API_COMMANDS,
+                                 homes);
     close(fd);
-    if (result)
+    if (result == 1)
         fputs("workspace or operation unavailable\n", stderr);
     return result;
 }

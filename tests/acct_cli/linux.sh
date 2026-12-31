@@ -45,7 +45,7 @@ read -r private <<< "$(pkg-config --static --libs-only-other libacct)"
 
 # Keep the real disk object separate from the interruptible one.
 gcc "${flags[@]}" -I"$source_root/src/wardlib" -c "$source_root/src/wardlib/utf8.c" \
-    "$engine"/{api,api_tree,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
+    "$engine"/{api,api_tree,api_managed,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
     "$engine"/{api_config_io,api_settings,defaults,user_defaults}.c \
     "$engine"/{api_policy,policy,records,verify,identity,inventory,image}.c \
     "$common"/{memory,entropy,random}.c
@@ -79,6 +79,8 @@ gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/home_tree.c" "$engine/api_disk.c" \
     "${objects[@]}" -o tree-check
 gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/configuration.c" "$engine/api_disk.c" \
     "${objects[@]}" -o config-check
+gcc "${flags[@]}" -DACCT_DISK_TEST "$checks/managed.c" "$engine/api_disk.c" \
+    "${objects[@]}" -o managed-check
 gcc "${flags[@]}" "$checks/provider.c" "$engine/cli/password.c" "$archive" -o provider-check
 gcc "${flags[@]}" "$checks/parallel.c" "$archive" -o parallel-check
 gcc "${flags[@]}" "$checks/channel.c" "$engine"/{api_channel,executor}.c -o channel-check
@@ -87,6 +89,7 @@ gcc "${flags[@]}" "$checks/channel.c" "$engine"/{api_channel,executor}.c -o chan
 ./fail-restart-check
 ./tree-check
 ./config-check
+./managed-check
 mkdir provider parallel
 (cd provider && ../provider-check)
 (cd parallel && ../parallel-check)
@@ -342,4 +345,5 @@ group_case k17 2 unchanged groupadd -g 1004 -g 1007 extra
 group_case k18 2 unchanged groupadd -g 1004 --gid=1004 extra
 bash "$checks/linux_defaults.sh" "$bin" "$run_dir"
 bash "$checks/linux_home.sh" "$bin" "$run_dir"
+bash "$checks/linux_managed.sh" "$bin" "$run_dir"
 echo WARD-ACCT-LINUX-PASS

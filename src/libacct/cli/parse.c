@@ -394,6 +394,43 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
     return 0;
 }
 
+/* Only retry an unsupported invocation. The regular grammar takes
+ * precedence, including flags used as a comment or other option value.
+ * Strip one delivery flag and reparse the remaining ordinary edit. */
+static int physical(ac_span *argv, size_t argc, ac_cmd_request *request, ac_cmd_binding *binding,
+                    ac_cmd_list *list, cli_request *out)
+{
+    int move = same(argv[0], text("usermod"));
+    if (!move && !same(argv[0], text("userdel")))
+        return 2;
+    ac_span short_flag = text(move ? "-m" : "-r");
+    ac_span long_flag = text(move ? "--move-home" : "--remove");
+    size_t pos = 0;
+    for (size_t i = 1; i < argc; ++i) {
+        if (same(argv[i], text("--")))
+            break;
+        if (move && (same(argv[i], text("-d")) || same(argv[i], text("--home")))) {
+            ++i;
+            continue;
+        }
+        if (same(argv[i], short_flag) || same(argv[i], long_flag)) {
+            if (pos)
+                return 2;
+            pos = i;
+        }
+    }
+    if (!pos)
+        return 2;
+    memmove(argv + pos, argv + pos + 1, (argc - pos - 1) * sizeof(*argv));
+    ac_group_error error;
+    if (ac_cmd_parse_dispatch(argv, argc - 1, request, binding, list, &error) ||
+        request->kind != AC_CMD_EDIT || request->count != 1 ||
+        request->changes[0].kind != (move ? AC_USER_HOME : AC_USER_DROP))
+        return 2;
+    out->home_op = move ? CLI_HOME_MOVE : CLI_HOME_REMOVE;
+    return 0;
+}
+
 int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *index,
               const cli_config *cfg, cli_request *out)
 {
@@ -431,13 +468,16 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
             /* An omitted -k is resolved again by storage from the pinned
              * configuration. Only an explicit argv value can outlive it. */
             out->skel = home.skel;
-            out->make_home = 1;
+            out->home_op = CLI_HOME_CREATE;
         }
     } else if (ac_cmd_parse_dispatch(argv, n + 1, &request, &binding, &list, &error)) {
-        return ac_cmd_numeric_group_name(argv, n + 1) ? 3 : 2;
+        if (ac_cmd_numeric_group_name(argv, n + 1))
+            return 3;
+        if (physical(argv, n + 1, &request, &binding, &list, out))
+            return 2;
     }
     int rc = translate(&request, &binding, &list, index, cfg, out);
-    if (rc || !out->make_home)
+    if (rc || (out->home_op != CLI_HOME_CREATE && out->home_op != CLI_HOME_MOVE))
         return rc;
     for (size_t i = 0; i < out->count; ++i)
         if (out->changes[i].kind == AC_USER_HOME)

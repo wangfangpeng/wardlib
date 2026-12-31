@@ -32,8 +32,8 @@ static const struct {
      "SHELL]"},
     {"usermod", "[-u UID] [-g GROUP] [-l NEW] [-a|-r] [-G GROUPS] [-c TEXT] [-d HOME] [-s SHELL] "
                 "[-e DAY] [-f DAYS] "
-                "USER | (-L|-U) USER"},
-    {"userdel", "USER"},
+                "USER | (-L|-U) USER | -m -d /home/LEAF USER"},
+    {"userdel", "[-r] USER"},
     {"chage", "[-l [-i] | [-d DAY] [-m MIN] [-M MAX] [-W WARN] [-I INACTIVE] [-E EXPIRE]] USER"},
 #if ACCT_PASSWORD
     {"chpasswd", "-e (encoded synthetic workspace batch from standard input)"},
@@ -189,10 +189,20 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
                   uint64_t expected, uint64_t generation)
 {
     int defaults = request->mode == CLI_EDIT_DEFAULTS;
-    acct_scope scope = {.until = actor->expires,
-                        .mask = defaults             ? AC_API_DEFAULTS
-                                : request->make_home ? AC_API_HOME
-                                                     : 0};
+    acct_scope scope = {.until = actor->expires, .mask = defaults ? AC_API_DEFAULTS : 0};
+    switch (request->home_op) {
+    case CLI_HOME_CREATE:
+        scope.mask |= AC_API_HOME;
+        break;
+    case CLI_HOME_MOVE:
+        scope.mask |= AC_API_MOVE;
+        break;
+    case CLI_HOME_REMOVE:
+        scope.mask |= AC_API_REMOVE;
+        break;
+    case CLI_HOME_NONE:
+        break;
+    }
     if (ward_rand_bytes(&scope.request, sizeof(scope.request)) != WARD_OK || !scope.request)
         return 1;
     for (size_t i = 0; i < request->count; ++i)
@@ -218,7 +228,7 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
         cli_same_settings(view, generation)) {
         if (defaults)
             prepared = ac_api_defaults_plan(view, request->rendered, &plan);
-        else if (request->make_home)
+        else if (request->home_op == CLI_HOME_CREATE)
             prepared = ac_api_prepare_home(domain, actor, view, &intent, request->skel, &plan);
         else
             prepared = acct_prepare(domain, actor, view, &intent, &plan);
@@ -229,7 +239,7 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
         if (acct_cancel_op(domain, actor, &query.id, &result) != ACCT_OK ||
             result.phase != ACCT_OLD)
             return cli_uncertain(&query.id);
-        return request->make_home && prepared == ACCT_DENIED ? 12 : 1;
+        return request->home_op && prepared == ACCT_DENIED ? 12 : 1;
     }
     int unchanged = ac_api_plan_unchanged(plan);
     acct_rc rc = acct_apply(domain, actor, &plan, &result);
@@ -277,7 +287,7 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     }
     acct_view_drop(&view);
     /* The prefix anchors account files, not a home-delivery parent. */
-    if (!code && prefix && request.make_home)
+    if (!code && prefix && request.home_op)
         code = 2;
     if (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS)) {
         /* No reservation. Reconfirm the generation of both inputs and
@@ -353,6 +363,8 @@ int main(int argc, char **argv)
                    "Profile %s, gshadow %s. IDs 1000-60000, synthetic system IDs 995-999.\n"
                    "No system force or system range override. For useradd -m, precreate workspace\n"
                    "home and selected etc/LEAF (0700). Ordinary users only.\n"
+                   "Move or quarantine only unchanged managed homes. No directory actions with "
+                   "-P.\n"
                    "For defaults edits, precreate default (0700). Explicit useradd files must\n"
                    "set LOG_INIT=no for creation in this profile. No mail or login records.\n"
                    "After an uncertain update, query the original ID before any further action.\n",
