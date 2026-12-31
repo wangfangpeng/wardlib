@@ -33,6 +33,7 @@ acct_rc ac_api_store_open(const acct_config *cfg, ac_api_store **out)
     if (!rc) {
         (*out)->retention = cfg->retention;
         (*out)->recipients = cfg->recipients;
+        (*out)->member = cfg->member;
         rc = ad_leave(*out, ACCT_OK);
         if (rc)
             ac_api_store_close(out);
@@ -116,11 +117,18 @@ static ad_receipt *find(ac_api_store *s, const acct_id *id)
     return NULL;
 }
 
+static int member_matches(const ac_member_grant *p, const ad_receipt *r)
+{
+    return r->scope.mask == p->mask && r->scope.request == p->request &&
+           r->scope.until == p->until && r->epoch - (r->phase == ACCT_NEW) == p->epoch &&
+           ad_member_same(&p->stamp, &r->member);
+}
+
 static acct_rc bound(ac_api_store *s, const acct_actor *a, const acct_id *id, ad_receipt **out)
 {
     ad_receipt *r = find(s, id);
     if (!r || expired(r, a) || (r->keep_until != UINT64_MAX && s->watermark >= r->keep_until) ||
-        !owned(r, a))
+        !owned(r, a) || (ac_member_mask(r->allowed) && !member_matches(&s->member, r)))
         return ACCT_UNKNOWN;
     *out = r;
     return ACCT_OK;
@@ -145,10 +153,33 @@ acct_rc ac_api_store_reserve(ac_api_store *s, const acct_actor *a, const acct_sc
         return rc;
     if (a->now < s->watermark)
         return ad_leave(s, ACCT_CONFLICT);
+    int member = ac_member_mask(scope->mask);
+    if (member &&
+        (a->role != ACCT_GROUP_ADMIN || a->allowed != scope->mask ||
+         s->member.mask != scope->mask || s->member.request != scope->request ||
+         s->member.until != scope->until || s->member.epoch != s->active.ids.version.epoch))
+        return ad_leave(s, ACCT_CONFLICT);
+    if (member) {
+        ad_sources *live = malloc(sizeof(*live));
+        if (!live)
+            return ad_leave(s, ACCT_LIMIT);
+        rc = ad_sources_read(s->dir, live);
+        if (!rc && live->generation != s->member.stamp.generation)
+            rc = ACCT_CONFLICT;
+        (void)ward_memzero(live, sizeof(*live));
+        free(live);
+        if (rc)
+            return ad_leave(s, rc);
+    }
     ad_receipt *slot = NULL;
     for (size_t i = 0; i < AD_SLOTS; ++i) {
         ad_receipt *r = &s->slots[i];
         int stale = expired(r, a);
+        if (r->number && r->scope.request == scope->request && member &&
+            ac_member_mask(r->allowed) && r->grant == a->grant && r->session == a->session &&
+            r->service == a->service &&
+            (!member_matches(&s->member, r) || r->phase != ACCT_RESERVED))
+            return ad_leave(s, ACCT_CONFLICT);
         if (r->number && r->scope.request == scope->request && owned(r, a)) {
             if (stale)
                 return ad_leave(s, ACCT_UNKNOWN);
@@ -171,6 +202,8 @@ acct_rc ac_api_store_reserve(ac_api_store *s, const acct_actor *a, const acct_sc
                          .epoch = s->active.ids.version.epoch,
                          .keep_until = deadline(s, scope->until),
                          .phase = ACCT_RESERVED};
+    if (member)
+        slot->member = s->member.stamp;
     if (scope->mask == AC_API_RESET_ALL) {
         rc = failure_basis(s, &slot->failure_basis);
         if (rc)

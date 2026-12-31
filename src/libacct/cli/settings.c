@@ -58,6 +58,7 @@ static int settings(const acct_view *view, const ac_scratch *index, cli_config *
     if (rc) {
         static const char *const names[AC_UD_KEYS + 1] = {[AC_UD_HOME] = "HOME",
                                                           [AC_UD_SKEL] = "SKEL",
+                                                          [AC_UD_USRSKEL] = "USRSKEL",
                                                           [AC_UD_GROUP] = "GROUP",
                                                           [AC_UD_GROUPS] = "GROUPS"};
         return problem("default/useradd", rc, issue.line, issue.previous, names[issue.key]);

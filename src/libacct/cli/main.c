@@ -239,6 +239,8 @@ int cli_execute(acct_domain *domain, const acct_actor *actor, const char *tool, 
 {
     if (!domain || !actor || !tool || (!args && n))
         return 2;
+    if (actor->role == ACCT_GROUP_ADMIN)
+        return !prefix && !strcmp(tool, "gpasswd") ? cli_delegate(domain, actor, args, n) : 2;
     if (actor->role == ACCT_SELF_AGE)
         return !prefix && !strcmp(tool, "chage") ? cli_self_age(domain, actor, args, n) : 2;
     if (actor->allowed == AC_API_SYSTEM_FORCE)

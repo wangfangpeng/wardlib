@@ -26,7 +26,7 @@ if(APPLE)
     set_source_files_properties("${common}/memory.c" PROPERTIES COMPILE_DEFINITIONS
         "__STDC_WANT_LIB_EXT1__=1;WARD_DEV01_APPLE_HOST=1")
 endif()
-set(engine api.c api_self.c api_force.c api_groups.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_managed.c api_home.c api_admin.c sort.c api_import.c api_secret.c
+set(engine api.c api_delegate.c api_delivery.c api_self.c api_force.c api_groups.c api_config_io.c api_settings.c defaults.c user_defaults.c api_tree.c api_managed.c api_home.c api_admin.c sort.c api_import.c api_secret.c
     api_failure.c api_fail_settings.c failure.c api_store.c api_codec.c records.c verify.c identity.c inventory.c image.c
     api_policy.c policy.c "${PROJECT_SOURCE_DIR}/src/wardlib/utf8.c"
     "${common}/memory.c" "${common}/entropy.c" "${common}/random.c")
@@ -67,7 +67,7 @@ endfunction()
 acct_check(abi "${Python3_EXECUTABLE}" -B "${checks}/abi.py" ${abi})
 
 # Only the executor links internal adapters. Those symbols stay out of the ABI.
-add_library(acct_commands OBJECT cli/main.c cli/self_age.c cli/system_force.c cli/fail_admin.c cli/interactive.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
+add_library(acct_commands OBJECT cli/main.c cli/delegate.c cli/self_age.c cli/system_force.c cli/fail_admin.c cli/interactive.c cli/admin.c cli/password.c cli/parse.c cli/age_adapter.c age_display.c
     command.c cli/settings.c api_path.c)
 acct_flags(acct_commands)
 target_compile_definitions(acct_commands PRIVATE ACCT_PASSWORD=1)
@@ -127,13 +127,19 @@ foreach(case IN ITEMS system_force self_age no_log)
     acct_check(${case} "${Python3_EXECUTABLE}" -B "${checks}/isolated.py" $<TARGET_FILE:acct_${case}>)
 endforeach()
 
+add_executable(acct_delegate "${checks}/delegate.c" api_disk.c $<TARGET_OBJECTS:acct_engine>
+               $<TARGET_OBJECTS:acct_commands>)
+acct_fixture(acct_delegate)
+target_compile_definitions(acct_delegate PRIVATE ACCT_DISK_TEST)
+acct_check(delegate "${Python3_EXECUTABLE}" -B "${checks}/isolated.py" $<TARGET_FILE:acct_delegate>)
+
 add_executable(acct_group_pages "${checks}/group_pages.c" ${objects})
 acct_fixture(acct_group_pages)
 acct_check(group_pages acct_group_pages)
 
 add_executable(acct_interruptions "${checks}/restart.c" api_disk.c $<TARGET_OBJECTS:acct_engine>)
 acct_fixture(acct_interruptions)
-foreach(case IN ITEMS home_tree configuration managed all_failures split_restart)
+foreach(case IN ITEMS home_tree configuration managed all_failures split_restart delivery)
   add_executable(acct_${case} "${checks}/${case}.c" api_disk.c $<TARGET_OBJECTS:acct_engine>)
   acct_fixture(acct_${case})
   target_compile_definitions(acct_${case} PRIVATE ACCT_DISK_TEST)

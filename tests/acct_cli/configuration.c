@@ -219,6 +219,8 @@ static int plans(int gs, int change)
     WARD_CHECK(ac_api_defaults_plan(v, TEXT(OLD "LOG_INIT=yes\n"), &p) != ACCT_OK && !p);
     WARD_CHECK(ac_api_defaults_plan(v, TEXT("HOME=/two\n"), &p) == ACCT_DENIED && !p);
     WARD_CHECK(ac_api_defaults_plan(v, TEXT(OLD "VENDOR_KEY=on\n"), &p) == ACCT_DENIED && !p);
+    WARD_CHECK(ac_api_defaults_plan(v, TEXT(OLD "USRSKEL=/other\n"), &p) == ACCT_DENIED && !p);
+    WARD_CHECK(ac_api_defaults_plan(v, TEXT(NEXT "USRSKEL=\n"), &p) == ACCT_DENIED && !p);
     WARD_CHECK(ac_api_defaults_plan(v, TEXT(OLD "EXPIRE=2031-02-29\n"), &p) != ACCT_OK && !p);
     if (change == 4) {
         WARD_CHECK(!symlinkat("useradd", fd, SAVE));

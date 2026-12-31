@@ -4,6 +4,7 @@
 /* Trusted execution boundary, never the public or installed account ABI. */
 #include <ward/acct.h>
 #include "api_force.h"
+#include "api_delegate.h"
 #include "image.h"
 #include "failure.h"
 
@@ -30,10 +31,16 @@ typedef enum {
 #define AC_API_REMOVE AC_API_BIT(AC_API_ADMIN_END + 3)
 #define AC_API_DIRECTORIES (AC_API_HOME | AC_API_MOVE | AC_API_REMOVE)
 #define AC_API_NO_LOG AC_API_BIT(AC_API_ADMIN_END + 6)
+#define AC_API_MEMBER_ADD AC_API_BIT(AC_API_ADMIN_END + 7)
+#define AC_API_MEMBER_REMOVE AC_API_BIT(AC_API_ADMIN_END + 8)
 #define AC_API_COMMANDS (AC_API_V2 | AC_API_MOVE | AC_API_REMOVE)
+static inline int ac_member_mask(uint64_t mask)
+{
+    return mask == AC_API_MEMBER_ADD || mask == AC_API_MEMBER_REMOVE;
+}
 static inline int ac_api_allowed_valid(uint64_t mask)
 {
-    if (mask == AC_API_RESET_ALL || mask == AC_API_SYSTEM_FORCE)
+    if (mask == AC_API_RESET_ALL || mask == AC_API_SYSTEM_FORCE || ac_member_mask(mask))
         return 1;
     if ((mask & AC_API_NO_LOG) && (!(mask & AC_API_BIT(AC_USER_CREATE)) || (mask & AC_API_IMPORT)))
         return 0;
@@ -77,7 +84,8 @@ typedef enum {
     ACCT_VERIFY_ONLY,
     ACCT_FAIL_LIST,
     ACCT_FAIL_RESET,
-    ACCT_SELF_AGE
+    ACCT_SELF_AGE,
+    ACCT_GROUP_ADMIN
 } acct_role;
 
 /* A monitor supplies this binding independently of the requested name.
@@ -112,6 +120,9 @@ typedef struct ac_api_profile ac_api_profile;
 typedef struct {
     uint64_t domain, grant, session, service;
 } ac_no_log_policy;
+/* Trusted, per-recipient monitor registration. The callback must durably
+ * commit its effect and duplicate marker together before returning OK. */
+acct_rc ac_api_deliver_one(acct_domain *d, const acct_actor *actor);
 struct acct_config {
     int fd, gshadow;
     void *context;
@@ -131,7 +142,11 @@ struct acct_config {
     acct_rc (*approve_seed)(void *context, const acct_id *operation, const ac_id_snapshot *target,
                             ac_scheme scheme, uint32_t rounds);
     acct_rc (*profile)(void *context, const ac_id_snapshot *target, ac_api_profile *out);
+    uint64_t delivery_recipient;
+    acct_rc (*deliver)(void *context, uint64_t domain, const acct_event *event);
     acct_rc (*self_identity)(void *context, const acct_actor *actor, ac_api_self *out);
+    ac_member_grant member;
+    acct_rc (*member_current)(void *context, const acct_actor *actor, ac_member_grant *out);
 };
 struct acct_scope {
     uint64_t request, until, mask;
@@ -147,6 +162,10 @@ struct acct_intent {
     size_t count;
 };
 int ac_api_force_allowed(const acct_domain *d, const acct_actor *a);
+int ac_api_member_allowed(const acct_domain *d, const acct_actor *a);
+acct_rc ac_api_member_current(acct_domain *d, const acct_actor *a, acct_actor *who);
+acct_rc ac_api_member_plan(acct_domain *d, const acct_actor *a, const ac_change *request,
+                           acct_id *issued, acct_plan **out);
 acct_rc ac_api_force_check(const acct_view *v, const acct_intent *in, uint64_t requested);
 acct_rc ac_api_force_noop(const acct_view *v);
 acct_rc ac_api_force_prepare(acct_domain *d, const acct_actor *a, const acct_view *v,

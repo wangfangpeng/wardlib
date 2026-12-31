@@ -493,6 +493,12 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
             return 2;
         if (home.make_home ||
             (!home.no_home && !home.system && cfg->login.values[AC_DEF_CREATE_HOME].value)) {
+            /* An explicit secondary tree cannot be silently dropped or
+             * replaced by -k, which selects only the primary template. */
+            if (cfg->user.lines[AC_UD_USRSKEL]) {
+                fputs("USRSKEL delivery is unavailable in this workspace.\n", stderr);
+                return 2;
+            }
             ac_span skel = home.skel.size ? home.skel : cfg->user.values[AC_UD_SKEL];
             unsigned mode = cfg->user.mode_line || cfg->user.mask_line ? cfg->user.home_mode : 0700;
             if (home.system || !cli_home_path(skel, 1) || mode > 0777 || (mode & 07722u) != 0700u)
@@ -515,4 +521,28 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
         if (out->changes[i].kind == AC_USER_HOME)
             return cli_home_path(out->changes[i].value, 0) ? 0 : 2;
     return 2;
+}
+
+/* Transfer the grammar's single membership edit, never its broad admin
+ * role. The monitor supplies independent authorization for this spelling. */
+int cli_member_command(char *const *args, size_t n, ac_change *change)
+{
+    if (!change)
+        return 2;
+    *change = (ac_change){0};
+    if (!args || !n || n >= AC_CMD_ARGS)
+        return 2;
+    ac_span argv[AC_CMD_ARGS] = {{"gpasswd", 7}};
+    for (size_t i = 0; i < n; ++i) {
+        if (!args[i])
+            return 2;
+        argv[i + 1] = text(args[i]);
+    }
+    ac_cmd_request r;
+    if (ac_cmd_parse(argv, n + 1, &r) != ACCT_OK || r.tool != AC_TOOL_GPASSWD ||
+        r.kind != AC_CMD_EDIT || r.count != 1 ||
+        (r.changes[0].kind != AC_GROUP_ADD_MEMBER && r.changes[0].kind != AC_GROUP_REMOVE_MEMBER))
+        return 2;
+    *change = r.changes[0];
+    return 0;
 }

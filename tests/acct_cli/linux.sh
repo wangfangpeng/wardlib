@@ -43,17 +43,25 @@ read -r link_name <<< "$(pkg-config --libs-only-l libacct)"
 read -r private <<< "$(pkg-config --static --libs-only-other libacct)"
 [[ $link_name == -lacct && $private == -pthread ]]
 
-# Keep the real disk object separate from the interruptible one.
-gcc "${flags[@]}" -I"$source_root/src/wardlib" -c "$source_root/src/wardlib/utf8.c" \
-    "$engine"/{api,api_tree,api_managed,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c \
-    "$engine"/{api_config_io,api_settings,api_fail_settings,defaults,user_defaults}.c \
-    "$engine"/{api_policy,policy,records,verify,identity,inventory,image,api_groups,api_force,api_self}.c \
-    "$common"/{memory,entropy,random}.c
-objects=(*.o)
-gcc "${flags[@]}" -c "$engine/api_disk.c"
-archive="$stage/lib/libacct.a"
-ar rcs "$archive" "${objects[@]}" api_disk.o
-gcc -shared -pthread -Wl,-z,defs -o "$stage/lib/libacct.so" "${objects[@]}" api_disk.o
+# The engine also selects the delegation policy at compile time. Rebuild it
+# per profile and keep the normal disk object out of the interruption tests.
+sources=("$source_root/src/wardlib/utf8.c"
+         "$engine"/{api,api_tree,api_managed,api_home,api_admin,sort,api_import,api_secret,api_failure,failure,api_store,api_codec}.c
+         "$engine"/{api_config_io,api_settings,api_fail_settings,defaults,user_defaults}.c
+         "$engine"/{api_policy,policy,records,verify,identity,inventory,image,api_groups,api_force,api_self}.c
+         "$engine"/{api_delivery,api_delegate}.c
+         "$common"/{memory,entropy,random}.c)
+for gs in 0 1; do
+    profile=(-DACCT_GSHADOW="$gs" -DACCT_CORE="$((1-gs))")
+    mkdir "objects-$gs"
+    (cd "objects-$gs" && gcc "${flags[@]}" "${profile[@]}" -I"$source_root/src/wardlib" -c "${sources[@]}")
+    gcc "${flags[@]}" "${profile[@]}" -c "$engine/api_disk.c" -o "disk-$gs.o"
+    objects=("objects-$gs"/*.o)
+    archive="$run_dir/core.a"
+    if [[ $gs == 1 ]]; then archive="$stage/lib/libacct.a"; fi
+    ar rcs "$archive" "${objects[@]}" "disk-$gs.o"
+done
+gcc -shared -pthread -Wl,-z,defs -o "$stage/lib/libacct.so" "${objects[@]}" disk-1.o
 nm -D -g --defined-only -P "$stage/lib/libacct.so" | awk '{print $1}' | sort > shared.txt
 readelf -W --syms "$archive" |
     awk '($5=="GLOBAL"||$5=="WEAK") && ($6=="DEFAULT"||$6=="PROTECTED") && $7!="UND" {print $8}' |
@@ -275,13 +283,21 @@ group_pages() {
 
 for gs in 0 1; do
     profile=(-DACCT_GSHADOW="$gs" -DACCT_CORE="$((1-gs))")
+    objects=("objects-$gs"/*.o)
+    archive="$run_dir/core.a"
+    if [[ $gs == 1 ]]; then archive="$stage/lib/libacct.a"; fi
     gcc "${flags[@]}" "${profile[@]}" "$checks/capacity.c" "$archive" -o capacity-check
     mkdir "capacity-$gs"
     (cd "capacity-$gs" && ../capacity-check)
     echo "PASS receipt capacity gshadow=$gs"
+    gcc "${flags[@]}" "${profile[@]}" -DACCT_DISK_TEST "$checks/delivery.c" \
+        "$engine/api_disk.c" "${objects[@]}" -o delivery-check
+    mkdir "delivery-$gs"
+    (cd "delivery-$gs" && ../delivery-check)
+    echo "PASS synthetic notification receiver gshadow=$gs"
     bin="$run_dir/bin-$gs"
     mkdir "$bin"
-    cli=("$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin,system_force,self_age}.c
+    cli=("$engine"/cli/{main,admin,password,parse,age_adapter,settings,interactive,fail_admin,system_force,self_age,delegate}.c
          "$engine"/{age_display,command,api_path}.c)
     gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 "$engine/cli/entry.c" \
         "${cli[@]}" "$archive" -o "$bin/cli"
@@ -292,6 +308,11 @@ for gs in 0 1; do
         (cd "$probe-$gs" && "../$probe-check")
         echo "PASS scoped $probe replay gshadow=$gs"
     done
+    gcc "${flags[@]}" "${profile[@]}" -DACCT_PASSWORD=1 -DACCT_DISK_TEST \
+        "$checks/delegate.c" "${cli[@]}" "$engine/api_disk.c" "${objects[@]}" -o delegate-check
+    mkdir "delegate-$gs"
+    (cd "delegate-$gs" && ../delegate-check)
+    echo "PASS scoped membership checks gshadow=$gs"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/maintain.c" \
         "$engine/api_path.c" "$archive" -o "$bin/maintain"
     gcc "${flags[@]}" "${profile[@]}" "$engine/cli/preflight.c" \

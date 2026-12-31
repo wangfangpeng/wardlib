@@ -521,8 +521,48 @@ static int conflict(ac_span existing)
     return close(fd);
 }
 
+/* Requesting an explicit second template must fail before any tree or
+ * account is made visible, even if the first template is valid. */
+static int second_template(int empty)
+{
+    int fd = setup(0, 1);
+    WARD_CHECK(fd >= 0 && !mkdirat(fd, "default", 0700));
+    const char *user = empty ? "LOG_INIT=no\nUSRSKEL=\n" : "LOG_INIT=no\nUSRSKEL=/usr/etc/skel\n";
+    WARD_CHECK(!write_item(fd, "default/useradd", 0600, user, strlen(user)));
+    acct_actor a = actor(ACCT_ADMIN);
+    acct_config cfg = {
+        .fd = fd, .context = &a, .current = current, .retention = 120, .recipients = 1};
+    acct_domain *d = NULL;
+    acct_scope scope = {.request = 9,
+                        .until = 100,
+                        .mask = AC_API_HOME | AC_API_BIT(AC_GROUP_CREATE) |
+                                AC_API_BIT(AC_USER_CREATE) | AC_API_BIT(AC_USER_HOME)};
+    acct_query q = {0};
+    acct_view *v = NULL;
+    acct_plan *p = NULL;
+    acct_result result;
+    WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK && acct_issue_op(d, &a, &scope, &q.id) == ACCT_OK);
+    WARD_CHECK(acct_snapshot(d, &a, &q, &v) == ACCT_OK);
+    const ac_change edits[] = {{.kind = AC_GROUP_CREATE, .name = NAME, .id = 1001},
+                               {.kind = AC_USER_CREATE, .name = NAME, .id = 1001, .primary = 1001},
+                               {.kind = AC_USER_HOME, .name = NAME, .value = SPAN("/home/sample")}};
+    acct_intent in = {q.id, 1, edits, 3};
+    WARD_CHECK(acct_prepare(d, &a, v, &in, &p) == ACCT_DENIED && !p);
+    WARD_CHECK(ac_api_prepare_home(d, &a, v, &in, SPAN("/etc/skel"), &p) == ACCT_DENIED && !p);
+    acct_view_drop(&v);
+    WARD_CHECK(acct_cancel_op(d, &a, &q.id, &result) == ACCT_OK && result.phase == ACCT_OLD);
+    struct stat st;
+    acct_summary summary;
+    WARD_CHECK(fstatat(fd, "home/sample", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT);
+    WARD_CHECK(acct_workspace_status(fd, &summary) == ACCT_OK && summary.epoch == 1 &&
+               summary.accounts == 1 && summary.group_rows == 1);
+    acct_close(&d);
+    return close(fd);
+}
+
 int main(void)
 {
+    WARD_CHECK(!second_template(0) && !second_template(1));
     WARD_CHECK(!limits() && !refused() && !legacy());
     for (enum position pos = STAGED; pos <= AFTER_SYNC; ++pos)
         WARD_CHECK(!projected(pos));

@@ -18,6 +18,7 @@ static int reading(ac_user_source src)
     WARD_CHECK(d.group == 1000 && !d.group_count && d.inactive == -1 && d.log_init &&
                !d.create_mail);
     WARD_CHECK(MATCH(d.values[AC_UD_HOME], "/home") && MATCH(d.values[AC_UD_SKEL], "/etc/skel"));
+    WARD_CHECK(MATCH(d.values[AC_UD_USRSKEL], "/usr/etc/skel"));
     WARD_CHECK(!d.values[AC_UD_EXPIRE].size && !d.values[AC_UD_SHELL].size);
     WARD_CHECK(d.mask == 022 && d.home_mode == 0755 && !d.mask_line && !d.mode_line);
     for (size_t k = 0; k < AC_UD_KEYS; ++k)
@@ -32,7 +33,7 @@ static int reading(ac_user_source src)
     src.login = &login;
     src.file = S(" # note\r\n\nENV.2=not shown\nUMASK=0000\nGROUP = staff\nGROUPS=0,users\n"
                  "HOME=/var/homes\nINACTIVE=9223372036854775807\nEXPIRE=2000-02-29\nSHELL=/bin/sh\n"
-                 "SKEL=/templates\nCREATE_MAIL_SPOOL=yes\nLOG_INIT=no");
+                 "SKEL=/templates\nCREATE_MAIL_SPOOL=yes\nLOG_INIT=no\nUSRSKEL=/extra");
     WARD_CHECK(!ac_user_defaults_read(&src, &d, &issue));
     WARD_CHECK(d.group == 10 && d.group_count == 2 && d.groups[0] == 0 && d.groups[1] == 1000);
     WARD_CHECK(d.warnings == 2 && d.first_unknown == 3 && d.create_mail && !d.log_init &&
@@ -40,6 +41,7 @@ static int reading(ac_user_source src)
     WARD_CHECK(d.mask == 027 && d.home_mode == 0750 && d.mask_line == 1 && !d.mode_line);
     for (size_t k = 0; k < AC_UD_KEYS; ++k)
         WARD_CHECK(d.lines[k] == k + 5);
+    WARD_CHECK(MATCH(d.values[AC_UD_USRSKEL], "/extra"));
     WARD_CHECK(!ac_defaults_parse(S("UMASK 0000\nHOME_MODE 0700"), 14, &login, NULL));
     WARD_CHECK(!ac_user_defaults_read(&src, &d, NULL) && !d.mask && d.home_mode == 0700 &&
                d.mode_line == 2 && d.login_source == 14);
@@ -97,6 +99,10 @@ static int errors(ac_user_source src)
     BAD("LOG_INIT=on", AC_DEF_FORMAT, 1);
     BAD("CREATE_MAIL_SPOOL=", AC_DEF_FORMAT, 1);
     BAD("SKEL=../../skel", AC_DEF_FORMAT, 1);
+    BAD("USRSKEL=other", AC_DEF_FORMAT, 1);
+    BAD("USRSKEL=/home/../other", AC_DEF_FORMAT, 1);
+    BAD("USRSKEL=\nUSRSKEL=/extra", AC_DEF_DUPLICATE, 2);
+    WARD_CHECK(issue.key == AC_UD_USRSKEL && issue.previous == 1);
     BAD("INACTIVE=-2", AC_DEF_FORMAT, 1);
     BAD("INACTIVE=05", AC_DEF_FORMAT, 1);
     BAD("INACTIVE=", AC_DEF_FORMAT, 1);
@@ -234,7 +240,8 @@ static int operations(ac_user_source src)
     char dest[512];
     memset(dest, '!', sizeof(dest));
     ac_span show = S("GROUP=1000\nGROUPS=\nHOME=/home\nINACTIVE=-1\nEXPIRE=\nSHELL=\n"
-                     "SKEL=/etc/skel\nCREATE_MAIL_SPOOL=no\nLOG_INIT=yes\n");
+                     "SKEL=/etc/skel\nUSRSKEL=/usr/etc/skel\n"
+                     "CREATE_MAIL_SPOOL=no\nLOG_INIT=yes\n");
     WARD_CHECK(!ac_user_defaults_command(&src, SHOW, dest, show.size, &r, &issue));
     WARD_CHECK(r.action == AC_UD_SHOW && !r.selected && r.source == 8 && r.login_source == 9 &&
                r.length == show.size && !memcmp(dest, show.data, r.length) &&
@@ -265,7 +272,8 @@ static int operations(ac_user_source src)
     WARD_CHECK(!ac_user_defaults_command(&src, ARGS(S("useradd"), S("--defaults")), next,
                                          sizeof(next), &r, NULL));
     show = S("GROUP=10\nGROUPS=\nHOME=/new\nINACTIVE=0\nEXPIRE=2028-02-29\nSHELL=\n"
-             "SKEL=/etc/skel\nCREATE_MAIL_SPOOL=no\nLOG_INIT=no\n");
+             "SKEL=/etc/skel\nUSRSKEL=/usr/etc/skel\n"
+             "CREATE_MAIL_SPOOL=no\nLOG_INIT=no\n");
     WARD_CHECK(r.action == AC_UD_SHOW && r.length == show.size &&
                !memcmp(next, show.data, r.length));
     WARD_CHECK(!ac_user_defaults_command(&src,

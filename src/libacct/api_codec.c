@@ -5,7 +5,7 @@
 
 /* Frame header and digest, bounded identity rows, every receipt slot and
  * both home and failure extensions must fit simultaneously before publication. */
-_Static_assert(256 + AC_ROWS * (9 * 8 + AC_ID_NAME_MAX + AC_HISTORY_BYTES) + AD_SLOTS * 15 * 8 +
+_Static_assert(256 + AC_ROWS * (9 * 8 + AC_ID_NAME_MAX + AC_HISTORY_BYTES) + AD_SLOTS * 21 * 8 +
                        AD_HOMES_BYTES + AC_API_FAIL_BYTES <=
                    AD_WIRE,
                "metadata frame capacity");
@@ -18,7 +18,9 @@ static int duplicate(const ad_receipt *slots, size_t at)
         if (r->number == prior->number ||
             (r->phase == ACCT_NEW && prior->phase == ACCT_NEW && r->epoch == prior->epoch) ||
             (r->grant == prior->grant && r->session == prior->session &&
-             r->service == prior->service && r->allowed == prior->allowed &&
+             r->service == prior->service &&
+             (r->allowed == prior->allowed ||
+              (ac_member_mask(r->allowed) && ac_member_mask(prior->allowed))) &&
              r->scope.request == prior->scope.request))
             return 1;
     }
@@ -187,10 +189,22 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
         FIELD(r->tables);
         int all = r->scope.mask == AC_API_RESET_ALL;
         int force = r->scope.mask == AC_API_SYSTEM_FORCE;
+        int member = ac_member_mask(r->scope.mask);
         uint64_t users = (1u << AC_PASSWD) | (1u << AC_SHADOW);
         uint64_t groups = (1u << AC_GROUP) | (s->gshadow ? (1u << AC_GSHADOW) : 0u);
         if (all)
             FIELD(r->failure_basis);
+        if (member) {
+            FIELD(r->member.admin);
+            FIELD(r->member.admin_serial);
+            FIELD(r->member.member);
+            FIELD(r->member.member_serial);
+            FIELD(r->member.gid);
+            FIELD(r->member.generation);
+            uint64_t uids = word(w, ((uint64_t)r->member.real_uid << 32) | r->member.member_uid);
+            r->member.real_uid = (uint32_t)(uids >> 32);
+            r->member.member_uid = (uint32_t)uids;
+        }
         r->phase = (acct_phase)limited(w, (uint64_t)r->phase, ACCT_NEW);
         if (!r->number || r->number > s->serial || !r->grant || !r->session || !r->service ||
             !r->scope.request || !r->scope.until || !r->scope.mask ||
@@ -203,6 +217,10 @@ static void records(wire *w, ac_api_store *s, ac_image *image)
             !ac_api_scope_valid(r->scope.mask) || r->changes > (all ? AC_ROWS : AC_API_BATCH) ||
             ((r->tables == AD_FAILURES) != (all && r->phase == ACCT_NEW)) ||
             (force && r->phase == ACCT_NEW && (r->changes > 2 || r->tables != groups)) ||
+            (member && (!s->gshadow || r->allowed != r->scope.mask ||
+                        !ad_member_valid(&r->member, r->epoch - (r->phase == ACCT_NEW),
+                                         ids->version.issued) ||
+                        (r->phase == ACCT_NEW && (r->changes != 1 || r->tables != groups)))) ||
             ((r->scope.mask & AC_API_NO_LOG) && r->phase == ACCT_NEW &&
              (r->tables & users) != users) ||
             (r->tables > AD_DEFAULTS && r->tables != AD_FAILURES) ||

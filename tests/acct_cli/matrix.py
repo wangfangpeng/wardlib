@@ -349,6 +349,7 @@ def observe(folder, sandbox, core, gshadow):
             require(b"Last password change" in p.stdout, key + " missing age summary")
         elif key == "useradd.05":
             require(b"HOME=/home\n" in p.stdout and b"GROUP=1000\n" in p.stdout and
+                    b"SKEL=/etc/skel\nUSRSKEL=/usr/etc/skel\n" in p.stdout and
                     b"LOG_INIT=no\n" in p.stdout, key + " defaults")
         elif tool in ("pwck", "grpck") and status == "只读":
             require(not p.stdout, key + " unexpected read-only output")

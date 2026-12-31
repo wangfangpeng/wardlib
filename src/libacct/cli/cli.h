@@ -49,6 +49,7 @@ typedef struct {
 } cli_request;
 
 int cli_home_path(ac_span value, int skel);
+int cli_member_command(char *const *args, size_t n, ac_change *change);
 
 /* Parse against one read snapshot (NULL only for targeted failure operations).
  * On success keep argv and out alive

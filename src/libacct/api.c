@@ -8,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-_Static_assert(AC_API_ADMIN_END + 6 < 64, "the operation mask must cover every edit");
+_Static_assert(AC_API_ADMIN_END + 8 < 64, "the operation mask must cover every edit");
 _Static_assert(sizeof(acct_id) == 16, "IDs are opaque 16-byte values");
 
 static void discard(void *data, size_t size)
@@ -68,7 +68,9 @@ static acct_rc sample(acct_domain *d, const acct_actor *claimed, acct_actor *who
         return ACCT_DENIED;
     d->clock = who->now;
     if (!who->grant || !who->session || !who->service || who->role < ACCT_INSPECT ||
-        who->role > ACCT_SELF_AGE || !ac_api_allowed_valid(who->allowed) ||
+        who->role > ACCT_GROUP_ADMIN || !ac_api_allowed_valid(who->allowed) ||
+        ((who->role == ACCT_GROUP_ADMIN) != ac_member_mask(who->allowed)) ||
+        (who->role == ACCT_GROUP_ADMIN && !ac_api_member_allowed(d, who)) ||
         (who->role == ACCT_SELF_AGE && (who->allowed || !d->cfg.self_identity)) ||
         !log_exception(d, who) ||
         (who->allowed == AC_API_SYSTEM_FORCE && !ac_api_force_allowed(d, who)) ||
@@ -145,6 +147,8 @@ acct_rc acct_open(const acct_config *cfg, acct_domain **out)
     if (!rc && !log_exception(d, &who))
         rc = ACCT_DENIED;
     if (!rc && who.allowed == AC_API_SYSTEM_FORCE && !ac_api_force_allowed(d, &who))
+        rc = ACCT_DENIED;
+    if (!rc && who.role == ACCT_GROUP_ADMIN && !ac_api_member_allowed(d, &who))
         rc = ACCT_DENIED;
     if (rc != ACCT_OK) {
         ac_api_store_close(&d->store);
@@ -656,8 +660,11 @@ static acct_rc receipt(acct_domain *d, const acct_actor *a, const acct_id *op, a
         return code;
     }
     acct_actor who;
-    acct_rc rc = ac_api_authorize(
-        d, a, a && a->role == ACCT_FAIL_RESET ? ACCT_FAIL_RESET : ACCT_ADMIN, &who);
+    acct_rc rc =
+        a && a->role == ACCT_GROUP_ADMIN
+            ? ac_api_member_current(d, a, &who)
+            : ac_api_authorize(d, a, a && a->role == ACCT_FAIL_RESET ? ACCT_FAIL_RESET : ACCT_ADMIN,
+                               &who);
     if (rc != ACCT_OK)
         return rc;
     acct_result result = {0};
@@ -867,8 +874,10 @@ static acct_rc commit(acct_domain *d, const acct_actor *a, const acct_plan *p, a
         return ACCT_INVALID;
     if (d != p->domain)
         return ACCT_DENIED;
+    int delegated = ac_member_mask(p->scope.mask);
     acct_actor who;
-    acct_rc rc = ac_api_authorize(d, a, ACCT_ADMIN, &who);
+    acct_rc rc =
+        delegated ? ac_api_member_current(d, a, &who) : ac_api_authorize(d, a, ACCT_ADMIN, &who);
     if (rc != ACCT_OK)
         return rc;
     if (!same(&p->who, &who) || who.now >= p->who.expires)
@@ -879,7 +888,8 @@ static acct_rc commit(acct_domain *d, const acct_actor *a, const acct_plan *p, a
     /* The lookup was read-only. Re-sample authority before the store
      * acquires its writer and checks the receipt and epoch atomically. */
     acct_actor final;
-    rc = ac_api_authorize(d, &who, ACCT_ADMIN, &final);
+    rc = delegated ? ac_api_member_current(d, &who, &final)
+                   : ac_api_authorize(d, &who, ACCT_ADMIN, &final);
     if (rc != ACCT_OK)
         return rc;
     if (final.now >= p->scope.until || final.expires < p->scope.until)

@@ -302,7 +302,10 @@ def exercise(bindir, root, core, gshadow):
     # allow a selected but unsupported source to turn into a silent fallback.
     receipts = (space / ".acct.state").read_bytes()
     before = files()
-    require(b"HOME=/home\n" in run("useradd", "-D"), "missing built-in default")
+    builtin = run("useradd", "-D")
+    require(b"HOME=/home\n" in builtin and
+            b"SKEL=/etc/skel\nUSRSKEL=/usr/etc/skel\nCREATE_MAIL_SPOOL=no\n" in builtin,
+            "missing built-in default")
     login, directory = space / "login.defs", space / "default"
     user = directory / "useradd"
 
@@ -515,7 +518,43 @@ def exercise(bindir, root, core, gshadow):
     for data in (b"LOG_INIT=yes\n", b"LOG_INIT=no\nCREATE_MAIL_SPOOL=yes\n"):
         configure(user, data)
         run("useradd", "invalid", code=2)
-    configure(user, b"LOG_INIT=no\nGROUP=first\n")
+    # The second template is a displayed logical value only. Preserve the
+    # source verbatim and refuse even with a usable primary override.
+    configure(login, limits + b"CREATE_HOME yes\n")
+    before = files()
+    for value in (b"", b"/usr/etc/skel", b"/usr/etc/alt"):
+        initial = (b"LOG_INIT=no\nGROUP=first\n USRSKEL = " + value +
+                   b"  # retained\r\nSHELL=/bin/sh\n")
+        configure(user, initial)
+        receipts = (space / ".acct.state").read_bytes()
+        default = value or b"/usr/etc/skel"
+        output = run("useradd", "-D")
+        require(b"SKEL=/etc/skel\nUSRSKEL=" + default + b"\nCREATE_MAIL_SPOOL=no\n" in output,
+                "secondary template display order or value")
+        run("useradd", "deferred", code=2, diag=(b"USRSKEL",))
+        run("useradd", "-m", "-k", "/etc/skel", "deferred", code=2, diag=(b"USRSKEL",))
+        require(receipts == (space / ".acct.state").read_bytes() and
+                not (home / "deferred").exists() and user.read_bytes() == initial,
+                "unsupported secondary template reserved or wrote data")
+        run("useradd", "-D", "-s", "/bin/false")
+        require(user.read_bytes() == initial.replace(b"/bin/sh", b"/bin/false") and
+                backup.read_bytes() == initial, "defaults edit rewrote secondary template")
+    receipts = (space / ".acct.state").read_bytes()
+    kept = user.read_bytes(), backup.read_bytes()
+    run("useradd", "-D", "--usrskel", "/usr/etc/other", code=2)
+    require((user.read_bytes(), backup.read_bytes()) == kept, "unexpected secondary template editor")
+    for invalid in (b"USRSKEL=\nUSRSKEL=/next\n", b"USRSKEL=/same\nUSRSKEL=/same\n",
+                    b"USRSKEL=relative\n", b"USRSKEL=/other/../root\n"):
+        configure(user, invalid)
+        run("useradd", "-D", code=1, diag=(b"USRSKEL",))
+        run("useradd", "-D", "-e", "", code=1, diag=(b"USRSKEL",))
+        require(user.read_bytes() == invalid, "invalid secondary template rewritten")
+    require(before == files() and receipts == (space / ".acct.state").read_bytes(),
+            "secondary template validation changed workspace")
+    configure(user, b"LOG_INIT=no\nGROUP=first\nUSRSKEL=/usr/etc/alt\n")
+    run("useradd", "-M", "metaonly")
+    require(row("passwd", "metaonly")[5] == "/home/metaonly" and
+            not (home / "metaonly").exists(), "secondary template blocked metadata-only operation")
     run("acct-fsck")
     require(row("passwd", "beta")[3] == row("group", "beta")[2], "reopen lost user or group")
     require(not list(empty.iterdir()), "alternate directory modified")

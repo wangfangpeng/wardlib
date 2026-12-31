@@ -6,11 +6,11 @@
 #define LIT(s) ((ac_span){(s), sizeof(s) - 1})
 
 static const char *const keys[AC_UD_KEYS] = {
-    [AC_UD_GROUP] = "GROUP",      [AC_UD_GROUPS] = "GROUPS",
-    [AC_UD_HOME] = "HOME",        [AC_UD_INACTIVE] = "INACTIVE",
-    [AC_UD_EXPIRE] = "EXPIRE",    [AC_UD_SHELL] = "SHELL",
-    [AC_UD_SKEL] = "SKEL",        [AC_UD_CREATE_MAIL] = "CREATE_MAIL_SPOOL",
-    [AC_UD_LOG_INIT] = "LOG_INIT"};
+    [AC_UD_GROUP] = "GROUP",       [AC_UD_GROUPS] = "GROUPS",
+    [AC_UD_HOME] = "HOME",         [AC_UD_INACTIVE] = "INACTIVE",
+    [AC_UD_EXPIRE] = "EXPIRE",     [AC_UD_SHELL] = "SHELL",
+    [AC_UD_SKEL] = "SKEL",         [AC_UD_CREATE_MAIL] = "CREATE_MAIL_SPOOL",
+    [AC_UD_LOG_INIT] = "LOG_INIT", [AC_UD_USRSKEL] = "USRSKEL"};
 
 static int equals(ac_span s, const char *str)
 {
@@ -235,6 +235,12 @@ static ac_def_rc setting(const ac_scratch *index, ac_span line, ac_user_defaults
         ++pos;
     if (pos < line.size && line.data[pos] != '#')
         return AC_DEF_FORMAT;
+    /* Empty USRSKEL displays the built-in path. Keep its explicit source
+     * line for home-delivery policy and never make the value editable. */
+    if (k == AC_UD_USRSKEL && !value.size) {
+        d->lines[k] = issue->line;
+        return AC_DEF_OK;
+    }
     ac_def_rc rc = convert(index, k, value, d);
     if (!rc) {
         d->values[k] = value;
@@ -268,6 +274,7 @@ static ac_def_rc parse(const ac_user_source *src, ac_user_defaults *d, ac_user_i
                                        [AC_UD_EXPIRE] = LIT(""),
                                        [AC_UD_SHELL] = LIT(""),
                                        [AC_UD_SKEL] = LIT("/etc/skel"),
+                                       [AC_UD_USRSKEL] = LIT("/usr/etc/skel"),
                                        [AC_UD_LOG_INIT] = LIT("yes"),
                                        [AC_UD_CREATE_MAIL] = src->mail_default == AC_UD_MAIL_YES
                                                                  ? LIT("yes")
@@ -447,8 +454,14 @@ static size_t render(char *destination, ac_span file, const ac_user_defaults *ol
     writer w = {.dest = destination};
     unsigned pending = patch->selected;
     if (!pending) {
-        for (ac_user_key k = 0; k < AC_UD_KEYS; ++k)
-            emit_key(&w, k, old->values[k]);
+        /* Output order follows shadow. Existing key numbers and edit
+         * selection bits remain independent of the new display field. */
+        static const ac_user_key order[] = {
+            AC_UD_GROUP, AC_UD_GROUPS, AC_UD_HOME,    AC_UD_INACTIVE,    AC_UD_EXPIRE,
+            AC_UD_SHELL, AC_UD_SKEL,   AC_UD_USRSKEL, AC_UD_CREATE_MAIL, AC_UD_LOG_INIT};
+        _Static_assert(sizeof(order) / sizeof(*order) == AC_UD_KEYS, "useradd -D display keys");
+        for (size_t i = 0; i < AC_UD_KEYS; ++i)
+            emit_key(&w, order[i], old->values[order[i]]);
         return w.used;
     }
 

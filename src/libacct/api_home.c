@@ -72,7 +72,9 @@ static int select_template(const acct_view *v, ac_span selected, ac_api_home *h)
     int ok = !ac_index_files(files, v->image->gshadow, v->image->split, &index).error &&
              !ac_user_defaults_read(&source, &user, NULL);
     (void)ward_memzero(&index, sizeof(index));
-    if (!ok)
+    /* Delivery currently seals one source tree. An explicit second
+     * source, even empty or accompanied by -k, cannot be ignored. */
+    if (!ok || user.lines[AC_UD_USRSKEL])
         return 0;
     if (!selected.data && !selected.size)
         selected = user.values[AC_UD_SKEL];

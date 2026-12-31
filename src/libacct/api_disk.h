@@ -13,6 +13,7 @@ typedef struct {
     uint64_t epoch, keep_until, outstanding, changes, tables;
     acct_phase phase;
     uint64_t failure_basis;
+    ac_member_stamp member;
 } ad_receipt;
 
 /* Stateless between calls except for the private descriptor, domain key and
@@ -20,6 +21,7 @@ typedef struct {
 struct ac_api_store {
     int dir, gshadow;
     ac_domain key;
+    ac_member_grant member;
     uint64_t retention, recipients;
     uint64_t serial, watermark;
     ad_receipt slots[AD_SLOTS];

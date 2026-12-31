@@ -17,6 +17,7 @@ typedef enum {
     AC_UD_SKEL,
     AC_UD_CREATE_MAIL,
     AC_UD_LOG_INIT,
+    AC_UD_USRSKEL, /* Display only. A source line does not grant template access. */
     AC_UD_KEYS
 } ac_user_key;
 

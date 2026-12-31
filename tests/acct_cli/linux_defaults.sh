@@ -88,6 +88,11 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
         [[ -s out && ! -s err ]]
         grep -qx 'GROUP=1000' out
         grep -qx 'HOME=/home' out
+        grep -qx 'USRSKEL=/usr/etc/skel' out
+        case $id in
+            u01) [[ $(wc -c < out) == 128 ]] ;;
+            u02) [[ $(digest out) == "$ref_out" ]] ;;
+        esac
     elif ((rc)); then
         [[ ! -s out && -s err ]]
     else
@@ -133,6 +138,55 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
 done < "$inputs"
 [[ $case_number == 24 ]]
 echo "PASS defaults 24 reference cases replayed"
+
+# Supplemental upstream observations use the same nine-key fixture as u02.
+# Compare the complete display and the selected destination line only. Our
+# five-key editor must preserve all unselected lines, including an empty one.
+for preset in absent custom empty duplicate; do
+    prepare_defaults standard
+    ref=a43adcab531be336bad83e1a0456ff1510210c5cc88853bdf95ad0e4e4c25683
+    case "$preset" in
+        custom)
+            printf 'USRSKEL=/usr/etc/alt\n' >> "$settings"
+            ref=c9ffe4661ab818c30f0dbfaf49a4d4cc5a5c00cb900a004ef8ea5e7bd9d97535
+            ;;
+        empty) printf 'USRSKEL=\n' >> "$settings" ;;
+        duplicate) printf 'USRSKEL=/usr/etc/first\nUSRSKEL=/usr/etc/second\n' >> "$settings" ;;
+    esac
+    cp "$settings" original
+    rc=0
+    invoke useradd -D > out 2> err || rc=$?
+    cmp before-.acct.state "$work/.acct.state"
+    cmp original "$settings"
+    if [[ $preset == duplicate ]]; then
+        [[ $rc == 1 && ! -s out && -s err ]]
+        rc=0
+        invoke useradd -D -s /bin/false > out 2> err || rc=$?
+        [[ $rc == 1 && ! -s out && -s err && ! -e $settings- ]]
+        cmp original "$settings"
+        cmp before-.acct.state "$work/.acct.state"
+        continue
+    fi
+    [[ $rc == 0 && ! -s err && $(digest out) == "$ref" ]]
+    invoke useradd -D -s /bin/false > out 2> err
+    [[ ! -s out && ! -s err ]]
+    cmp original "$settings-"
+    sed 's|^SHELL=/bin/sh$|SHELL=/bin/false|' original > amended
+    cmp amended "$settings"
+    if [[ $preset == absent ]]; then continue; fi
+    # A display value does not authorize a second template tree.
+    mkdir "$work/home" "$work/etc" "$work/etc/skel"
+    cp "$work/.acct.state" before-tree
+    rc=0
+    invoke useradd -m -k /etc/skel orchard > out 2> err || rc=$?
+    [[ $rc == 2 && ! -s out && -s err && ! -e $work/home/orchard ]]
+    cmp before-tree "$work/.acct.state"
+    cmp before-passwd "$work/passwd"
+    invoke useradd -M -g base orchard
+    cmp amended "$settings"
+    cmp original "$settings-"
+done
+echo "PASS USRSKEL display, restricted defaults edit and tree boundary"
 
 # Separate candidate-only round trip. Retain a previous backup during an
 # equal-value assignment, then replace it only when the main file changes.
