@@ -20,10 +20,29 @@ endif()
 
 # Compile the interface proposals only. Do not link them with private fixtures.
 foreach(std IN ITEMS 99 11)
-    add_library(acct_contract_c${std} OBJECT contract.c)
+    add_library(acct_contract_c${std} OBJECT contract.c pre03_consumer.c)
     set_target_properties(acct_contract_c${std} PROPERTIES C_STANDARD ${std})
     target_include_directories(acct_contract_c${std} PRIVATE contract)
     ward_apply_flags(acct_contract_c${std})
+    # Reject both inclusion orders for the intended diagnostic, not any failure.
+    foreach(order IN ITEMS candidate_first private_first)
+        if(order STREQUAL "candidate_first")
+            set(first "ward/acct.h")
+            set(second "domain.h")
+            set(reason "Never include a candidate ABI and HOST fixture declarations together")
+        else()
+            set(first "domain.h")
+            set(second "ward/acct.h")
+            set(reason "Private domain fixtures and the candidate interface are distinct")
+        endif()
+        set(mixed "acct.pre03_reject_${order}_c${std}")
+        add_test(NAME "${mixed}" COMMAND "${CMAKE_COMMAND}" -DRESULT=failure
+            "-DEXPECTED=${reason}" -P "${PROJECT_SOURCE_DIR}/tests/dev00/expect.cmake" --
+            "${CMAKE_C_COMPILER}" "-std=c${std}" -fsyntax-only -x c
+            "-I${CMAKE_CURRENT_SOURCE_DIR}/contract" "-I${model}"
+            -include "${first}" -include "${second}" "${CMAKE_CURRENT_SOURCE_DIR}/contract.c")
+        set_tests_properties("${mixed}" PROPERTIES LABELS acct TIMEOUT 30)
+    endforeach()
 endforeach()
 add_test(NAME acct.metadata COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/metadata.cmake")
 set_tests_properties(acct.metadata PROPERTIES LABELS acct TIMEOUT 10)
@@ -51,6 +70,8 @@ acct_model_test(policy "${model}/identity.c" "${model}/policy.c" "${PROJECT_SOUR
 acct_model_test(image ${image_core} "${common_memory}")
 acct_model_test(sort "${model}/sort.c" ${image_core} "${common_memory}")
 acct_model_test(domain ${domain_core} "${common_memory}")
+acct_model_test(pre03_binding ${domain_core} "${common_memory}")
+target_link_libraries(acct_pre03_binding PRIVATE Threads::Threads)
 acct_model_test(ledger ${ledger_core})
 acct_model_test(dispatch ${dispatch_core} "${common_memory}")
 set(group_cli_core ${dispatch_core} "${model}/group_cli.c" "${model}/option_policy.c")
@@ -208,7 +229,9 @@ if(WARD_DEV09_FUZZ)
     endforeach()
 endif()
 
-set(acct_sources "${model}/verify.c" "${model}/domain_internal.h" "${model}/domain_state.h"
+set(acct_sources "${CMAKE_CURRENT_SOURCE_DIR}/pre03_binding.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pre03_consumer.c"
+    "${model}/verify.c" "${model}/domain_internal.h" "${model}/domain_state.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/option_policy_vectors.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch_fixture.h" "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch_restart.c"
     "${model}/batch_failure.h" "${model}/batch_failure.c" "${CMAKE_CURRENT_SOURCE_DIR}/archive_batch.c"
@@ -264,7 +287,7 @@ foreach(source IN LISTS acct_sources)
 endforeach()
 
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
-foreach(name IN ITEMS catalog recovery command_scope evidence)
+foreach(name IN ITEMS catalog recovery command_scope evidence pre03)
     add_test(NAME acct.${name} COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/${name}.py")
     set_tests_properties(acct.${name} PROPERTIES LABELS acct TIMEOUT 20)

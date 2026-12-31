@@ -4,7 +4,7 @@
 
 [宿主进展与复现](reviews/acct-host.md)以 [PRE-02](reviews/acct-pre02.md) 为起点，使用下表的批次编号定位预研成果。设备准入和验收状态只依据[入口证据](templates/libacct-entry.csv)。
 
-2026-12-31　[产品化差距专项评审](reviews/acct-product-gap.md)基于 `86adbe9` 核对宿主代码、平台依赖与产品范围。[后续开发任务清单](libacct-product-backlog.md)列出当前可开展的 PRE-03～06、并行补证及正式准入后的分批验收。[R1 已选 A](../architecture_decisions.md)，首发采用 `CLI_PROFILE=standard`，按 AC-09/10 交付阶段二全部 P0、P1 工具并独立复验 core。
+2026-12-31　[产品化差距专项评审](reviews/acct-product-gap.md)基于 `86adbe9` 核对宿主代码、平台依赖与产品范围。[后续开发任务清单](libacct-product-backlog.md)列出 PRE-03～06、并行补证及正式准入后的分批验收。[R1 已选 A](../architecture_decisions.md)，首发采用 `CLI_PROFILE=standard`，按 AC-09/10 交付阶段二全部 P0、P1 工具并独立复验 core。
 
 ## 分界与责任
 
@@ -35,7 +35,7 @@ AC 与 FL 编号链接[专项矩阵](../design/libacct/compatibility.md)。除 P
 
 | 批次 | 直接依赖 | 实现和交付件 | 必测失败与退出证据 |
 | --- | --- | --- | --- |
-| PRE | 规格、详设和计划评审 | 命令及配置清单校验、合成单行解析与多文件约束、决定恢复模型（[PRE-01](reviews/libacct-review.md)），以及[稳定身份与代次验证（PRE-02）](reviews/acct-pre02.md)。另跑阶段一修复回归 | 负夹具、容量边界、未决恢复和重复中断。只报 HOST |
+| PRE | 规格、详设和计划评审 | 命令及配置清单校验、合成单行解析与多文件约束、决定恢复模型（[PRE-01](reviews/libacct-review.md)），以及[稳定身份与代次验证（PRE-02）](reviews/acct-pre02.md)。新增[接口与调用边界（PRE-03）](reviews/acct-pre03.md)。另跑阶段一修复回归 | 负夹具、容量边界、未决恢复和重复中断。只报 HOST |
 | AC-00 | PRE、正式准入 | 平台能力表、域句柄、错误与清零、兼容开关、私有接口及 libacct.pc 候选 | TARGET 编译和负组合，AT-14 平台子项。TST-07 正式验收留阶段三 |
 | AC-01 | 00 | 记录编解码、索引、稳定 ID 与代次、acct_verify、存量预检分类 | AC01/04/15。坏行、重名、缺 root、无权限、缺绑定、同名重建和只读导入报告 |
 | AC-02 | 00 | 目录句柄、唯一全局锁封装、状态锁、信号、同目录暂存、备用副本、同步原语 | AC02/03。两进程和多线程、超时、写短、只读、空间不足，超时无部分写入 |

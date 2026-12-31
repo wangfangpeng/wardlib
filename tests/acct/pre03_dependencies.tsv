@@ -1,0 +1,21 @@
+source	dependency	layer	policy	next_step
+tests/acct/pre03_consumer.c	ward/acct.h	candidate	compile-only	外部样例仅包含候选头，测试对象不链接到库
+tests/acct/contract/ward/acct.h	stddef.h	candidate	allow	只用标准类型，不要求额外私有头
+tests/acct/contract/ward/acct.h	stdint.h	candidate	allow	按架构验证固定宽度值，不序列化结构
+src/libacct/domain_internal.h	dispatch.h	private	split	把执行端数据投影移入库私有契约，命令分派保留在库外
+src/libacct/dispatch.h	command.h	private	outside	工具持有解析和分派，避免核心经由工具包含命令类型
+src/libacct/command.h	domain.h	private	outside	命令层调用冻结接口，逐步去掉私有域结构
+src/libacct/domain.c	age_display.h	private	split	日期计算与呈现分开，核心只保留数值，语言和显示归工具
+src/libacct/credential.h	check.h	private	replace	改用经批准的 libward 原生检查与代次契约，避免直接引用引擎私有类型
+src/libacct/policy.c	text.h	private	replace	通过受支持的文本接口获取 UTF-8 校验与计数，不复制引擎实现
+src/libacct/domain.c	ward_common.h	private	internal	保留公共层清零与内存语义，不向候选头暴露
+src/libacct/archive.c	archive_failcmd.h	fixture	host-only	归档和专用命令回调仅作对照，不进入产品
+src/libacct/archive_failcmd.h	dispatch.h	fixture	host-only	拆出受信计数库操作，命令负责解析和输出
+cmake/pkgconfig/libacct.pc.in	libward	package	requires-private	验证安装树静态依赖闭包
+cmake/pkgconfig/libacct.pc.in	-lcrypt	package	libs-private	目标 C 库能力由平台验证
+cmake/pkgconfig/libacct.pc.in	-pthread	package	libs-private	验证线程依赖和目标锁语义
+libacct	CLI	proposed	forbid	工具只调用库，不能反向链接
+libacct	PAM	proposed	forbid	PAM 调用库，核心不依赖 PAM
+libacct	compat	proposed	forbid	不调用兼容外壳
+libacct	tests	proposed	forbid	不链接测试对象
+libacct	archive	proposed	forbid	不使用 HOST 私有归档后端
