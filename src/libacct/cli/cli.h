@@ -53,6 +53,13 @@ typedef enum {
     CLI_DUPLICATE_USER,
     CLI_UID_OCCUPIED,
     CLI_MISSING_MEMBER,
+    CLI_NOT_MEMBER,
+    CLI_NO_TTY,
+    CLI_HELP_ONLY,
+    CLI_USAGE_GROUP,
+    CLI_USAGE_NONE,
+    CLI_USAGE_APPEND,
+    CLI_USAGE_REMOVE,
     CLI_MISSING_TARGET,
     CLI_MISSING_AGE,
     CLI_HOME_PARENT,
@@ -63,6 +70,8 @@ typedef struct {
     uint64_t gid;
     cli_error_cause cause;
     char name[65];
+    char group[65];
+    int usage;
 } cli_error_info;
 typedef struct {
     cli_mode mode;

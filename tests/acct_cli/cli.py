@@ -48,11 +48,13 @@ def exercise(bindir, root, core, gshadow):
             require(p.stderr == expected_err, f"{tool} unexpected error text")
         return p.stdout
 
+    pages = {}
     for tool in BASE + EXTRA:
         if core and tool in EXTRA:
             require(not (bindir / tool).exists(), f"{tool} in core build")
             continue
-        require(b"--workspace" in run(tool, "--help", workspace=None), "missing workspace usage")
+        pages[tool] = run(tool, "--help", workspace=None)
+        require(b"--workspace" in pages[tool], "missing workspace usage")
         run(tool, "placeholder", code=2, workspace=None)
     for flag in ("-a", "--append"):
         for help_flag in ("-h", "--help"):
@@ -85,9 +87,9 @@ def exercise(bindir, root, core, gshadow):
     run("userdel", "root", code=2)
     run("chpasswd", "--unknown", code=2)
     run("chpasswd", "-e", code=2)
-    run("chpasswd", code=2)
+    run("chpasswd")
     run("faillock", "--user", "missing", code=1,
-        expected_err=b"faillock: account unavailable.\n")
+        expected_err=b"faillock: Error no such user: missing\n")
     run("faillock", "--reset", code=2 if core else 0)
     run("faillock", "--user", "missing", "--user", "root", code=2)
     receipts = (space / ".acct.state").read_bytes()
@@ -397,7 +399,7 @@ def exercise(bindir, root, core, gshadow):
     run("useradd", "-D", "-s", "/bin/sh")
     backup = directory / "useradd-"
     require(not backup.exists(), "backup invented on first edit")
-    require(run("faillock", "--user", "beta") == status, "defaults invalidated failure state")
+    require(run("faillock", "--user=beta") == status, "defaults invalidated failure state")
     require(user.read_bytes() == b"SHELL=/bin/sh\n" and user.stat().st_mode & 0o7777 == 0o600,
             "first defaults edit or mode")
     run("useradd", "nolog", code=2, diag=(b"login-record",))
@@ -440,7 +442,14 @@ def exercise(bindir, root, core, gshadow):
                        (("-b", "/bad path", "--base-dir=/next"), 3), (("-b/old", "-b"), 2),
                        (("-s", "/first", "-s", "/next"), 2), (("-e", "2031-02-29"), 3),
                        (("-m",), 2), (("-D",), 2), (("-u", "2801"), 2)):
-        run("useradd", "-D", *args, code=code, diag=(b"Invalid defaults value",) if code == 3 else ())
+        exact = pages["useradd"] if args[0] in ("-m", "-u") else None
+        run("useradd", "-D", *args, code=code, diag=(b"Invalid defaults value",) if code == 3 else (),
+            expected_err=exact)
+    for args in (("--create-home",), ("--uid", "2801")):
+        run("useradd", "--defaults", *args, code=2, expected_err=pages["useradd"])
+    generic = b"Invalid arguments or unsupported operation.\n"
+    for bad in ("2031-02-29", "text/field", "bad\nword", "z" * 65):
+        run("chage", "-d", bad, "alpha", code=2, expected_err=generic)
     for value in ("invalid/path", "bad body", "newline\ntext", "z" * 65, "can't", "-KPASS_MIN_DAYS=4"):
         run("useradd", "-D", "-s", value, code=3, expected_err=b"Invalid defaults value.\n")
     for key in ("-e", "-f"):

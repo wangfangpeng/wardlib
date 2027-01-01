@@ -117,8 +117,126 @@ static int run(int gs)
     return 0;
 }
 
+/* Change the damaged workspace during the last authorization callback.
+ * The checker may only diagnose the exact primary file it inspected. */
+enum primary_action {
+    STABLE,
+    RESTORE_PRIMARY,
+    REPLACE_PRIMARY,
+    REPLACE_BACKUP,
+    CHANGE_MODE,
+    CHANGE_CONFIG,
+    MISSING_STATE,
+    PENDING,
+    LOSS_OF_GRANT,
+    LOSS_OF_RIGHTS,
+    EXPIRED
+};
+
+typedef struct {
+    observer monitor;
+    int users, changed;
+    enum primary_action action;
+} primary_probe;
+
+static acct_rc primary_sample(void *context, acct_actor *who)
+{
+    primary_probe *p = context;
+    observer *o = &p->monitor;
+    *who = o->who;
+    if (++o->count != o->trigger)
+        return ACCT_OK;
+    int dir = o->root;
+    const char *name = p->users ? "passwd" : "group";
+    const char *backup = p->users ? "passwd-" : "group-";
+    switch (p->action) {
+    case STABLE:
+        break;
+    case RESTORE_PRIMARY:
+    case REPLACE_PRIMARY:
+    case REPLACE_BACKUP: {
+        const char *source = p->action == REPLACE_PRIMARY ? name : backup;
+        const char *dest = p->action == REPLACE_BACKUP ? backup : name;
+        if (copy_table(dir, dir, source, "replacement", 0644) ||
+            renameat(dir, "replacement", dir, dest))
+            return ACCT_IO;
+        break;
+    }
+    case CHANGE_MODE:
+        if (fchmodat(dir, name, 0600, 0))
+            return ACCT_IO;
+        break;
+    case CHANGE_CONFIG:
+    case PENDING: {
+        const char *path = p->action == PENDING ? ".acct.prepared" : "login.defs";
+        int fd = openat(dir, path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0 || close(fd))
+            return ACCT_IO;
+        break;
+    }
+    case MISSING_STATE:
+        if (renameat(dir, ".acct.state", dir, "held"))
+            return ACCT_IO;
+        break;
+    case LOSS_OF_GRANT:
+        ++who->grant;
+        break;
+    case LOSS_OF_RIGHTS:
+        who->allowed = AC_API_BIT(AC_USER_NAME);
+        break;
+    case EXPIRED:
+        who->now = who->expires;
+        break;
+    }
+    p->changed = 1;
+    return ACCT_OK;
+}
+
+static int primary(int gs, int users, enum primary_action action)
+{
+    char path[] = "primary.XXXXXX";
+    WARD_CHECK(mkdtemp(path));
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    WARD_CHECK(dir >= 0 && ac_api_store_init(dir, gs) == ACCT_OK);
+    primary_probe probe = {.users = users, .action = action};
+    observer *o = &probe.monitor;
+    o->root = dir;
+    o->who = (acct_actor){.role = ACCT_ADMIN,
+                          .service = 2,
+                          .session = 3,
+                          .grant = 4,
+                          .now = 7,
+                          .expires = 100,
+                          .allowed = AC_API_COMMANDS};
+    acct_config cfg = {.fd = dir,
+                       .gshadow = gs,
+                       .context = &probe,
+                       .current = primary_sample,
+                       .retention = 30,
+                       .recipients = 1};
+    WARD_CHECK(acct_open(&cfg, &o->d) == ACCT_OK);
+    int fd = openat(dir, users ? "passwd" : "group", O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW);
+    WARD_CHECK(fd >= 0 && write(fd, "bad\n", 4) == 4 && !close(fd));
+    o->count = 0;
+    o->trigger = 2;
+    ac_issue issue = ad_primary_issue(o->d, &o->who, users);
+    WARD_CHECK(probe.changed && o->count == o->trigger);
+    if (action == STABLE)
+        WARD_CHECK(issue.error == AC_COLUMNS && issue.table == (users ? AC_PASSWD : AC_GROUP) &&
+                   issue.line == 2 && issue.field == 2);
+    else
+        WARD_CHECK(!issue.error && !issue.line && !issue.field);
+    acct_close(&o->d);
+    WARD_CHECK(!close(dir));
+    return 0;
+}
+
 int main(void)
 {
     WARD_CHECK(!run(0) && !run(1));
+    for (int gs = 0; gs <= 1; ++gs)
+        for (int users = 0; users <= 1; ++users)
+            for (enum primary_action action = STABLE; action <= EXPIRED; ++action)
+                WARD_CHECK(!primary(gs, users, action));
     return 0;
 }

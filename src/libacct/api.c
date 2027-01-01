@@ -561,6 +561,7 @@ static acct_rc fail_call(acct_domain *d, const acct_actor *a, ac_api_fail_call *
     call->event = local.event;
     call->result = local.result;
     call->view = local.view;
+    call->settled_empty = local.settled_empty;
     return rc;
 }
 
@@ -594,16 +595,40 @@ acct_rc ac_api_fail_reset_all(acct_domain *d, const acct_actor *a, const acct_id
     return rc;
 }
 
-acct_rc ac_api_fail_query(acct_domain *d, const acct_actor *a, ac_span name, ac_fail_view *out)
+static acct_rc fail_read(acct_domain *d, const acct_actor *a, ac_span name, ac_fail_view *out,
+                         int *settled_empty)
 {
+    if (settled_empty)
+        *settled_empty = 0;
     if (!out)
         return ACCT_INVALID;
     *out = (ac_fail_view){0};
+    if (settled_empty && (!a || a->role != ACCT_FAIL_ADMIN))
+        return ACCT_DENIED;
     ac_api_fail_call call = {.action = AFAIL_QUERY, .name = name};
     acct_rc rc = fail_call(d, a, &call);
-    if (rc == ACCT_OK)
+    if (rc == ACCT_OK) {
         *out = call.view;
+        if (settled_empty)
+            *settled_empty = call.settled_empty;
+    }
     return rc;
+}
+
+acct_rc ac_api_fail_query(acct_domain *d, const acct_actor *a, ac_span name, ac_fail_view *out)
+{
+    return fail_read(d, a, name, out, NULL);
+}
+
+acct_rc ac_api_fail_observe(acct_domain *d, const acct_actor *a, ac_span name, ac_fail_view *out,
+                            int *settled_empty)
+{
+    if (!settled_empty) {
+        if (out)
+            *out = (ac_fail_view){0};
+        return ACCT_INVALID;
+    }
+    return fail_read(d, a, name, out, settled_empty);
 }
 
 acct_rc ac_api_fail_reserve(acct_domain *d, const acct_actor *a, ac_span name, uint64_t request,

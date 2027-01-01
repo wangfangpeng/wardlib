@@ -565,8 +565,20 @@ static acct_rc execute(ac_api_store *s, const acct_actor *actor, const ac_fail_p
     } else if (!same_policy(policy, &st->policy)) {
         return ACCT_CONFLICT;
     }
-    if (call->action == AFAIL_QUERY)
-        return status(ac_fail_query(st, &current, now, &call->view));
+    if (call->action == AFAIL_QUERY) {
+        acct_rc rc = status(ac_fail_query(st, &current, now, &call->view));
+        /* A query may have constructed a transient empty row just above.
+         * Check the stored state and the sampled view under this same lock.
+         * Only a completed clear/success advances both the watermark and
+         * the barrier of a non-exempt empty row. */
+        const ac_fail_view *v = &call->view;
+        call->settled_empty = !rc && actor->role == ACCT_FAIL_ADMIN && st->highest &&
+                              st->barrier == st->revision && !st->count &&
+                              st->at.boot == now.boot && !v->count && !v->remaining && !v->locked &&
+                              !v->permanent && !v->exempt && !v->disabled && !v->marked &&
+                              !v->expired && !v->restricted && !v->clock_alert;
+        return rc;
+    }
     if (call->action == AFAIL_RESERVE)
         return reserve(s, actor, i, call, now);
     if (call->action != AFAIL_CHECKPOINT)

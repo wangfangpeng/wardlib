@@ -144,6 +144,17 @@ static int account(acct_domain *d, sample *m, acct_failure *event)
     acct_failure one, two, success;
     acct_result result;
     ac_fail_view view;
+    int settled = 1;
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_DENIED && !settled &&
+               !view.revision);
+    a->role = ACCT_FAIL_ADMIN;
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, NULL, &settled) == ACCT_INVALID && !settled);
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, NULL) == ACCT_INVALID && !view.revision);
+    WARD_CHECK(ac_api_fail_observe(d, a, S("missing"), &view, &settled) == ACCT_NOT_FOUND &&
+               !settled && !view.revision);
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_OK && !settled &&
+               !view.count);
+    a->role = ACCT_FINALIZE;
     WARD_CHECK(ac_api_fail_query(d, a, S("missing"), &view) == ACCT_NOT_FOUND && !view.revision);
     WARD_CHECK(ac_api_fail_query(d, a, USER, &view) == ACCT_OK && !view.count);
     char name[] = "alice";
@@ -157,6 +168,10 @@ static int account(acct_domain *d, sample *m, acct_failure *event)
     m->revoke = 0;
     WARD_CHECK(ac_api_fail_query(d, a, S("root"), &view) == ACCT_OK && view.exempt);
     WARD_CHECK(ac_api_fail_reserve(d, a, USER, 1, 500, &one) == ACCT_OK);
+    a->role = ACCT_FAIL_ADMIN;
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_OK && !settled &&
+               !view.count); /* Issuing a ticket did not settle the empty row. */
+    a->role = ACCT_FINALIZE;
     WARD_CHECK(ac_api_fail_reserve(d, a, USER, 1, 500, &two) == ACCT_OK &&
                !memcmp(&one.id, &two.id, sizeof(one.id)));
     WARD_CHECK(ac_api_fail_reserve(d, a, S("root"), 1, 500, &two) == ACCT_CONFLICT);
@@ -206,6 +221,9 @@ static int clearing(acct_domain *d, sample *m, const acct_failure *delivered)
                view.remaining == 299);
     WARD_CHECK(ac_api_fail_checkpoint(d, a, USER) == ACCT_DENIED);
     a->role = ACCT_FAIL_ADMIN;
+    int settled;
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_OK && !settled &&
+               view.locked && view.count == 3);
     WARD_CHECK(acct_merge_failure(d, a, delivered, &result) == ACCT_UNKNOWN && !result.epoch);
     acct_failure clear;
     WARD_CHECK(ac_api_fail_reserve(d, a, USER, 5, 500, &clear) == ACCT_OK);
@@ -214,6 +232,19 @@ static int clearing(acct_domain *d, sample *m, const acct_failure *delivered)
     clear.outcome = AC_FAIL_NEUTRAL;
     WARD_CHECK(acct_merge_failure(d, a, &clear, &result) == ACCT_OK && result.phase == ACCT_NEW);
     WARD_CHECK(ac_api_fail_query(d, a, USER, &view) == ACCT_OK && !view.count && !view.locked);
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_OK && settled &&
+               !view.count);
+    m->revoke = 1;
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_DENIED && !settled &&
+               !view.revision);
+    --a->session;
+    m->revoke = 0;
+    ac_fail_time saved = m->instant;
+    m->instant.quality = AC_TIME_UNKNOWN;
+    m->instant.wall = 0;
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_OK && !settled &&
+               view.clock_alert);
+    m->instant = saved;
     a->role = ACCT_FINALIZE;
     acct_failure next;
     WARD_CHECK(ac_api_fail_reserve(d, a, USER, 6, 500, &next) == ACCT_OK);
@@ -222,6 +253,13 @@ static int clearing(acct_domain *d, sample *m, const acct_failure *delivered)
     a->role = ACCT_FAIL_ADMIN;
     WARD_CHECK(acct_merge_failure(d, a, &clear, &result) == ACCT_OK && result.phase == ACCT_NEW);
     WARD_CHECK(ac_api_fail_query(d, a, USER, &view) == ACCT_OK && view.count == 1);
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_OK && !settled &&
+               view.count == 1);
+    m->instant.mono += 901;
+    m->instant.wall += 901;
+    WARD_CHECK(ac_api_fail_observe(d, a, USER, &view, &settled) == ACCT_OK && !settled &&
+               !view.count); /* Effective expiration did not clear stored events. */
+    m->instant = saved;
     a->role = ACCT_FINALIZE;
     WARD_CHECK(ac_api_fail_reserve(d, a, USER, 7, 500, &next) == ACCT_OK);
     next.outcome = AC_FAIL_SUCCESS;

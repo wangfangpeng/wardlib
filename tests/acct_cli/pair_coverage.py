@@ -13,13 +13,12 @@ COLUMNS = ("编号", "批次", "规格", "适用条件", "core 配置要求", "�
            "标准错误同", "所比字段全同", "仍有差异的样例", "差异原因或边界")
 REASONS = {
     "chage.01": {"rollover": "拒绝无效日历日"},
-    "gpasswd.00": {"eof": "未开放组口令交互"},
-    "gpasswd.02": {"invalid": "未提前打印移除提示，先报账号不存在"},
+    "gpasswd.02": {"invalid": "失败不提前打印移除提示，标准错误相同"},
     "useradd.14": {"short": "跳过登录记录须另行授权", "existing": "授权检查优先"},
     "useradd.20": {"short": "系统账号主组范围"},
     "useradd.32": {"short": "默认值相同不重写文件"},
-    "FL01": {"query-empty": "状态摘要格式", "query-unknown": "缺失目标不回显名称"},
-    "FL02": {"reset-unknown": "缺失目标不回显名称"},
+    "FL01": {"query-unknown": "固定工具名，原版含客体程序路径"},
+    "FL02": {"reset-unknown": "固定工具名，原版含客体程序路径"},
     "FL03": {"list-empty": "状态摘要格式", "list-absent": "无记录与目录缺失条件不同"},
     "FL04": {"reset-all-absent": "无记录与目录缺失条件不同"},
 }
@@ -47,13 +46,11 @@ def reason(spec, probe):
     if key == "FL05":
         return "只接受同域选择器"
     if tool in ("pwck", "grpck") and probe == "invalid":
-        return "已提交表状态核验先于格式检查"
-    if tool == "chpasswd":
-        return "入口和提供方受限"
+        return "只读定位坏行，不回显原行或提示修复"
     if key in ("useradd.03", "useradd.23", "useradd.32", "usermod.03", "usermod.17") and probe == "invalid":
         return "不回显注释或非法路径"
-    if (tool == "chage" and probe == "invalid") or probe == "conflict" or (key, probe) == ("usermod.00", "existing"):
-        return "用法与错误提示不同"
+    if (tool in ("chage", "chpasswd") and probe == "invalid") or probe == "conflict" or (key, probe) == ("usermod.00", "existing"):
+        return "错误前缀相同，附工作区帮助"
     raise ValueError(f"unclassified difference {key} {probe}")
 
 

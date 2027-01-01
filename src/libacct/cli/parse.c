@@ -629,8 +629,16 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
             const ac_change *change = &request->changes[i];
             if ((change->kind == AC_GROUP_ADD_MEMBER || change->kind == AC_GROUP_REMOVE_MEMBER ||
                  change->kind == AC_GROUP_MEMBERS || change->kind == AC_GROUP_ADMINS) &&
-                missing_name(index, AC_PASSWD, change->value, out))
+                missing_name(index, AC_PASSWD, change->value, out)) {
+                if (request->count == 1 && change->kind == AC_GROUP_REMOVE_MEMBER &&
+                    out->issue.cause == CLI_MISSING_MEMBER && cli_allowed_operand(out->target) &&
+                    out->target.size < sizeof(out->issue.group)) {
+                    memcpy(out->issue.group, out->target.data, out->target.size);
+                    out->issue.group[out->target.size] = '\0';
+                    out->issue.cause = CLI_NOT_MEMBER;
+                }
                 return 3;
+            }
         }
     }
     if (request->tool == AC_TOOL_USERADD)

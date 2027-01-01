@@ -53,36 +53,56 @@ def exercise(bindir, root, core, gshadow):
     require((space / "gshadow").exists() == gshadow, "gshadow mismatch")
     extension = 2 if core else 0
     require(not check(code=extension), "nonempty initial list")
-    check("--reset", code=extension, write=not core)
+    require(not check("--reset", code=extension, write=not core), "empty reset output")
+    require(not check(code=extension), "empty reset materialized a row")
     require(not run("acct-events"), "event emitted for empty reset")
     check("--conf", config, code=2 if core else 1)
     check("--dir", directory, code=extension)
     require(not etc.exists(), "implicit configuration install")
+    status = b"count=0 locked=0 remaining=0 permanent=0 restricted=0\n"
+
+    def table(name):
+        return name + b":\nWhen                Type  Source                                           Valid\n"
+
+    for args in (("--user", "absent"), ("--user", "absent", "--reset"),
+                 ("--reset", "--user", "absent"), ("--user=absent",),
+                 ("--user", "bad.name"), ("--user", "0opaque"), ("--user", "opaque$")):
+        before = state()
+        p = subprocess.run([bindir / "faillock", "--workspace", space, *args], cwd=root,
+                           input=b"", capture_output=True, timeout=10)
+        count += 1
+        expected = (b"faillock: Error no such user: absent\n" if "absent" in args else
+                    b"faillock: account unavailable.\n")
+        require(p.returncode == 1 and not p.stdout and p.stderr == expected and before == state(),
+                f"case {count} unavailable operand or state")
     for name in ("alpha", "beta"):
         run("useradd", "-M", name)
+        require(check("--user", name) == status, "uninitialized status")
         check("--reset", "--user", name, write=True)
+        require(check("--user", name) == table(name.encode("ascii")), "reset table")
+        require(check("--user=" + name) == status, "stable summary after reset")
         event = run("acct-events")
         require(re.fullmatch(rb"[0-9a-f]{32} epoch=\d+ tables=\d+ changes=\d+\n", event),
                 "missing account creation")
         run("acct-events", "--ack", event[:32].decode())
-    status = check("--user=beta")
-    require(status == b"count=0 locked=0 remaining=0 permanent=0 restricted=0\n", "status")
     report = b"account=2 " + status + b"account=3 " + status
     require(check(code=extension) == (b"" if core else report), "all-record list")
     etc.mkdir(mode=0o700)
     security.mkdir(mode=0o700)
     configure(valid)
-    require(check("--user", "alpha") == status, "implicit file")
+    require(check("--user", "alpha") == table(b"alpha"), "implicit file")
     before = state()
     summary = run("acct-status", "alpha")
     require(b"class=regular " in summary and b"failures=0 failure_lock=0" in summary and
             b"alpha" not in summary and before == state(), "status ignored bound settings")
-    check("--dir", directory + "/", "--user", "alpha", code=extension)
-    check("--conf", config, "--user=alpha", code=extension)
+    require(check("--dir", directory + "/", "--user", "alpha", code=extension) ==
+            (b"" if core else table(b"alpha")), "separate operand with directory")
+    require(check("--conf", config, "--user=alpha", code=extension) ==
+            (b"" if core else status), "summary with config")
     selected = check("--dir=" + directory, "--conf=" + config, code=extension)
     require(selected == (b"" if core else report), "explicit file and directory")
     check("--conf", config, "--reset", "--dir", directory, code=extension, write=not core)
-    require(file.read_bytes() == valid and check("--user", "beta") == status,
+    require(file.read_bytes() == valid and check("--user", "beta") == table(b"beta"),
             "changed config or unrelated restriction")
     event = run("acct-events")
     if core:
@@ -113,6 +133,7 @@ def exercise(bindir, root, core, gshadow):
         check("--user", "beta", "--reset", code=1)
         check("--dir", directory, "--reset", code=2 if core else 1)
     configure(b"deny=4\n")
+    check(code=2 if core else 1)
     before = state()
     run("acct-status", "alpha", code=1)
     require(before == state(), "status changed data under incompatible settings")
@@ -140,7 +161,7 @@ def exercise(bindir, root, core, gshadow):
     check("--user", "beta", code=1)
     security.unlink()
     elsewhere.rename(security)
-    require(check("--user", "beta") == status, "implicit file absent after explicit removal")
+    require(check("--user", "beta") == table(b"beta"), "implicit file absent after explicit removal")
     check("--conf", config, "--reset", code=2 if core else 1)
     configure(valid)
     # The private security namespace cannot also be a home template.

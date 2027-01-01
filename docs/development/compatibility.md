@@ -54,6 +54,15 @@
 | FR-W-13 分值 | 独立评分，1,217 次检查和另 21,000 次对照均一致 | 依赖阈值的调用方要求精确分数 | 产品负责人拒绝分值差异，保留回归 | AT-11、Q07～Q09 |
 | FR-W-14 输出 | 显式兼容模式 12 组一致，默认 4 组标记未回显 | 脚本解析与敏感数据泄露风险 | 宿主样本通过，设备待验 | AT-17、AT-22 |
 
+### 阶段二 libacct 预览命令的逐例差异
+
+R15 使用 standard、gshadow 开启、合成工作区。对照 shadow 4.14.3 与 Linux-PAM 1.5.3，覆盖 [64 个补证编号](reviews/acct-pre05-pairs.csv)的 132 个样例。[逐例差异](reviews/acct-pre05-deltas.csv)保留 40 个编号的 55 条差异。参见[复现和判定范围](reviews/acct-workspace-closeout.md)与[跨平台复核](reviews/acct-workspace-linux.md)。未将 HOST 结果计入 E06 签署或正式验收。
+
+- 按已确认意见保留 AG-01 的 `group`、`gshadow` 同步及严格参数校验。无效日历日不顺延。分片组、改名顺序的观察单列，不加入上述分母。
+- 对比工作区帮助、脱敏诊断和失败提示时保留原始双流差异。脚本应检查退出码和提交状态。需要解析固定英文提示的调用方须单列回归。
+- 独立授权的登录记录例外、系统账号主组范围、失败记录列举字段及目录选择器仍按受限构建执行。未授权工作区不代替目标部署环境。应由产品和安全团队按 B3、B4 确认可用身份和访问范围，再用相同授权条件比对。
+- 产品测试须在实际候选与设备上复测未决项，记录受影响的具体调用方、文件内容、回执和异常路径，再由负责人逐条终审。未经批准的差异仍判失败。
+
 ### 阶段二组命令
 
 构建范围为 [A3 原版](./templates/a3-environments.csv) 无 PAM、启用 shadowgrp 与私有 HOST 模型。原版 `groupadd`、`groupmod`、`groupdel` 的退出状态、参数与集合见[94 条向量](../../tests/acct/group_vectors.inc)，另列[20 条路径观察](../../tests/acct/group_paths.tsv)、[20 条数字组名观察](../../tests/acct/group_numeric.tsv)、[16 条改名与创建观察](../../tests/acct/group_rename.tsv)、[24 条号段观察](../../tests/acct/group_ranges.tsv)、[56 条系统组观察](../../tests/acct/group_sysgid.tsv)、[36 条成员观察](../../tests/acct/group_lists.tsv)、[12 条组合编辑](../../tests/acct/group_combined.tsv)、[15 条帮助参数](../../tests/acct/group_help.tsv)、[48 条建组和 24 条改号](../../tests/acct/group_edits.tsv)及[24 条重复身份选项](../../tests/acct/group_keys.tsv)。各套含复现项，分别统计。回放入口为 [acct.groups](../../tests/acct/groups.c)、[帮助](../../tests/acct/usage.c)和[调度](../../tests/acct/dispatch.c)。[实测记录](./reviews/acct-shadow-groups.md)给出环境、受影响样例和处理建议。2026-12-27 产品负责人对 AG-01 [选定方案 A](../architecture_decisions.md)，保持双表同步并将差异送审。各项仍待测试团队独立复核及产品负责人按构建逐项终审。设备分支另记。

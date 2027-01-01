@@ -11,7 +11,7 @@ chage.08,AC-09d,chage,"-M, --maxdays MAX_DAYS",–,受限写入,合成期限字�
 chage.09,AC-09d,chage,"-R, --root CHROOT_DIR",–,拒绝,不接受切根或外部前缀,未开放切根,2,2,2,2,同一反例
 chage.10,AC-09d,chage,"-P, --prefix PREFIX_DIR",–,拒绝,矩阵测未授权前缀，另验固定 /image,未授权前缀,2,2,2,2,同一反例
 chage.11,AC-09d,chage,"-W, --warndays WARN_DAYS",–,受限写入,合成期限字段,警告期超界,2,2,2,2,同一反例
-chpasswd.00,AC-09d,chpasswd,<base>,–,拒绝,未选受支持的受控导入模式,不接受位置参数,2,2,2,2,同一反例
+chpasswd.00,AC-09d,chpasswd,<base>,–,未变,零字节文件，无更新或回执,不接受位置参数,2,2,2,2,同一反例
 chpasswd.01,AC-09d,chpasswd,"-c, --crypt-method METHOD",–,拒绝,未选受支持的受控导入模式,缺少方法值,2,2,2,2,同一反例
 chpasswd.02,AC-09d,chpasswd,"-e, --encrypted",–,空输入拒绝,空标准输入，不验证更新能力,重复导入选项,2,2,2,2,同一反例
 chpasswd.03,AC-09d,chpasswd,"-h, --help",–,帮助,私有目录用法，未逐字对照,帮助带多余参数,2,2,2,2,同一反例

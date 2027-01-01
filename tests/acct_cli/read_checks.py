@@ -122,6 +122,47 @@ def exercise(bindir, root, gshadow):
         path.write_bytes(original[path.name].rstrip(b"\n"))
     run("pwck", "-r", *pair)
     run("grpck", "-r", *groups)
+    # Only the damaged primary, with a verifiable committed copy and no
+    # pending publication, may be diagnosed. Raw rows stay in this fixture.
+    unknown = b"Workspace check unavailable.\n"
+    for name, tool, other, quiet in [("passwd", "pwck", "grpck", "-q"),
+                                      ("group", "grpck", "pwck", "-S")]:
+        active = root / name
+        clean = active.read_bytes()
+        row = len(clean.splitlines()) + 1
+        damaged = clean + marker + b"\n"
+        active.write_bytes(damaged)
+        where = f"Workspace table {name}, line {row}, field 2. Wrong field count.\n".encode()
+        for args in [(), ("--read-only",), (quiet, "-r")]:
+            run(tool, *args, code=2, diagnostic=where)
+        run(other, "-r", code=1, diagnostic=unknown)
+        run(tool, "-r", *(pair if name == "passwd" else groups), code=1, diagnostic=unavailable)
+        for transient in (".acct.prepared", ".acct.decision", ".acct.n0", ".acct.n8",
+                          ".acct.home", ".acct.defaults", ".acct.defaults-old"):
+            path = root / transient
+            with path.open("xb") as fp:
+                fp.write(marker)
+            path.chmod(0o600)
+            run(tool, code=1, diagnostic=unknown)
+            path.unlink()
+        for extra in (name + "-", ".acct.state", "shadow"):
+            path = root / extra
+            saved = path.read_bytes()
+            path.write_bytes(saved + marker)
+            run(tool, code=1, diagnostic=unknown)
+            path.write_bytes(saved)
+        config.write_bytes(b"UMASK not-a-number\n")
+        config.chmod(0o600)
+        run(tool, code=1, diagnostic=unknown)
+        config.unlink()
+        active.chmod(0o666)
+        run(tool, code=1, diagnostic=unknown)
+        active.chmod(0o644)
+        # A parseable but uncommitted edit is still a recovery case.
+        active.write_bytes(clean.rstrip(b"\n"))
+        run(tool, code=1, diagnostic=unknown)
+        active.write_bytes(clean)
+        run(tool, "-r")
     # A mismatching backup invalidates trust in the live generation. The CLI
     # must not overwrite it, use the candidate as fallback or guess a row.
     (root / "group-").write_bytes(marker + b"\n")

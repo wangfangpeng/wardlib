@@ -131,6 +131,8 @@ def observation(key, tool, n, form, enabled, core):
         return "拒绝", "合成账号只有锁定标记，不可解锁"
     if form == "-p":
         return "仅缺参拒绝", "未提供凭据，不验证带值导入"
+    if key == "chpasswd.00":
+        return "未变", "零字节文件，无更新或回执"
     if key == "chpasswd.02":
         return "空输入拒绝", "空标准输入，不验证更新能力"
     if n in SUPPORTED.get(tool, []):
@@ -299,8 +301,10 @@ def observe(folder, sandbox, core, gshadow):
         current = tables()
         changes = [k for k, x in current.items() if x != original[k]]
         success = key in HELP or status in ("受限写入", "只读", "未变", "定向清除", "全域清除", "默认值写回")
-        exit_code = 0 if success else (1 if key == "usermod.19" else 2)
+        exit_code = 0 if success else (1 if key in ("usermod.19", "gpasswd.00") else 2)
         require(p.returncode == exit_code, key + " unexpected exit")
+        if key == "chpasswd.00":
+            require(not p.stdout and not p.stderr, key + " unexpected output")
         expected = targets(key, tool, gshadow) if status == "受限写入" else set()
         require(set(changes) == expected, key + " unexpected account table changes")
         check_rows(key, original, current)

@@ -178,6 +178,10 @@ struct acct_failure {
 };
 
 acct_rc ac_api_fail_query(acct_domain *d, const acct_actor *a, ac_span name, ac_fail_view *out);
+/* Targeted administration only. A missing row, a reservation, or an effective
+ * zero after aging is not a confirmed empty ledger. No event data is exposed. */
+acct_rc ac_api_fail_observe(acct_domain *d, const acct_actor *a, ac_span name, ac_fail_view *out,
+                            int *settled_empty);
 acct_rc ac_api_fail_reserve(acct_domain *d, const acct_actor *a, ac_span name, uint64_t request,
                             uint64_t until, acct_failure *event);
 acct_rc ac_api_fail_checkpoint(acct_domain *d, const acct_actor *a, ac_span name);

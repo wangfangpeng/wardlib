@@ -91,14 +91,50 @@ static int display(const ac_fail_view *v)
                   (unsigned)v->restricted) < 0;
 }
 
-static int execute(acct_domain *domain, const monitor *m, const cli_request *op)
+/* Linux-PAM takes a separate --user NAME. Keep the existing --user=NAME
+ * extension as a stable summary request. No inferred names or paths may
+ * enter either the empty-record display or the missing-target message. */
+static void select_label(char *const *args, size_t n, cli_request *op)
+{
+    ac_span value = op->target;
+    if (!value.size || value.size >= sizeof(op->issue.name))
+        return;
+    for (size_t i = 0; i < value.size; ++i) {
+        unsigned char c = (unsigned char)value.data[i];
+        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && c != '_' &&
+            !(i && (c == '-' || (c >= '0' && c <= '9'))))
+            return;
+    }
+    for (size_t i = 1; i < n; ++i) {
+        if (args[i] == value.data && !strcmp(args[i - 1], "--user")) {
+            memcpy(op->issue.name, value.data, value.size);
+            op->issue.name[value.size] = '\0';
+            op->target.data = op->issue.name;
+            return;
+        }
+    }
+}
+
+static int unavailable(monitor *m, const cli_request *op, acct_rc rc)
+{
+    acct_actor who;
+    if (rc != ACCT_NOT_FOUND || current(m, &who) != ACCT_OK)
+        return 1;
+    if (!*op->issue.name)
+        return 6;
+    cli_message(stderr, "faillock: Error no such user: %s\n", op->issue.name);
+    return CLI_FAIL_REPORTED;
+}
+
+static int execute(acct_domain *domain, monitor *m, const cli_request *op)
 {
     const acct_actor *actor = &m->who;
 #if !ACCT_CORE
     if (actor->role == ACCT_FAIL_LIST) {
         ac_api_fail_report report;
+        acct_actor who;
         if (ac_api_fail_list(domain, actor, &report) != ACCT_OK || report.count > AC_ROWS ||
-            ac_api_fail_current(m->pin) != ACCT_OK)
+            current(m, &who) != ACCT_OK)
             return 1;
         for (size_t i = 0; i < report.count; ++i)
             if (printf("account=%" PRIu64 " ", report.rows[i].account) < 0 ||
@@ -109,10 +145,18 @@ static int execute(acct_domain *domain, const monitor *m, const cli_request *op)
 #endif
     if (actor->role == ACCT_FAIL_ADMIN && op->mode == CLI_FAIL_QUERY) {
         ac_fail_view v;
-        acct_rc rc = ac_api_fail_query(domain, actor, op->target, &v);
+        int settled_empty;
+        acct_rc rc = ac_api_fail_observe(domain, actor, op->target, &v, &settled_empty);
         if (rc != ACCT_OK)
-            return rc == ACCT_NOT_FOUND ? 6 : 1;
-        return ac_api_fail_current(m->pin) != ACCT_OK || display(&v) || fflush(stdout) != 0;
+            return unavailable(m, op, rc);
+        acct_actor who;
+        if (current(m, &who) != ACCT_OK)
+            return 1;
+        if (settled_empty && *op->issue.name)
+            return cli_message(stdout, "%s:\n%-20s%-6s%-49sValid\n", op->issue.name, "When", "Type",
+                               "Source") < 0 ||
+                   fflush(stdout) != 0;
+        return display(&v) || fflush(stdout) != 0;
     }
 
     uint64_t request;
@@ -132,7 +176,7 @@ static int execute(acct_domain *domain, const monitor *m, const cli_request *op)
         acct_rc rc =
             ac_api_fail_reserve(domain, actor, op->target, request, actor->expires, &event);
         if (rc != ACCT_OK)
-            return rc == ACCT_NOT_FOUND ? 6 : 1;
+            return unavailable(m, op, rc);
     }
     acct_result result = {0};
     if (acct_lookup(domain, actor, &event.id, &result) != ACCT_OK || result.phase != ACCT_RESERVED)
@@ -163,6 +207,8 @@ int cli_fail_admin(const acct_config *base, const acct_actor *owner, char *const
     int explicit_file = 0;
     if (parse(args, n, &op, &m, &explicit_file))
         return 2;
+    if (m.who.role == ACCT_FAIL_ADMIN)
+        select_label(args, n, &op);
     acct_config cfg = *base;
     cli_failure_config(&cfg);
     cfg.context = &m;

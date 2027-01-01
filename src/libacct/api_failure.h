@@ -37,6 +37,7 @@ typedef enum {
 } ac_api_fail_action;
 typedef struct {
     ac_api_fail_action action;
+    int settled_empty;
     const struct ac_api_fail_settings *settings;
     ac_span name;
     uint64_t request, until, expected_epoch;

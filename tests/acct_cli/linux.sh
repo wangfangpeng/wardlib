@@ -204,7 +204,11 @@ unknown_member() {
         code=0
         run_tool gpasswd "$flag" "$value" club > out 2> err || code=$?
         [[ $code == 3 && ! -s out && -s err ]]
-        printf "gpasswd: user 'unknown' does not exist\n" > expected-error
+        if [[ $flag == -d ]]; then
+            printf "gpasswd: user 'unknown' is not a member of 'club'\n" > expected-error
+        else
+            printf "gpasswd: user 'unknown' does not exist\n" > expected-error
+        fi
         cmp err expected-error
         cmp "$bin/member-.acct.state" "$fixture/.acct.state"
         for table in passwd group shadow gshadow; do
@@ -466,6 +470,26 @@ for gs in 0 1; do
     if [[ $gs == 1 ]]; then [[ -f $fixture/gshadow ]]; else [[ ! -e $fixture/gshadow ]]; fi
     run_tool groupadd -g 2000 team
     cp "$fixture/.acct.state" "$bin/before"
+    run_tool chpasswd --crypt-method=SHA512 --sha-rounds=1000 </dev/null >out 2>err
+    [[ ! -s out && ! -s err ]]
+    code=0
+    printf 'missing\n' | run_tool chpasswd >out 2>err || code=$?
+    [[ $code == 1 && ! -s out ]]
+    printf 'chpasswd: line 1: missing new password\nchpasswd: error detected, changes ignored\n' > expected-error
+    cmp err expected-error
+    code=0
+    run_tool chage --mindays no leaf >out 2>err || code=$?
+    [[ $code == 2 && ! -s out ]]
+    printf "chage: invalid numeric argument 'no'\n" > expected-error
+    run_tool chage -h >> expected-error
+    cmp err expected-error
+    if [[ $gs == 1 ]]; then
+        code=0
+        run_tool gpasswd team </dev/null >out 2>err || code=$?
+        [[ $code == 1 && ! -s out ]]
+        printf 'gpasswd: Not a tty\n' > expected-error
+        cmp err expected-error
+    fi
     run_tool groupadd -f team
     cmp "$bin/before" "$fixture/.acct.state"
     event=$(run_tool acct-events)

@@ -47,6 +47,8 @@ acct_rc ad_bootstrap(ac_api_store *s);
 acct_rc ad_enter(ac_api_store *s, int write);
 acct_rc ad_leave(ac_api_store *s, acct_rc rc);
 acct_rc ad_load(ac_api_store *s, int recover);
+/* Diagnosis only, never a substitute for loading a committed image. */
+ac_issue ad_primary_issue(acct_domain *domain, const acct_actor *actor, int users);
 /* Read-only candidate pair, closed set of literal filenames. */
 acct_rc ad_candidate(const acct_view *v, int users, ac_issue *issue);
 /* Joint read-only preflight. image must be a disjoint deep copy of v->image.

@@ -28,18 +28,19 @@ static const struct {
     {"groupadd", "[-r | [-f] [-K KEY=VALUE]] [-g GID] [-U USERS] GROUP"},
     {"groupmod", "[-g GID] [-n NEW] [-a] [-U USERS] GROUP"},
     {"groupdel", "GROUP"},
-    {"useradd", "[-u UID] [-g GROUP | -U] [-G GROUPS] [-K KEY=VALUE] [-c TEXT] [-b BASE] [-d HOME] "
-                "[-s SHELL] [-M] [-e DAY] "
-                "[-f DAYS] [-r] [-m [-k /etc/LEAF]] USER | -D [-b BASE] [-e DAY] [-f DAYS] [-g "
-                "GROUP] [-s "
-                "SHELL]"},
+    {"useradd",
+     "[-u UID] [-g GROUP | -U | -N] [-G GROUPS] [-K KEY=VALUE] [-c TEXT] [-b BASE] [-d HOME] "
+     "[-s SHELL] [-M] [-e DAY] "
+     "[-f DAYS] [-r] [-m [-k /etc/LEAF]] USER | -D [-b BASE] [-e DAY] [-f DAYS] [-g "
+     "GROUP] [-s "
+     "SHELL]"},
     {"usermod", "[-u UID] [-g GROUP] [-l NEW] [-a|-r] [-G GROUPS] [-c TEXT] [-d HOME] [-s SHELL] "
                 "[-e DAY] [-f DAYS] "
                 "USER | (-L|-U) USER | -m -d /home/LEAF USER"},
     {"userdel", "[-r] USER"},
     {"chage", "[-l [-i] | [-d DAY] [-m MIN] [-M MAX] [-W WARN] [-I INACTIVE] [-E EXPIRE]] USER"},
 #if ACCT_PASSWORD
-    {"chpasswd", "-e (encoded synthetic workspace batch from standard input)"},
+    {"chpasswd", "[-e | -c METHOD [-s ROUNDS]]"},
 #else
     {"chpasswd", "(credential updates unavailable)"},
 #endif
@@ -169,6 +170,26 @@ static int detail_report(const char *tool, const cli_error_info *issue, int code
         break;
     case CLI_MISSING_MEMBER:
         cli_message(stderr, "gpasswd: user '%s' does not exist\n", issue->name);
+        break;
+    case CLI_NOT_MEMBER:
+        cli_message(stderr, "gpasswd: user '%s' is not a member of '%s'\n", issue->name,
+                    issue->group);
+        break;
+    case CLI_NO_TTY:
+        fputs("gpasswd: Not a tty\n", stderr);
+        break;
+    case CLI_HELP_ONLY:
+        break;
+    case CLI_USAGE_GROUP:
+        fputs("useradd: options -U and -N conflict\n", stderr);
+        break;
+    case CLI_USAGE_NONE:
+        fputs("usermod: no options\n", stderr);
+        break;
+    case CLI_USAGE_APPEND:
+    case CLI_USAGE_REMOVE:
+        cli_message(stderr, "usermod: -%s flag is only allowed with the -G flag\n",
+                    issue->cause == CLI_USAGE_APPEND ? "a" : "r");
         break;
     case CLI_MISSING_TARGET:
         cli_message(stderr, "gpasswd: group '%s' does not exist in /etc/group\n", issue->name);
@@ -340,6 +361,56 @@ int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *
     return commit(domain, actor, request, expected, generation, NULL);
 }
 
+/* Only attach details to a rejected, unambiguous spelling. The original
+ * parser owns all acceptance decisions. A raw path, field or free-form
+ * argument must never be copied into the diagnostic. */
+static int option_is(const char *s, const char *short_name, const char *long_name)
+{
+    return !strcmp(s, short_name) || !strcmp(s, long_name);
+}
+
+static void usage_detail(const char *tool, char *const *args, size_t n, cli_error_info *issue)
+{
+    if (!n || n > 3 || issue->cause != CLI_ERROR_NONE)
+        return;
+    const char *target = args[n - 1];
+    ac_span name = {target, strlen(target)};
+    if (!strcmp(tool, "useradd") && option_is(args[0], "-D", "--defaults") &&
+        ((n == 2 && option_is(args[1], "-m", "--create-home")) ||
+         (n == 3 && option_is(args[1], "-u", "--uid") && *target &&
+          strspn(target, "0123456789") == name.size))) {
+        issue->cause = CLI_HELP_ONLY;
+    } else if (!cli_allowed_operand(name) || !strcmp(target, "root")) {
+        return;
+    } else if (!strcmp(tool, "chage") && n == 3) {
+        ac_span value = {args[1], strlen(args[1])};
+        if (value.size >= sizeof(issue->name) || !cli_bad_age_word(value))
+            return;
+        if (option_is(args[0], "-d", "--lastday") || option_is(args[0], "-E", "--expiredate"))
+            issue->cause = CLI_BAD_DATE;
+        else if (option_is(args[0], "-I", "--inactive") || option_is(args[0], "-m", "--mindays") ||
+                 option_is(args[0], "-M", "--maxdays") || option_is(args[0], "-W", "--warndays"))
+            issue->cause = CLI_BAD_INACTIVE;
+        else
+            return;
+        memcpy(issue->name, value.data, value.size + 1);
+    } else if (!strcmp(tool, "usermod")) {
+        if (n == 1)
+            issue->cause = CLI_USAGE_NONE;
+        else if (n == 2 && option_is(args[0], "-a", "--append"))
+            issue->cause = CLI_USAGE_APPEND;
+        else if (n == 2 && option_is(args[0], "-r", "--remove"))
+            issue->cause = CLI_USAGE_REMOVE;
+    } else if (!strcmp(tool, "useradd") && n == 3 &&
+               ((option_is(args[0], "-U", "--user-group") &&
+                 option_is(args[1], "-N", "--no-user-group")) ||
+                (option_is(args[1], "-U", "--user-group") &&
+                 option_is(args[0], "-N", "--no-user-group")))) {
+        issue->cause = CLI_USAGE_GROUP;
+    }
+    issue->usage = issue->cause != CLI_ERROR_NONE;
+}
+
 static int execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
                    char *const *args, size_t n, cli_error_info *issue)
 {
@@ -386,6 +457,15 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
             }
         } else
             code = cli_parse(tool, args, n, &index, &cfg, &request);
+        if (issue && !prefix && !dialog && code == 2) {
+            if (!strcmp(tool, "gpasswd") && n == 1 && request.issue.cause == CLI_ERROR_NONE &&
+                strcmp(args[0], "root") &&
+                cli_allowed_operand((ac_span){args[0], strlen(args[0])}) && !isatty(STDIN_FILENO)) {
+                request.issue.cause = CLI_NO_TTY;
+                code = 1;
+            } else
+                usage_detail(tool, args, n, &request.issue);
+        }
         if (!code && request.mode == CLI_CHECK) {
             acct_issues issues;
             code = acct_verify(view, &issues) != ACCT_OK;
@@ -404,7 +484,7 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     int detail = code && ordinary && request.issue.cause != CLI_ERROR_NONE &&
                  (useradd || !strcmp(tool, "groupadd") || !strcmp(tool, "groupmod") ||
                   !strcmp(tool, "groupdel") || !strcmp(tool, "usermod") ||
-                  !strcmp(tool, "gpasswd") || !strcmp(tool, "userdel") || dialog);
+                  !strcmp(tool, "gpasswd") || !strcmp(tool, "userdel") || !strcmp(tool, "chage"));
     if (detail || (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS))) {
         /* No reservation. Reconfirm the generation of both inputs and
          * authorization before returning a no-op or printing defaults. */
@@ -489,6 +569,108 @@ static int prefix_code(const char *tool)
     return 0;
 }
 
+/* Describe only features of the selected preview. The same renderer
+ * supplies both help on stdout and supplementary usage on stderr. */
+static const char *options(const char *tool)
+{
+    if (!strcmp(tool, "chage"))
+        return "  -l, --list                 Read aging fields; -i, --iso8601 selects ISO dates\n"
+               "  -d, --lastday DAY          Set the last change day\n"
+               "  -E, --expiredate DAY       Set the account end date\n"
+               "  -m, --mindays DAYS         Set the minimum interval\n"
+               "  -M, --maxdays DAYS         Set the maximum interval\n"
+               "  -I, --inactive DAYS        Set the grace period\n"
+               "  -W, --warndays DAYS        Set the warning period\n"
+               "With just USER, answer all six prompts. Blank lines keep current values.\n";
+    if (!strcmp(tool, "chpasswd"))
+        return "  -e, --encrypted            Request an authorized encoded import\n"
+               "  -c, --crypt-method METHOD  SHA256 or SHA512, empty stream only\n"
+               "  -s, --sha-rounds ROUNDS    Requires -c and decimal 1000 to 999999999\n"
+               "No plaintext updates. Empty input without -e makes no changes.\n";
+    if (!strcmp(tool, "useradd"))
+        return "  -D, --defaults             Show defaults or edit -b, -e, -f, -g and -s\n"
+               "  -u, --uid UID              Select an unused identifier\n"
+               "  -g, --gid GROUP            Select an existing primary group\n"
+               "  -G, --groups LIST          Set supplementary groups\n"
+               "  -U, --user-group           Create a private group\n"
+               "  -N, --no-user-group        Use an existing group\n"
+               "  -r, --system               Use the synthetic system range\n"
+               "  -b, --base-dir BASE        Select the parent directory\n"
+               "  -d, --home-dir HOME        Set the home field\n"
+               "  -m, --create-home          Create a managed home\n"
+               "  -M, --no-create-home       Skip directory creation\n"
+               "  -k, --skel /etc/LEAF       Select a workspace template with -m\n"
+               "  -s, --shell SHELL          Set the shell field\n"
+               "  -c, --comment TEXT         Set the comment field\n"
+               "  -e, --expiredate DAY       Set the account end date\n"
+               "  -f, --inactive DAYS        Set the grace period\n"
+               "  -K, --key KEY=VALUE        Override a supported range or age setting\n"
+               "For -m, prepare home and etc/LEAF in the workspace (0700). For -D edits,\n"
+               "prepare default (0700). Explicit defaults require LOG_INIT=no for creation.\n"
+               "No mail or login-record service. -l requires separate authorization.\n";
+    if (!strcmp(tool, "usermod"))
+        return "  -l, --login NEW            Rename the user and update group lists\n"
+               "  -u, --uid UID              Select an unused identifier\n"
+               "  -g, --gid GROUP            Change the primary group\n"
+               "  -G, --groups LIST          Replace supplementary groups\n"
+               "  -a, --append               Add the groups specified by -G\n"
+               "  -r, --remove               Remove the groups specified by -G\n"
+               "  -d, --home HOME            Set the home field\n"
+               "  -m, --move-home            Move a managed home with -d\n"
+               "  -s, --shell SHELL          Set the shell field\n"
+               "  -c, --comment TEXT         Set the comment field\n"
+               "  -e, --expiredate DAY       Set the account end date\n"
+               "  -f, --inactive DAYS        Set the grace period\n"
+               "  -L, --lock                 Set the administrative lock marker\n"
+               "  -U, --unlock               Remove a reversible marker\n";
+    if (!strcmp(tool, "userdel"))
+        return "  -r, --remove               Quarantine an unchanged managed home\n"
+               "Without -r, remove the account and leave the directory in place.\n";
+    if (!strcmp(tool, "gpasswd"))
+        return "  -a, --add USER             Add one member\n"
+               "  -d, --delete USER          Remove one member\n"
+               "  -M, --members LIST         Replace members with the listed users\n"
+#if ACCT_GSHADOW
+               "  -A, --administrators LIST  Replace group administrators\n"
+               "  -r, --remove-password      Clear the synthetic group marker\n"
+               "  -R, --restrict             Reinstate the restriction marker\n"
+#endif
+               "Interactive group passwords are unavailable.\n";
+    if (!strcmp(tool, "pwck"))
+        return "  -q, --quiet                Suppress unknown-setting warnings\n"
+               "  -r, --read-only            Check active files or the named candidate pair\n"
+               "  -s, --sort                 Sort active rows by UID\n";
+    if (!strcmp(tool, "grpck"))
+        return "  -S, --silence-warnings     Suppress unknown-setting warnings\n"
+               "  -r, --read-only            Check active files or named candidates\n"
+               "  -s, --sort                 Sort active rows by GID\n";
+    if (!strcmp(tool, "faillock"))
+        return "  --user=NAME                Request the workspace status summary\n";
+    return "IDs 1000-60000, synthetic system IDs 995-999. No system force or system range "
+           "override.\n";
+}
+
+static int show_usage(FILE *stream, size_t pos)
+{
+    const char *tool = tools[pos].tool;
+    int prefix = prefix_code(tool);
+    return cli_message(stream, "Usage: %s --workspace DIR %s", tool, prefix ? "[-P /image] " : "") <
+               0 ||
+           fputs(tools[pos].syntax, stream) < 0 ||
+           fputs("\n\nOptions:\n  -h, --help                 Show this usage and exit\n", stream) <
+               0 ||
+           (prefix && fputs("  -P, --prefix /image        Use the prepared inner workspace; no "
+                            "directory actions\n",
+                            stream) < 0) ||
+           fputs(options(tool), stream) < 0 ||
+           cli_message(
+               stream,
+               "\nPrivate synthetic workspace only. Owner mode 0700, simulated administrator.\n"
+               "Profile %s, gshadow %s. After an uncertain update, query the original ID.\n",
+               ACCT_CORE ? "core" : "standard", ACCT_GSHADOW ? "on" : "off") < 0 ||
+           fflush(stream) != 0;
+}
+
 int cli_main(int argc, char **argv)
 {
     if (argc < 1 || !argv || !argv[0])
@@ -500,22 +682,8 @@ int cli_main(int argc, char **argv)
         ++pos;
     if (pos == count)
         return report(2);
-    if (usage(tool, argc, argv)) {
-        return printf(
-                   "Usage: %s --workspace DIR %s%s\n"
-                   "Private synthetic workspace only. Owner mode 0700, simulated administrator.\n"
-                   "Profile %s, gshadow %s. IDs 1000-60000, synthetic system IDs 995-999.\n"
-                   "No system force or system range override. For useradd -m, precreate workspace\n"
-                   "home and selected etc/LEAF (0700). Ordinary users only.\n"
-                   "Move or quarantine only unchanged managed homes. No directory actions with "
-                   "-P.\n"
-                   "For defaults edits, precreate default (0700). Explicit useradd files must\n"
-                   "set LOG_INIT=no for creation in this profile. No mail or login records.\n"
-                   "After an uncertain update, query the original ID before any further action.\n",
-                   tool, prefix_code(tool) ? "[-P /image] " : "", tools[pos].syntax,
-                   ACCT_CORE ? "core" : "standard", ACCT_GSHADOW ? "on" : "off") < 0 ||
-               fflush(stdout) != 0;
-    }
+    if (usage(tool, argc, argv))
+        return show_usage(stdout, pos);
     if (argc < 3 || strcmp(argv[1], "--workspace") || !argv[2][0] ||
         !strcmp(argv[2], "--workspace"))
         return report(2);
@@ -575,8 +743,10 @@ int cli_main(int argc, char **argv)
         int code = cli_fail_admin(&cfg, &actor, argv + 3, (size_t)argc - 3);
         if (close(fd) && !code)
             code = 1;
+        if (code == CLI_FAIL_REPORTED)
+            return 1;
         /* Linux-PAM reports an unknown target as failure (1). Keep
-         * the internal lookup status distinct and the operand private. */
+         * the fallback private when no bounded diagnostic was emitted. */
         if (code == 6) {
             fputs("faillock: account unavailable.\n", stderr);
             return 1;
@@ -590,6 +760,10 @@ int cli_main(int argc, char **argv)
     if (!code && password) {
         code = cli_password(domain, &actor, argv + 3, (size_t)argc - 3);
         acct_close(&domain);
+        if (code == CLI_BATCH_USAGE) {
+            (void)show_usage(stderr, pos);
+            return 2;
+        }
         return code;
     }
 #endif
@@ -607,5 +781,10 @@ int cli_main(int argc, char **argv)
     }
     if (code == CLI_CHECK_UNAVAILABLE || code == CLI_CHECK_INVALID)
         return code == CLI_CHECK_UNAVAILABLE ? 1 : 2;
-    return code ? detail_report(tools[pos].tool, &issue, code) : 0;
+    if (!code)
+        return 0;
+    int status = detail_report(tools[pos].tool, &issue, code);
+    if (issue.usage)
+        (void)show_usage(stderr, pos);
+    return status;
 }

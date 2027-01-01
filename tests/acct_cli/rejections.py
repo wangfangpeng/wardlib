@@ -177,6 +177,8 @@ def membership(bindir, space, gs):
         require(proc.returncode == code, f"{tool} expected {code} got {proc.returncode}")
         if code:
             message = (b"Workspace or transaction check failed.\n" if code == 1 else
+                       b"gpasswd: user 'absent' is not a member of 'team'\n"
+                       if code == 3 and args[0] in ("-d", "--delete") else
                        b"gpasswd: user 'absent' does not exist\n" if code == 3 else
                        b"Invalid arguments or unsupported operation.\n")
             require(not proc.stdout and proc.stderr == message, "member diagnostic")

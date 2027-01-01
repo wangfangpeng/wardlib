@@ -1,6 +1,7 @@
 #include "api_disk.h"
 #include "api_groups.h"
 #include "api_state.h"
+#include "api_ranges.h"
 #include "api_tree.h"
 #include "ward_io.h"
 
@@ -423,6 +424,118 @@ static int candidate_same(const struct stat *a, const struct stat *b)
 #endif
     return same_file(a, b) && a->st_gid == b->st_gid && am.tv_sec == bm.tv_sec &&
            am.tv_nsec == bm.tv_nsec && ac.tv_sec == bc.tv_sec && ac.tv_nsec == bc.tv_nsec;
+}
+
+/* Failed snapshots normally tell the caller only that recovery is needed.
+ * A read-only checker may narrow that to a syntax error in one primary
+ * table when its committed backup and every other input still agree.
+ * Never recover, delete a stage, or expose a view of the alternate data. */
+static int check_inventory(ac_api_store *s, struct stat files[AD_FILES], int repeat)
+{
+    struct stat root, st;
+    const char *const transient[] = {decision, prepared, ".acct.defaults", ".acct.defaults-old",
+                                     ".acct.home"};
+    if (!directory(s->dir, &root) || !marker(s, 0))
+        return 0;
+    for (size_t i = 0; i < sizeof(transient) / sizeof(*transient); ++i)
+        if (inspect(s->dir, transient[i], 0600, &st) != 0)
+            return 0;
+    for (size_t i = 0; i < AD_FILES; ++i) {
+        if (inspect(s->dir, staged[i], mode_for(i), &st) ||
+            inspect(s->dir, names[i], mode_for(i), &st) != used(s, i))
+            return 0;
+        if (!used(s, i))
+            continue;
+        if (st.st_dev != root.st_dev || (repeat && !candidate_same(&files[i], &st)))
+            return 0;
+        if (!repeat)
+            files[i] = st;
+    }
+    return 1;
+}
+
+static ac_issue primary_syntax(ac_api_store *s, ac_kind target)
+{
+    size_t n;
+    ac_issue none = {0};
+    for (size_t i = 0; i < AC_TABLES; ++i) {
+        if (!used(s, i))
+            continue;
+        ac_table *t = &s->active.tables[i];
+        if (read_file(s->dir, names[i + AC_TABLES], mode_for(i), t->bytes, sizeof(t->bytes),
+                      &t->length) != 1 ||
+            read_file(s->dir, names[i], mode_for(i), s->wire, sizeof(t->bytes), &n) != 1)
+            return none;
+        int different = n != t->length || memcmp(t->bytes, s->wire, n);
+        if (different != (i == (size_t)target))
+            return none;
+    }
+    if (read_file(s->dir, names[META], 0600, s->wire, AD_WIRE, &n) != 1 || !ad_decode(s, n))
+        return none;
+    /* Decode has checked the backups against the on-disk generation and
+     * consumed the packed group buffer. Reuse it only for the live file. */
+    ac_table *table = &s->packed_groups;
+    if (read_file(s->dir, names[target], mode_for(target), table->bytes, sizeof(table->bytes),
+                  &n) != 1)
+        return none;
+    if (!n)
+        return (ac_issue){AC_EMPTY, target, 0, 0};
+    size_t line = 0;
+    for (size_t pos = 0; pos < n;) {
+        size_t end = pos;
+        while (end < n && table->bytes[end] != '\n')
+            ++end;
+        ac_record row;
+        ac_issue issue = ac_parse(target, (ac_span){table->bytes + pos, end - pos}, ++line, &row);
+        if (issue.error)
+            return issue;
+        pos = end + 1;
+    }
+    return none;
+}
+
+ac_issue ad_primary_issue(acct_domain *domain, const acct_actor *actor, int users)
+{
+    ac_issue none = {0}, issue = {0};
+    acct_actor first, last;
+    if (ac_api_authorize(domain, actor, ACCT_ADMIN, &first) != ACCT_OK ||
+        first.allowed != AC_API_COMMANDS)
+        return none;
+    ac_api_store *s = domain->store;
+    if (ad_enter(s, 0) != ACCT_OK)
+        return none;
+    struct stat files[AD_FILES];
+    ad_sources *cfg = malloc(sizeof(*cfg));
+    ac_defaults defs;
+    ac_def_issue bad;
+    size_t lines[2] = {0};
+    ac_kind primary = users ? AC_PASSWD : AC_GROUP;
+    if (cfg && check_inventory(s, files, 0) && ad_sources_read(s->dir, cfg) == ACCT_OK &&
+        !ac_defaults_parse((ac_span){cfg->login.text, cfg->login.size}, cfg->generation, &defs,
+                           &bad) &&
+        ac_host_ranges(&defs, lines))
+        issue = primary_syntax(s, primary);
+
+    /* Authorization may call a monitor. Do not run it under a file lock,
+     * or release diagnostics on data that changed during the callback. */
+    if (ad_leave(s, ACCT_OK) != ACCT_OK || !issue.error ||
+        ac_api_authorize(domain, &first, ACCT_ADMIN, &last) != ACCT_OK ||
+        ad_enter(s, 0) != ACCT_OK) {
+        issue = none;
+    } else {
+        ac_issue current = primary_syntax(s, primary);
+        if (current.error != issue.error || current.table != issue.table ||
+            current.line != issue.line || current.field != issue.field ||
+            !ad_sources_current(s->dir, cfg) || !check_inventory(s, files, 1))
+            issue = none;
+        if (ad_leave(s, ACCT_OK) != ACCT_OK)
+            issue = none;
+    }
+    if (cfg) {
+        (void)ward_memzero(cfg, sizeof(*cfg));
+        free(cfg);
+    }
+    return issue;
 }
 
 /* Open an independent stream for every pass. Do not share an exhausted

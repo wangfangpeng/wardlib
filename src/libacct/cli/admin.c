@@ -55,7 +55,9 @@ static int check(acct_domain *d, const acct_actor *a, int users, int candidate, 
     acct_view *v = NULL;
     ac_issue issue = {0};
     acct_rc rc = acct_snapshot(d, a, &(acct_query){0}, &v);
-    if (!rc && candidate) {
+    if (rc == ACCT_RECOVERY && !candidate) {
+        issue = ad_primary_issue(d, a, users);
+    } else if (!rc && candidate) {
         rc = ad_candidate(v, users, &issue);
     } else if (!rc) {
         acct_issues first = {0};
