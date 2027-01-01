@@ -66,7 +66,6 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
     expected=$ref_rc
     case $id in
         u13) expected=3 ;; # Invalid calendar date.
-        u14) expected=2 ;; # Duplicate option.
         u20) expected=1 ;; # Duplicate source key.
     esac
     if [[ $rc != "$expected" ]]; then
@@ -111,6 +110,7 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
                     grep -qx "$pair" "$settings"
                 done
                 ;;
+            u14) grep -qx 'HOME=/next' "$settings" ;;
             u15|u16|u18) [[ $(digest "$settings") == "$start" ]] ;;
             u17) grep -qx 'SHELL=' "$settings" ;;
             u19)
@@ -131,6 +131,9 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
     if [[ $rc == "$ref_rc" ]]; then same_rc=1; fi
     if [[ $(digest out) == "$ref_out" && $(wc -c < out) == "$out_n" ]]; then same_out=1; fi
     if [[ $(digest err) == "$ref_err" && $(wc -c < err) == "$err_n" ]]; then same_err=1; fi
+    case $id in
+        u09|u10|u11|u12) [[ $same_err == 1 ]] ;;
+    esac
     if [[ $(digest "$settings") == "$ref_file" ]]; then same_file=1; fi
     if [[ $(digest "$settings-") == "$ref_backup" ]]; then same_backup=1; fi
     printf 'DCASE %s exit=%s stdout=%s stderr=%s match=%s%s%s%s%s\n' \

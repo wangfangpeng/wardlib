@@ -17,7 +17,7 @@ HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，
 
 - 每行核对退出码、输出通道、具体变化表集合、同代兼容备份、状态文件是否应改变及工作区家目录清单。另核对改名引用、排序配对、系统编号、组标记、期限和默认配置输出等关键结果。CSV 记录可执行文件 SHA-256、退出码及输出长度，不存储输入、账号记录、诊断正文或真实身份。
 - `groupadd -f` 已有同名组经同代复核，无回执变化。`usermod -L` 面对已锁账号保留原表，有操作回执。`usermod -U` 面对仅有锁定标记的账号退出 1，保留取消回执。其余拒绝样例退出 2。FL02 清除合成空计数，标准表不变，私有状态有回执。
-- [CLI 进程测试](../../../tests/acct_cli/cli.py)每个 standard 构建 259 次、每个 core 构建 241 次。[前缀检查](../../../tests/acct_cli/prefix.py)分别为 51 和 48 次。[目录生命周期](../../../tests/acct_cli/lifecycle.py)每种构建 51 次。[失败计数管理](../../../tests/acct_cli/fail_admin.py)每个 standard 构建 85 次，core 80 次。[组分片](../../../tests/acct_cli/split_groups.py)在 standard 的 gshadow 开、关构建分别 71 和 69 次，core 两种构建各 61 次。[系统号段测试](../../../tests/acct_cli/system_ids.py)每种构建 229 次，含 995～999 全部 32 种 GID 占用组合。[期限覆盖](../../../tests/acct_cli/age_keys.py)每种构建 31 次。[只读诊断](../../../tests/acct_cli/read_checks.py)在 standard 的 gshadow 开、关构建分别 72 和 69 次，[候选表](../../../tests/acct_cli/candidate.py)各 41 次。[联合候选预检](../../../tests/acct_cli/preflight.py)在两种档位均可运行，gshadow 开启时各 64 次，关闭时各 57 次。各组补充检查均单独计数，不能加到 139 的分母。
+- [CLI 进程测试](../../../tests/acct_cli/cli.py)每个 standard 构建 273 次、每个 core 构建 255 次。[前缀检查](../../../tests/acct_cli/prefix.py)分别为 51 和 48 次。[目录生命周期](../../../tests/acct_cli/lifecycle.py)每种构建 51 次。[失败计数管理](../../../tests/acct_cli/fail_admin.py)每个 standard 构建 85 次，core 80 次。[组分片](../../../tests/acct_cli/split_groups.py)在 standard 的 gshadow 开、关构建分别 71 和 69 次，core 两种构建各 61 次。[系统号段测试](../../../tests/acct_cli/system_ids.py)每种构建 229 次，含 995～999 全部 32 种 GID 占用组合。[期限覆盖](../../../tests/acct_cli/age_keys.py)每种构建 65 次。[只读诊断](../../../tests/acct_cli/read_checks.py)在 standard 的 gshadow 开、关构建分别 72 和 69 次，[候选表](../../../tests/acct_cli/candidate.py)各 41 次。[联合候选预检](../../../tests/acct_cli/preflight.py)在两种档位均可运行，gshadow 开启时各 64 次，关闭时各 57 次。各组补充检查均单独计数，不能加到 139 的分母。
 
 ## 同编号反例与裁剪
 
@@ -65,8 +65,8 @@ AG-01 成员同步、AG-02 空意图、AG-03.1/2 纯分隔符与重复列表、A
 - 普通 CLI 的 `useradd.14` 仍拒绝 `-l`。[单独授权测试](../../../tests/acct_cli/no_log.c)使用绑定工作区、授权号、会话和服务的执行器，额外授予跳过初始化的权限。须有显式 `default/useradd`，且不要求邮箱。仅普通建号可显式指定 `-l` 或 `--no-log-init`，可与受控 `-m` 合用，不覆盖持久配置。系统账号、`-D`、前缀、重复选项、撤权和改配置均有拒绝用例。单独测试 16 个命令组合及 15 个直接计划，包括缩窄 UID/GID 范围后的越界和同一授权号下的撤权。此路径不接触登录记录，生产执行器与 B4 计数权限须分别确认。
 - [第二模板对照](../../../tests/acct_cli/linux_defaults.sh)单独核对 `USRSKEL`。缺键或显式为空时，`-D` 均显示逻辑值 `/usr/etc/skel`。显式自定义值须为合法绝对路径，只作文本显示。重复（包括同值）或非法路径返回 1，不写回。编辑原五个键时不补缺项，不改写已有 `USRSKEL` 行和注释。缺尾换行仍沿用编辑器的补齐规则。原版会在编辑时填入缺省值，重复时取末值，此处保留差异。
 - 预览只交付一个模板。文件中只要出现 `USRSKEL` 行（含空值、显式缺省值），`-m` 或 `CREATE_HOME=yes` 请求创建时返回 2，指定 `-k` 也不会覆盖此限制。CLI 不发号，私有计划入口另行核验。不读取第二模板路径。`-M` 仍可只写账号字段。
-- 普通建号可用 `-K` 或 `--key` 为当次操作设置 `PASS_MIN_DAYS`、`PASS_MAX_DAYS` 和 `PASS_WARN_AGE`，配置文件保持不变。仅 `PASS_MAX_DAYS` 接受 `-1` 清空。重复、最短超过最长、格式错误、系统建号或 `-D` 混用均拒绝。
-- [原版默认配置 24 例](../../../tests/acct_cli/defaults_4143.tsv)中，21 例退出码相同。u13 无效日期、u14 重复 `-b`、u20 重复 HOME 在原版成功，预览分别返回 3、2、1。预览在 `SKEL` 之后显示 `USRSKEL`，十键顺序与原版一致。无文件时 SHELL 为空、邮箱默认 no，与该原版的 `/bin/bash`、yes 不同。未知项告警、首次写入内容及同值备份也有差异。产品默认值、正式消费者、镜像迁移与设备重载证据仍须逐项核对。
+- 普通建号可用 `-K` 或 `--key` 为当次操作设置 `PASS_MIN_DAYS`、`PASS_MAX_DAYS` 和 `PASS_WARN_AGE`，配置文件保持不变。这三个键均接受 `-1` 清空。逐值检查后同键取末值，支持正号、八进制和十六进制。拒绝最短超过最长、溢出、缺值和非法字符。系统建号和只读 `-D` 校验后不应用期限，不允许借 `-D` 同时改默认值。
+- [原版默认配置 24 例](../../../tests/acct_cli/defaults_4143.tsv)中，22 例退出码相同。u14 的重复 `-b` 按末值写回，u09～12 错误流摘要相同。u13 无效日期和 u20 重复 HOME 在原版成功，预览分别返回 3 和 1。预览在 `SKEL` 之后显示 `USRSKEL`，十键顺序与原版一致。无文件时 SHELL 为空、邮箱默认 no，与该原版的 `/bin/bash`、yes 不同。未知项告警、首次写入内容及同值备份也有差异。产品默认值、正式消费者、镜像迁移与设备重载证据仍须逐项核对。
 
 **配置项逐键复核（AC-04a）。** [配置测试](../../../tests/acct_cli/settings.py)每次启动 131 个私有进程，先用 `useradd -D` 实测读取行为，再对照建号、建组和编辑后的实际字段、目录模式、分片及备份。生成的[回归清单](acct-workspace-settings.csv)以配置源和键名联合标识，四种构建共用同一份 92 行预期结果。退出码列只表示显示调用，样例是合成值。编号上下界成对提供，另测上下界之外的拒绝。查询和拒绝均复查表、备份、默认文件与回执不变。
 

@@ -9,7 +9,9 @@ bin=$(cd "$1" && pwd -P)
 scratch=$(cd "$2" && pwd -P)
 [[ $bin == "$scratch/bin-1" && $scratch == */wardlib-linux.???????? ]]
 cases=$(cd "$(dirname "$0")" && pwd -P)/age_keys_4143.tsv
-[[ $(sha256sum "$cases" | cut -d' ' -f1) == 9df61f403bfb1ddcb41a043bf62a2087f84b3f03593f09ebdebff4d4d1e6af08 ]]
+[[ $(sha256sum "$cases" | cut -d' ' -f1) == 45ff268015323b4ceb2e33f3304c59b44cbba19f4a6974e7d6cf80f4729c3a88 ]]
+# Pin the seven upstream columns separately from the mutable preview results.
+[[ $(cut -f1-7 "$cases" | sha256sum | cut -d' ' -f1) == dc59a405046e4907a76dedb735157050418ce5e1146141a3008ff1d380957b2b ]]
 cd "$scratch"
 invoke() {
     "$bin/$1" --workspace "$work" "${@:2}"
@@ -76,5 +78,5 @@ while IFS=$'\t' read -r id preset args ref dates stdout stderr expect fields out
     printf 'ACASE %s exit=%s/%s dates=%s:%s stdout=%s/%s stderr=%s/%s\n' \
         "$id" "$ref" "$rc" "$dates" "$actual" "$stdout" "$nout" "$stderr" "$nerr"
 done < "$cases"
-[[ $count == 30 && $matches == 12 ]]
+[[ $count == 30 && $matches == 22 ]]
 echo "PASS age key replay $count cases, $matches four-part matches"

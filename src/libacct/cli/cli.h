@@ -33,21 +33,25 @@ typedef enum {
     CLI_FAIL_CLEAR
 } cli_mode;
 typedef enum { CLI_HOME_NONE, CLI_HOME_CREATE, CLI_HOME_MOVE, CLI_HOME_REMOVE } cli_home_op;
-/* A bounded error detail for ordinary group commands. Never carry a span
+/* A bounded error detail for ordinary admin commands. Never carry a span
  * from the account tables or a pointer into argv across monitor callbacks. */
 typedef enum {
-    CLI_GROUP_NONE,
+    CLI_ERROR_NONE,
     CLI_GROUP_DUPLICATE,
     CLI_GROUP_MISSING,
     CLI_GROUP_MEMBER,
     CLI_GROUP_OCCUPIED,
-    CLI_GROUP_EXHAUSTED
-} cli_group_cause;
+    CLI_GROUP_EXHAUSTED,
+    CLI_BAD_KEY_PAIR,
+    CLI_BAD_HOME,
+    CLI_BAD_SHELL,
+    CLI_BAD_INACTIVE
+} cli_error_cause;
 typedef struct {
     uint64_t gid;
-    cli_group_cause cause;
+    cli_error_cause cause;
     char name[65];
-} cli_group_issue;
+} cli_error_info;
 typedef struct {
     cli_mode mode;
     cli_home_op home_op;
@@ -61,11 +65,19 @@ typedef struct {
     uint64_t requested_gid;
     int system_force;
     int no_log_init;
-    cli_group_issue issue;
+    cli_error_info issue;
 } cli_request;
 
 int cli_home_path(ac_span value, int skel);
 int cli_member_command(char *const *args, size_t n, ac_change *change);
+/* Consume only request-local age overrides. With days == NULL this
+ * normalizes the separate -D grammar, which never writes age overrides. */
+typedef struct {
+    int64_t values[3];
+    unsigned keys;
+} cli_age_keys;
+int cli_user_options(ac_span *argv, size_t *count, const cli_config *cfg, cli_request *out,
+                     cli_age_keys *days);
 
 /* Parse against one read snapshot (NULL only for targeted failure operations).
  * On success keep argv and out alive

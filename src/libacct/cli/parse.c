@@ -20,6 +20,159 @@ static int same(ac_span a, ac_span b)
     return a.size == b.size && !memcmp(a.data, b.data, a.size);
 }
 
+/* shadow reads these command-line integers with base detection. Do not
+ * broaden login.defs, ID allocation, chage, or the private model grammar. */
+static int age_number(ac_span value, int64_t *result)
+{
+    if (same(value, text("-1"))) {
+        *result = -1;
+        return 1;
+    }
+    size_t i = value.size && value.data[0] == '+' ? 1u : 0u;
+    unsigned base = 10;
+    if (i < value.size && value.data[i] == '0') {
+        base = 8;
+        if (i + 1 < value.size && (value.data[i + 1] == 'x' || value.data[i + 1] == 'X')) {
+            i += 2;
+            base = 16;
+        }
+    }
+    if (i == value.size)
+        return 0;
+    int64_t number = 0;
+    for (; i < value.size; ++i) {
+        unsigned char c = (unsigned char)value.data[i];
+        unsigned digit;
+        if (c >= '0' && c <= '9')
+            digit = c - '0';
+        else if (c >= 'A' && c <= 'F')
+            digit = c - 'A' + 10;
+        else if (c >= 'a' && c <= 'f')
+            digit = c - 'a' + 10;
+        else
+            return 0;
+        if (digit >= base || number > (INT64_MAX - digit) / base)
+            return 0;
+        number = number * base + digit;
+    }
+    *result = number;
+    return 1;
+}
+
+/* Only consume known age keys. Pass UID bounds to the ordinary grammar
+ * unchanged so a repeated or out-of-range allocation key is still denied. */
+static int age_override(ac_span pair, cli_age_keys *ages, cli_request *out)
+{
+    static const char *const keys[] = {"PASS_MIN_DAYS", "PASS_MAX_DAYS", "PASS_WARN_AGE"};
+    if (!pair.data || !pair.size)
+        return 2;
+    const char *eq = memchr(pair.data, '=', pair.size);
+    ac_span key = {pair.data, eq ? (size_t)(eq - pair.data) : pair.size};
+    for (unsigned j = 0; j < 3; ++j) {
+        if (!same(key, text(keys[j])))
+            continue;
+        if (!eq) {
+            out->issue.cause = CLI_BAD_KEY_PAIR;
+            return 3;
+        }
+        if (!age_number((ac_span){eq + 1, pair.size - key.size - 1}, &ages->values[j]))
+            return 2;
+        ages->keys |= 1u << j;
+        return 0;
+    }
+    return -1;
+}
+
+/* Compact whole options, never isolated tokens. In particular a comment,
+ * a -k path or anything after -- cannot supply a request-local override.
+ * argc, bytes and every discarded occurrence are checked before projection. */
+int cli_user_options(ac_span *argv, size_t *count, const cli_config *cfg, cli_request *out,
+                     cli_age_keys *days)
+{
+    if (!count || !cfg || !out || ac_cmd_validate_argv(argv, *count) ||
+        !same(argv[0], text("useradd")))
+        return 2;
+    int defaults = days == NULL;
+    if (defaults &&
+        (*count < 2 || (!same(argv[1], text("-D")) && !same(argv[1], text("--defaults")))))
+        return 2;
+    size_t used = defaults ? 2u : 1u;
+    ac_span base[2];
+    size_t base_count = 0;
+    cli_age_keys ages = {0};
+    for (size_t i = used; i < *count; ++i) {
+        ac_span token = argv[i];
+        if (same(token, text("--"))) {
+            while (i < *count)
+                argv[used++] = argv[i++];
+            break;
+        }
+        if (token.size < 2 || token.data[0] != '-') {
+            argv[used++] = token;
+            continue;
+        }
+        int full = token.data[1] == '-';
+        size_t end = 2;
+        if (full)
+            while (end < token.size && token.data[end] != '=')
+                ++end;
+        ac_span flag = {token.data, end};
+        int arity = ac_cmd_option_arity(argv[0], flag);
+        if (same(flag, text("-m")) || same(flag, text("--create-home")))
+            arity = 0;
+        if (same(flag, text("-k")) || same(flag, text("--skel")))
+            arity = 1;
+        if (arity < 0 || (!arity && end != token.size))
+            return 2;
+        int detached = arity && end == token.size;
+        ac_span value = {0};
+        if (detached) {
+            if (++i == *count)
+                return 2;
+            value = argv[i];
+        } else if (arity) {
+            end += full ? 1u : 0u;
+            value = (ac_span){token.data + end, token.size - end};
+        }
+        if (same(flag, text("-K")) || same(flag, text("--key"))) {
+            int rc = age_override(value, &ages, out);
+            if (rc > 0)
+                return rc;
+            if (!rc)
+                continue;
+        }
+        if (defaults && (same(flag, text("-b")) || same(flag, text("--base-dir")))) {
+            /* Only -D -b may repeat. Validate a superseded path just as
+             * strictly as the final typed default, including file delimiters. */
+            if (base_count &&
+                (!ac_account_path(base[1]) || memchr(base[1].data, ' ', base[1].size) ||
+                 memchr(base[1].data, '#', base[1].size)))
+                return 3;
+            base[0] = token;
+            base[1] = value;
+            base_count = detached ? 2u : 1u;
+            continue;
+        }
+        argv[used++] = token;
+        if (detached)
+            argv[used++] = value;
+    }
+    for (size_t i = 0; i < base_count; ++i)
+        argv[used++] = base[i];
+    if (ages.keys) {
+        int64_t minimum =
+            (ages.keys & 1u) ? ages.values[0] : (int64_t)cfg->login.values[AC_DEF_PASS_MIN].value;
+        int64_t maximum =
+            (ages.keys & 2u) ? ages.values[1] : (int64_t)cfg->login.values[AC_DEF_PASS_MAX].value;
+        if ((maximum >= 0 && minimum > maximum) || (defaults && used != 2))
+            return 2;
+    }
+    if (days)
+        *days = ages;
+    *count = used;
+    return 0;
+}
+
 static const ac_ref *find(const ac_scratch *index, ac_kind table, ac_span name)
 {
     for (size_t i = 0; i < index->used[table]; ++i)
@@ -61,7 +214,7 @@ static int in_range(const cli_config *cfg, ac_kind table, uint64_t id, int syste
 /* The caller supplies the exact argument or a single grammar-checked list
  * item, never the account row that proved the conflict. Reject unprintable
  * names and punctuation outside the ordinary group identifier grammar. */
-static void group_name(cli_request *out, cli_group_cause cause, ac_span operand)
+static void group_name(cli_request *out, cli_error_cause cause, ac_span operand)
 {
     if (operand.size < sizeof(out->issue.name) && ac_cmd_group_target(operand)) {
         memcpy(out->issue.name, operand.data, operand.size);
@@ -158,7 +311,7 @@ static int creation(const cli_config *cfg, const ac_cmd_binding *b, const ac_scr
     if (b->next || by_id(index, table, c->id)) {
         if (!b->next && !b->group_force) {
             if (table == AC_GROUP)
-                out->issue = (cli_group_issue){.cause = CLI_GROUP_OCCUPIED, .gid = c->id};
+                out->issue = (cli_error_info){.cause = CLI_GROUP_OCCUPIED, .gid = c->id};
             return 4;
         }
         ac_def_rc rc = allocate(index, table, lo, hi, b->system, table == AC_GROUP, &c->id);
@@ -387,7 +540,7 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
                 return 4;
             if (target->id != c.id && by_id(index, table, c.id)) {
                 if (table == AC_GROUP)
-                    out->issue = (cli_group_issue){.cause = CLI_GROUP_OCCUPIED, .gid = c.id};
+                    out->issue = (cli_error_info){.cause = CLI_GROUP_OCCUPIED, .gid = c.id};
                 return 4;
             }
             break;
@@ -519,10 +672,15 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
     ac_group_error error;
     if (!strcmp(tool, "useradd")) {
         ac_home_intent home;
-        if (ac_cmd_workspace_creation(argv, n + 1, &request, &binding, &list, &home))
+        cli_age_keys ages;
+        size_t argc = n + 1;
+        int rc = cli_user_options(argv, &argc, cfg, out, &ages);
+        if (rc)
+            return rc;
+        if (ac_cmd_workspace_creation(argv, argc, &request, &binding, &list, &home))
             return 2;
-        if (!cfg)
-            return 2;
+        binding.age_keys = ages.keys;
+        memcpy(binding.age, ages.values, sizeof(ages.values));
         /* Even a file that already disables log initialization cannot authorize
          * -l. Only a bound, explicit request adds the dedicated receipt bit. */
         if (binding.no_log_init) {

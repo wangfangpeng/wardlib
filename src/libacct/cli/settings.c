@@ -86,6 +86,36 @@ int cli_same_settings(const acct_view *view, uint64_t generation)
     return ac_api_settings_read(view, &current) == ACCT_OK && current.generation == generation;
 }
 
+/* Reproduce the observed -D diagnostics only for a single bare argument.
+ * Never echo paths, free text, or data looked up in the account files. */
+static void defaults_issue(cli_request *out, ac_user_key key, ac_span value)
+{
+    if (!value.size || value.size >= sizeof(out->issue.name))
+        return;
+    if (key == AC_UD_INACTIVE) {
+        if (value.size < 2 || value.size > 20 || value.data[0] != '-')
+            return;
+        for (size_t i = 1; i < value.size; ++i)
+            if (value.data[i] < '0' || value.data[i] > '9')
+                return;
+        out->issue.cause = CLI_BAD_INACTIVE;
+    } else {
+        if (key != AC_UD_HOME && key != AC_UD_SHELL && key != AC_UD_GROUP)
+            return;
+        for (size_t i = 0; i < value.size; ++i) {
+            unsigned char c = (unsigned char)value.data[i];
+            if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') &&
+                c != '_' && !(i && c == '-'))
+                return;
+        }
+        out->issue.cause = key == AC_UD_GROUP  ? CLI_GROUP_MISSING
+                           : key == AC_UD_HOME ? CLI_BAD_HOME
+                                               : CLI_BAD_SHELL;
+    }
+    memcpy(out->issue.name, value.data, value.size);
+    out->issue.name[value.size] = '\0';
+}
+
 int cli_defaults(const cli_config *config, char *const *args, size_t n, char *text,
                  cli_request *out)
 {
@@ -96,16 +126,25 @@ int cli_defaults(const cli_config *config, char *const *args, size_t n, char *te
         return 2;
     for (size_t i = 0; i < n; ++i)
         argv[i + 1] = (ac_span){args[i], strlen(args[i])};
+    size_t argc = n + 1;
+    int status = cli_user_options(argv, &argc, config, out, NULL);
+    if (status)
+        return status;
     ac_user_result result;
     ac_user_issue issue;
-    ac_def_rc rc = ac_user_defaults_command(&config->source, argv, n + 1, text, AC_LINE_BYTES,
-                                            &result, &issue);
+    ac_def_rc rc =
+        ac_user_defaults_command(&config->source, argv, argc, text, AC_LINE_BYTES, &result, &issue);
     if (rc != AC_DEF_OK) {
-        if (issue.key == AC_UD_GROUP && rc == AC_DEF_MISSING && strcmp(args[n - 1], "-g") &&
-            strcmp(args[n - 1], "--gid"))
+        if (issue.key == AC_UD_GROUP && rc == AC_DEF_MISSING) {
+            if (n == 3 && argc == 4 && issue.argument == 4)
+                defaults_issue(out, issue.key, argv[3]);
             return 6;
-        if ((rc == AC_DEF_FORMAT || rc == AC_DEF_RANGE) && issue.key != AC_UD_KEYS)
+        }
+        if ((rc == AC_DEF_FORMAT || rc == AC_DEF_RANGE) && issue.key != AC_UD_KEYS) {
+            if (n == 3 && argc == 4 && issue.argument == 4 && issue.key != AC_UD_GROUP)
+                defaults_issue(out, issue.key, argv[3]);
             return 3;
+        }
         return 2;
     }
     if (result.action == AC_UD_EDIT && (result.selected & (1u << AC_UD_GROUP))) {

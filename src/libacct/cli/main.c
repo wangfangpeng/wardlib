@@ -106,7 +106,7 @@ static int report(int code)
 
 /* Only cli_main, after matching the fixed tool table, requests the ordinary
  * administrator's bounded diagnostics. Private/delegated calls never do. */
-static int group_report(const char *tool, const cli_group_issue *issue, int code)
+static int detail_report(const char *tool, const cli_error_info *issue, int code)
 {
     switch (issue->cause) {
     case CLI_GROUP_DUPLICATE:
@@ -124,7 +124,19 @@ static int group_report(const char *tool, const cli_group_issue *issue, int code
     case CLI_GROUP_EXHAUSTED:
         fputs("groupadd: Can't get unique GID (no more available GIDs)\n", stderr);
         break;
-    case CLI_GROUP_NONE:
+    case CLI_BAD_KEY_PAIR:
+        fputs("useradd: -K requires KEY=VALUE\n", stderr);
+        break;
+    case CLI_BAD_INACTIVE:
+        cli_message(stderr, "useradd: invalid numeric argument '%s'\n", issue->name);
+        break;
+    case CLI_BAD_SHELL:
+        cli_message(stderr, "useradd: invalid shell '%s'\n", issue->name);
+        break;
+    case CLI_BAD_HOME:
+        cli_message(stderr, "useradd: invalid base directory '%s'\n", issue->name);
+        break;
+    case CLI_ERROR_NONE:
         return report(code);
     }
     return code;
@@ -261,7 +273,7 @@ int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *
 }
 
 static int execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
-                   char *const *args, size_t n, cli_group_issue *issue)
+                   char *const *args, size_t n, cli_error_info *issue)
 {
     if (!domain || !actor || !tool || (!args && n))
         return 2;
@@ -310,10 +322,10 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     /* The prefix anchors account files, not a home-delivery parent. */
     if (!code && prefix && request.home_op)
         code = 2;
-    int detail =
-        code && issue && !prefix && request.issue.cause != CLI_GROUP_NONE &&
-        actor->role == ACCT_ADMIN && actor->allowed == AC_API_COMMANDS &&
-        (!strcmp(tool, "groupadd") || !strcmp(tool, "groupmod") || !strcmp(tool, "groupdel"));
+    int detail = code && issue && !prefix && request.issue.cause != CLI_ERROR_NONE &&
+                 actor->role == ACCT_ADMIN && actor->allowed == AC_API_COMMANDS &&
+                 (useradd || !strcmp(tool, "groupadd") || !strcmp(tool, "groupmod") ||
+                  !strcmp(tool, "groupdel"));
     if (detail || (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS))) {
         /* No reservation. Reconfirm the generation of both inputs and
          * authorization before returning a no-op or printing defaults. */
@@ -478,15 +490,15 @@ int cli_main(int argc, char **argv)
         return code;
     }
 #endif
-    cli_group_issue issue = {0};
+    cli_error_info issue = {0};
     if (!code)
         code = execute(domain, &actor, tools[pos].tool, prefix, argv + 3, (size_t)argc - 3, &issue);
     acct_close(&domain);
-    if (code == 3 && !strcmp(tool, "useradd")) {
+    if (code == 3 && !strcmp(tool, "useradd") && issue.cause == CLI_ERROR_NONE) {
         fputs("Invalid defaults value.\n", stderr);
         return 3;
     }
     if (code == CLI_CHECK_UNAVAILABLE || code == CLI_CHECK_INVALID)
         return code == CLI_CHECK_UNAVAILABLE ? 1 : 2;
-    return code ? group_report(tools[pos].tool, &issue, code) : 0;
+    return code ? detail_report(tools[pos].tool, &issue, code) : 0;
 }

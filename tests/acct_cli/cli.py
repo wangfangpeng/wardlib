@@ -31,7 +31,7 @@ def exercise(bindir, root, core, gshadow):
         require(len(found) == 1, f"missing or duplicate {name} row")
         return found[0]
 
-    def run(tool, *args, code=0, workspace=space, diag=(), data=b"", prompts=False):
+    def run(tool, *args, code=0, workspace=space, diag=(), data=b"", prompts=False, expected_err=None):
         nonlocal count
         count += 1
         cmd = [bindir / tool]
@@ -44,6 +44,8 @@ def exercise(bindir, root, core, gshadow):
         elif not diag and tool not in ("acct-init", "acct-fsck"):
             require(not p.stderr, f"{tool} unexpected diagnostic")
         require(all(text in p.stderr for text in diag), f"{tool} missing diagnostic")
+        if expected_err is not None:
+            require(p.stderr == expected_err, f"{tool} unexpected error text")
         return p.stdout
 
     for tool in BASE + EXTRA:
@@ -404,14 +406,30 @@ def exercise(bindir, root, core, gshadow):
 
     before = files()
     receipts = (space / ".acct.state").read_bytes()
+    for key, value, code, detail in (
+            ("-g", "missing", 6, b"group 'missing' does not exist"),
+            ("-f", "-2", 3, b"invalid numeric argument '-2'"),
+            ("-s", "relative", 3, b"invalid shell 'relative'"),
+            ("-b", "relative", 3, b"invalid base directory 'relative'")):
+        run("useradd", "-D", key, value, code=code, expected_err=b"useradd: " + detail + b"\n")
     for args, code in ((("-g", "absent"), 6), (("-g", "root"), 6), (("-g",), 2),
-                       (("-f", "-2"), 3), (("-s", "relative"), 3), (("-b", "relative"), 3),
-                       (("-b", "/first", "-b", "/next"), 2), (("-e", "2031-02-29"), 3),
+                       (("-b", "invalid/path", "-b", "/next"), 3), (("-b/old#bad", "-b/next"), 3),
+                       (("-b", "/bad path", "--base-dir=/next"), 3), (("-b/old", "-b"), 2),
+                       (("-s", "/first", "-s", "/next"), 2), (("-e", "2031-02-29"), 3),
                        (("-m",), 2), (("-D",), 2), (("-u", "2801"), 2)):
         run("useradd", "-D", *args, code=code, diag=(b"Invalid defaults value",) if code == 3 else ())
+    for value in ("invalid/path", "bad body", "newline\ntext", "z" * 65, "can't", "-KPASS_MIN_DAYS=4"):
+        run("useradd", "-D", "-s", value, code=3, expected_err=b"Invalid defaults value.\n")
     run("useradd", "-b", "/other", "-D", code=2)
     require(user.read_bytes() == b"LOG_INIT=no\n" and (space / ".acct.state").read_bytes() == receipts,
             "invalid defaults option wrote data")
+    run("useradd", "-D", "-b", "/first", "-b", "/next")
+    require(user.read_bytes() == b"LOG_INIT=no\nHOME=/next\n" and backup.read_bytes() == b"LOG_INIT=no\n",
+            "last validated -D base or previous file")
+    run("useradd", "--defaults", "--base-dir=/one", "-b/two", "--base-dir", "/final")
+    require(user.read_bytes() == b"LOG_INIT=no\nHOME=/final\n" and
+            backup.read_bytes() == b"LOG_INIT=no\nHOME=/next\n" and
+            b"HOME=/final" in run("useradd", "-D").splitlines(), "repeated base and display")
     initial = (b"# retained\r\nVENDOR=untouched\r\n HOME = /before  # note\r\n"
                b"LOG_INIT=no\nGROUPS=second,3002\nCREATE_MAIL_SPOOL=no")
     configure(user, initial)
