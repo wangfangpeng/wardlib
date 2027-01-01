@@ -58,12 +58,12 @@ TESTS = {
                  ("--password= team", "无导入授权，显式空参数", 2), ROOT, PREFIX,
                  ("-U absent team", "成员不存在", 10)],
     "grpck": [("extra", "未声明只读便指定文件", 2), HELP, ("-r -r", "重复只读", 2),
-              ROOT, ("-s -r", "排序与只读冲突", 2), ("-S -S", "重复静默", 2)],
+              ROOT, ("-s -r", "排序与只读冲突", 1), ("-S -S", "重复静默", 2)],
     "pwck": [("extra", "未声明只读便指定文件", 2), ("--badname", "禁止名称例外", 2),
              HELP, ("-q -q", "重复静默", 2), ("-r -r", "重复只读", 2), ROOT,
-             ("-s -r", "排序与只读冲突", 2)],
+             ("-s -r", "排序与只读冲突", 1)],
     "useradd": [("leaf", "账号名已用", 9), NAME, ("-b relative fresh", "相对基目录", 2),
-                ("-c bad:value fresh", "注释含分隔符", 2), ("-d relative fresh", "相对家目录", 2),
+                ("-c bad:value fresh", "注释含分隔符", 3), ("-d relative fresh", "相对家目录", 2),
                 ("-D fresh", "默认模式带账号", 2), ("-e 2031-02-29 fresh", "无效到期日", 2),
                 ("-f -2 fresh", "宽限期超界", 2), ("-F fresh", "无子 ID 后端", 2),
                 ("-g absent fresh", "主组缺失", 6), ("-G absent fresh", "附属组缺失", 6), HELP,
@@ -82,7 +82,7 @@ TESTS = {
     "userdel": [("absent", "账号缺失", 6), ("--force leaf", "禁止强删账号", 2), HELP,
                 ("-r absent", "移除对象缺失", 6), ROOT, PREFIX, ("-Z leaf", "无标签后端", 2)],
     "usermod": [("", "缺少账号和变更", 2), ("-a leaf", "追加未给附属组", 2), NAME,
-                ("-c bad:value leaf", "注释含分隔符", 2), ("-d relative leaf", "相对家目录", 2),
+                ("-c bad:value leaf", "注释含分隔符", 3), ("-d relative leaf", "相对家目录", 2),
                 ("-e 2031-02-29 leaf", "无效到期日", 2), ("-f -2 leaf", "宽限期超界", 2),
                 ("-g absent leaf", "主组缺失", 6), ("-G absent leaf", "附属组缺失", 6),
                 ("-l peer leaf", "新名称已用", 9), ("-L -U leaf", "锁定与解锁冲突", 2),
@@ -177,6 +177,7 @@ def membership(bindir, space, gs):
         require(proc.returncode == code, f"{tool} expected {code} got {proc.returncode}")
         if code:
             message = (b"Workspace or transaction check failed.\n" if code == 1 else
+                       b"gpasswd: user 'absent' does not exist\n" if code == 3 else
                        b"Invalid arguments or unsupported operation.\n")
             require(not proc.stdout and proc.stderr == message, "member diagnostic")
         else:
@@ -190,7 +191,8 @@ def membership(bindir, space, gs):
         require(not run("acct-events"), "extra notification")
 
     def change(args, members, admins=""):
-        require(not run("gpasswd", *args, "team"), "unexpected gpasswd output")
+        expected = b"Adding user leaf to group team\n" if args == ["-a", "leaf"] else b""
+        require(run("gpasswd", *args, "team") == expected, "unexpected gpasswd output")
         for table in (["group", "gshadow"] if gs else ["group"]):
             rows = [line.split(":") for line in (space / table).read_text().splitlines()
                     if line.startswith("team:")]
@@ -201,7 +203,7 @@ def membership(bindir, space, gs):
 
     def reject(*args):
         before = state(space)
-        run("gpasswd", *args, "team", code=2 if not gs and "-A" in args else 1)
+        run("gpasswd", *args, "team", code=2 if not gs and "-A" in args else 3)
         require(before == state(space), "changed before reservation")
 
     def cancel(*args):

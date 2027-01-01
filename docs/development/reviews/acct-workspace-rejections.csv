@@ -58,7 +58,7 @@ grpck.00,AC-10a,grpck,<base>,–,只读,整组一致性检查，无修复或交�
 grpck.01,AC-10a,grpck,"-h, --help",–,帮助,私有目录用法，未逐字对照,帮助带多余参数,2,2,入口关闭,入口关闭,core 不构建该工具
 grpck.02,AC-10a,grpck,"-r, --read-only",–,只读,整组一致性检查，无修复或交互,重复只读,2,2,入口关闭,入口关闭,core 不构建该工具
 grpck.03,AC-10a,grpck,"-R, --root CHROOT_DIR",–,拒绝,不接受切根或外部前缀,未开放切根,2,2,入口关闭,入口关闭,core 不构建该工具
-grpck.04,AC-10a,grpck,"-s, --sort",–,受限写入,按 UID 或 GID 重排及配对,排序与只读冲突,2,2,入口关闭,入口关闭,core 不构建该工具
+grpck.04,AC-10a,grpck,"-s, --sort",–,受限写入,按 UID 或 GID 重排及配对,排序与只读冲突,1,1,入口关闭,入口关闭,core 不构建该工具
 grpck.05,AC-10a,grpck,"-S, --silence-warnings",–,只读,整组一致性检查，无修复或交互,重复静默,2,2,入口关闭,入口关闭,core 不构建该工具
 pwck.00,AC-10a,pwck,<base>,–,只读,整组一致性检查，无修复或交互,未声明只读便指定文件,2,2,入口关闭,入口关闭,core 不构建该工具
 pwck.01,AC-10a,pwck,--badname,–,拒绝,无交互、修复或特殊命名模式,禁止名称例外,2,2,入口关闭,入口关闭,core 不构建该工具
@@ -66,11 +66,11 @@ pwck.02,AC-10a,pwck,"-h, --help",–,帮助,私有目录用法，未逐字对照
 pwck.03,AC-10a,pwck,"-q, --quiet",–,只读,整组一致性检查，无修复或交互,重复静默,2,2,入口关闭,入口关闭,core 不构建该工具
 pwck.04,AC-10a,pwck,"-r, --read-only",–,只读,整组一致性检查，无修复或交互,重复只读,2,2,入口关闭,入口关闭,core 不构建该工具
 pwck.05,AC-10a,pwck,"-R, --root CHROOT_DIR",–,拒绝,不接受切根或外部前缀,未开放切根,2,2,入口关闭,入口关闭,core 不构建该工具
-pwck.06,AC-10a,pwck,"-s, --sort",–,受限写入,按 UID 或 GID 重排及配对,排序与只读冲突,2,2,入口关闭,入口关闭,core 不构建该工具
+pwck.06,AC-10a,pwck,"-s, --sort",–,受限写入,按 UID 或 GID 重排及配对,排序与只读冲突,1,1,入口关闭,入口关闭,core 不构建该工具
 useradd.00,AC-09c,useradd,<base>,–,受限写入,合成账号与组表，目录和 shell 仅作字段,账号名已用,9,9,9,9,同一反例
 useradd.01,AC-09c,useradd,--badname,–,拒绝,未开放共享 ID、特殊命名、子 ID 或安全标签,禁止名称例外,2,2,2,2,同一反例
 useradd.02,AC-09c,useradd,"-b, --base-dir BASE_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对基目录,2,2,2,2,同一反例
-useradd.03,AC-09c,useradd,"-c, --comment COMMENT",–,受限写入,合成账号与组表，目录和 shell 仅作字段,注释含分隔符,2,2,2,2,同一反例
+useradd.03,AC-09c,useradd,"-c, --comment COMMENT",–,受限写入,合成账号与组表，目录和 shell 仅作字段,注释含分隔符,3,3,3,3,同一反例
 useradd.04,AC-09c,useradd,"-d, --home-dir HOME_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对家目录,2,2,2,2,同一反例
 useradd.05,AC-09c,useradd,"-D, --defaults",–,只读,预置 LOG_INIT=no，另测文件缺失和显式覆盖,默认模式带账号,2,2,2,2,同一反例
 useradd.06,AC-09c,useradd,"-e, --expiredate EXPIRE_DATE",–,受限写入,合成账号与组表，目录和 shell 仅作字段,无效到期日,2,2,2,2,同一反例
@@ -110,7 +110,7 @@ userdel.06,AC-09c,userdel,"-Z, --selinux-user",–,拒绝,未开放共享 ID、�
 usermod.00,AC-09c,usermod,<base>,–,拒绝,未指定变更,缺少账号和变更,2,2,2,2,同一反例
 usermod.01,AC-09c,usermod,"-a, --append",–,受限写入,合成账号与组表，目录和 shell 仅作字段,追加未给附属组,2,2,2,2,同一反例
 usermod.02,AC-09c,usermod,"-b, --badname",–,拒绝,未开放共享 ID、特殊命名、子 ID 或安全标签,禁止名称例外,2,2,2,2,同一反例
-usermod.03,AC-09c,usermod,"-c, --comment COMMENT",–,受限写入,合成账号与组表，目录和 shell 仅作字段,注释含分隔符,2,2,2,2,同一反例
+usermod.03,AC-09c,usermod,"-c, --comment COMMENT",–,受限写入,合成账号与组表，目录和 shell 仅作字段,注释含分隔符,3,3,3,3,同一反例
 usermod.04,AC-09c,usermod,"-d, --home HOME_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对家目录,2,2,2,2,同一反例
 usermod.05,AC-09c,usermod,"-e, --expiredate EXPIRE_DATE",–,受限写入,合成账号与组表，目录和 shell 仅作字段,无效到期日,2,2,2,2,同一反例
 usermod.06,AC-09c,usermod,"-f, --inactive INACTIVE",–,受限写入,合成账号与组表，目录和 shell 仅作字段,宽限期超界,2,2,2,2,同一反例

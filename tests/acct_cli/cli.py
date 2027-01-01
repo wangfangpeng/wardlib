@@ -221,7 +221,14 @@ def exercise(bindir, root, core, gshadow):
     run("useradd", "-G", "missing", "uncreated", code=6)
     require(receipt == (space / ".acct.state").read_bytes(), "missing groups left a reservation")
     run("useradd", "-g", "missing", "uncreated", code=6)
-    run("useradd", "-c", "bad:column", "uncreated", code=2)
+    run("useradd", "-c", "bad:column", "uncreated", code=3,
+        expected_err=b"useradd: invalid comment\n")
+    run("usermod", "--comment", "private:column", "alpha", code=3,
+        expected_err=b"usermod: invalid field\n")
+    for cmd, user in (("useradd", "uncreated"), ("usermod", "alpha")):
+        run(cmd, "--shell", "/private:column", user, code=3,
+            expected_err=f"{cmd}: invalid shell\n".encode())
+    require(receipt == (space / ".acct.state").read_bytes(), "invalid field reserved an operation")
     require(files() == before, "partial edit after rejection")
     run("usermod", "-l", "gamma", "-u", "1250", "alpha")
     require(row("group", "other")[3] == "gamma,beta", "rename did not follow group membership")
@@ -239,7 +246,8 @@ def exercise(bindir, root, core, gshadow):
 
     quiet_receipts = (space / ".acct.state").read_bytes()
     run("chage", "root", code=2)
-    run("chage", "nonexistent", code=6)
+    run("chage", "nonexistent", code=1,
+        expected_err=b"chage: user 'nonexistent' does not exist in /etc/passwd\n")
     prompts = run("chage", "gamma", data=b"\n" * 6)
     require(prompts.count(b"]: ") == 6 and b"2024-02-29" in prompts and b"2030-01-01" in prompts,
             "interactive age order or defaults")
@@ -275,7 +283,7 @@ def exercise(bindir, root, core, gshadow):
     if not core:
         run("pwck", "-r")
         run("grpck", "--read-only")
-        run("pwck", "-s", "-r", code=2)
+        run("pwck", "-s", "-r", code=1)
         run("grpck", "-r", str(empty), code=2)
         require(files() == before, "check modified data")
         run("pwck", "--sort")

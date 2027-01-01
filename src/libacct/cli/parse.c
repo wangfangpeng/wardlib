@@ -10,6 +10,11 @@
  * grants a system group force permission. */
 _Static_assert(CLI_BATCH == (int)ACCT_BATCH_MAX, "the projection must hold a full batch");
 
+int cli_allowed_operand(ac_span value)
+{
+    return ac_cmd_group_target(value);
+}
+
 static ac_span text(const char *s)
 {
     return (ac_span){s, strlen(s)};
@@ -259,10 +264,12 @@ static ac_def_rc allocate(const ac_scratch *index, ac_kind table, uint64_t lo, u
 }
 
 static int primary(const cli_config *cfg, const ac_cmd_binding *b, const ac_scratch *index,
-                   int system, uint64_t *gid)
+                   int system, uint64_t *gid, cli_request *out)
 {
     const ac_ref *row = b->length ? find(index, AC_GROUP, (ac_span){b->group, b->length})
                                   : by_id(index, AC_GROUP, *gid);
+    if (!row && b->length)
+        group_name(out, CLI_GROUP_MISSING, (ac_span){b->group, b->length});
     if (!row || !in_range(cfg, AC_GROUP, row->id, system))
         return 6;
     *gid = row->id;
@@ -299,8 +306,7 @@ static int creation(const cli_config *cfg, const ac_cmd_binding *b, const ac_scr
     const ac_ref *old = find(index, table, c->name);
     if (old) {
         if (!b->group_force) {
-            if (table == AC_GROUP)
-                group_name(out, CLI_GROUP_DUPLICATE, c->name);
+            group_name(out, table == AC_GROUP ? CLI_GROUP_DUPLICATE : CLI_DUPLICATE_USER, c->name);
             return 9;
         }
         if (old->id < lo || old->id > hi)
@@ -310,8 +316,8 @@ static int creation(const cli_config *cfg, const ac_cmd_binding *b, const ac_scr
     }
     if (b->next || by_id(index, table, c->id)) {
         if (!b->next && !b->group_force) {
-            if (table == AC_GROUP)
-                out->issue = (cli_error_info){.cause = CLI_GROUP_OCCUPIED, .gid = c->id};
+            out->issue = (cli_error_info){
+                .cause = table == AC_GROUP ? CLI_GROUP_OCCUPIED : CLI_UID_OCCUPIED, .gid = c->id};
             return 4;
         }
         ac_def_rc rc = allocate(index, table, lo, hi, b->system, table == AC_GROUP, &c->id);
@@ -324,10 +330,10 @@ static int creation(const cli_config *cfg, const ac_cmd_binding *b, const ac_scr
         return 0;
     const ac_def_value *private = &cfg->login.values[AC_DEF_USER_GROUPS];
     if (!b->default_group)
-        return primary(cfg, b, index, b->system, &c->primary);
+        return primary(cfg, b, index, b->system, &c->primary, out);
     if (b->no_group || (!b->own_group && private->origin && !private->value)) {
         c->primary = cfg->user.group;
-        return primary(cfg, b, index, b->system, &c->primary);
+        return primary(cfg, b, index, b->system, &c->primary, out);
     }
     if (find(index, AC_GROUP, c->name))
         return 9;
@@ -360,8 +366,7 @@ static int members(const ac_cmd_list *list, const ac_scratch *index, cli_request
 
 /* The grammar already rejected malformed fields. Resolve references before
  * reservation, including a private group created in this very batch. */
-static int missing_name(const ac_scratch *index, ac_kind table, ac_span names,
-                        const cli_request *op)
+static int missing_name(const ac_scratch *index, ac_kind table, ac_span names, cli_request *op)
 {
     for (size_t start = 0; start < names.size;) {
         size_t end = start;
@@ -370,8 +375,10 @@ static int missing_name(const ac_scratch *index, ac_kind table, ac_span names,
         ac_span item = {names.data + start, end - start};
         if (!find(index, table, item) &&
             !(table == AC_GROUP && op->count && op->changes[0].kind == AC_GROUP_CREATE &&
-              same(item, op->target)))
+              same(item, op->target))) {
+            group_name(op, table == AC_GROUP ? CLI_GROUP_MISSING : CLI_MISSING_MEMBER, item);
             return 1;
+        }
         start = end + 1;
     }
     return 0;
@@ -539,13 +546,14 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
                 !in_range(cfg, table, c.id, target->id < CLI_FIRST))
                 return 4;
             if (target->id != c.id && by_id(index, table, c.id)) {
-                if (table == AC_GROUP)
-                    out->issue = (cli_error_info){.cause = CLI_GROUP_OCCUPIED, .gid = c.id};
+                out->issue = (cli_error_info){.cause = table == AC_GROUP ? CLI_GROUP_OCCUPIED
+                                                                         : CLI_UID_OCCUPIED,
+                                              .gid = c.id};
                 return 4;
             }
             break;
         case AC_USER_PRIMARY:
-            if (!target || primary(cfg, binding, index, target->id < CLI_FIRST, &c.id))
+            if (!target || primary(cfg, binding, index, target->id < CLI_FIRST, &c.id, out))
                 return 6;
             break;
         case AC_USER_GROUPS:
@@ -557,8 +565,8 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
         case AC_GROUP_NAME:
         case AC_USER_NAME:
             if (!same(c.name, c.value) && find(index, table, c.value)) {
-                if (table == AC_GROUP)
-                    group_name(out, CLI_GROUP_DUPLICATE, c.value);
+                group_name(out, table == AC_GROUP ? CLI_GROUP_DUPLICATE : CLI_DUPLICATE_USER,
+                           c.value);
                 return 9;
             }
             break;
@@ -610,7 +618,7 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
             if ((change->kind == AC_GROUP_ADD_MEMBER || change->kind == AC_GROUP_REMOVE_MEMBER ||
                  change->kind == AC_GROUP_MEMBERS || change->kind == AC_GROUP_ADMINS) &&
                 missing_name(index, AC_PASSWD, change->value, out))
-                return 1;
+                return 3;
         }
     }
     if (request->tool == AC_TOOL_USERADD)
@@ -657,6 +665,43 @@ static int physical(ac_span *argv, size_t argc, ac_cmd_request *request, ac_cmd_
     return 0;
 }
 
+/* Classify only a rejected, unambiguous one-option edit. This cannot
+ * authorize a command, change the parsed arguments, or echo a comment/path. */
+static int rejected_edit(const ac_span *argv, size_t argc, cli_request *out)
+{
+    if (argc != 4 || !ac_cmd_group_target(argv[3]) || same(argv[3], text("root")))
+        return 2;
+    ac_span flag = argv[1], value = argv[2];
+    if ((same(flag, text("-c")) || same(flag, text("--comment"))) &&
+        memchr(value.data, ':', value.size)) {
+        out->issue.cause = CLI_BAD_FIELD;
+        return 3;
+    }
+    if ((same(flag, text("-s")) || same(flag, text("--shell"))) &&
+        memchr(value.data, ':', value.size)) {
+        out->issue.cause = CLI_BAD_SHELL;
+        return 3;
+    }
+    int date = same(flag, text("-e")) || same(flag, text("--expiredate"));
+    int inactive = same(flag, text("-f")) || same(flag, text("--inactive"));
+    if (!date && !inactive)
+        return 2;
+    /* Keep policy rejections (malformed calendar dates, negative ranges)
+     * separate from invalid bare words in numeric/date argument slots. */
+    int word = 0;
+    for (size_t i = 0; i < value.size; ++i) {
+        unsigned char ch = (unsigned char)value.data[i];
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
+            word = 1;
+        else if (ch != '-')
+            return 2;
+    }
+    if (!word || !ac_cmd_group_target(value))
+        return 2;
+    group_name(out, date ? CLI_BAD_DATE : CLI_BAD_INACTIVE, value);
+    return 3;
+}
+
 int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *index,
               const cli_config *cfg, cli_request *out)
 {
@@ -678,7 +723,7 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
         if (rc)
             return rc;
         if (ac_cmd_workspace_creation(argv, argc, &request, &binding, &list, &home))
-            return 2;
+            return argc == n + 1 ? rejected_edit(argv, argc, out) : 2;
         binding.age_keys = ages.keys;
         memcpy(binding.age, ages.values, sizeof(ages.values));
         /* Even a file that already disables log initialization cannot authorize
@@ -714,6 +759,18 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
             out->home_op = CLI_HOME_CREATE;
         }
     } else if (ac_cmd_parse_dispatch(argv, n + 1, &request, &binding, &list, &error)) {
+        if (index && n == 1 && ac_cmd_group_target(argv[1])) {
+            if (!strcmp(tool, "usermod") && !find(index, AC_PASSWD, argv[1])) {
+                group_name(out, CLI_MISSING_ACCOUNT, argv[1]);
+                return 6;
+            }
+            if (!strcmp(tool, "gpasswd") && !find(index, AC_GROUP, argv[1])) {
+                group_name(out, CLI_MISSING_TARGET, argv[1]);
+                return 3;
+            }
+        }
+        if (!strcmp(tool, "usermod") && rejected_edit(argv, n + 1, out) == 3)
+            return 3;
         if (ac_cmd_numeric_group_name(argv, n + 1))
             return 3;
         if (physical(argv, n + 1, &request, &binding, &list, out))

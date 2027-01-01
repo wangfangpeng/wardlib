@@ -128,13 +128,53 @@ static int detail_report(const char *tool, const cli_error_info *issue, int code
         fputs("useradd: -K requires KEY=VALUE\n", stderr);
         break;
     case CLI_BAD_INACTIVE:
-        cli_message(stderr, "useradd: invalid numeric argument '%s'\n", issue->name);
+        cli_message(stderr, "%s: invalid numeric argument '%s'\n", tool, issue->name);
         break;
     case CLI_BAD_SHELL:
-        cli_message(stderr, "useradd: invalid shell '%s'\n", issue->name);
+        if (*issue->name)
+            cli_message(stderr, "%s: invalid shell '%s'\n", tool, issue->name);
+        else
+            cli_message(stderr, "%s: invalid shell\n", tool);
         break;
     case CLI_BAD_HOME:
         cli_message(stderr, "useradd: invalid base directory '%s'\n", issue->name);
+        break;
+    case CLI_HOME_PARENT:
+        fputs("useradd: home parent missing, account not committed.\n", stderr);
+        break;
+    case CLI_HOME_TEMPLATE:
+        fputs("useradd: template missing, account not committed.\n", stderr);
+        break;
+    case CLI_HOME_TAKEN:
+        fputs("useradd: target occupied, account not committed.\n", stderr);
+        break;
+    case CLI_BAD_DATE:
+        cli_message(stderr, "%s: invalid date '%s'\n", tool, issue->name);
+        break;
+    case CLI_BAD_FIELD:
+        cli_message(stderr, "%s: invalid %s\n", tool,
+                    !strcmp(tool, "useradd") ? "comment" : "field");
+        break;
+    case CLI_MISSING_ACCOUNT:
+        cli_message(stderr, "%s: user '%s' does not exist\n", tool, issue->name);
+        break;
+    case CLI_DUPLICATE_USER:
+        cli_message(stderr, "%s: user '%s' already exists\n", tool, issue->name);
+        break;
+    case CLI_UID_OCCUPIED:
+        if (!strcmp(tool, "useradd"))
+            cli_message(stderr, "useradd: UID %" PRIu64 " is not unique\n", issue->gid);
+        else
+            cli_message(stderr, "usermod: UID '%" PRIu64 "' already exists\n", issue->gid);
+        break;
+    case CLI_MISSING_MEMBER:
+        cli_message(stderr, "gpasswd: user '%s' does not exist\n", issue->name);
+        break;
+    case CLI_MISSING_TARGET:
+        cli_message(stderr, "gpasswd: group '%s' does not exist in /etc/group\n", issue->name);
+        break;
+    case CLI_MISSING_AGE:
+        cli_message(stderr, "chage: user '%s' does not exist in /etc/passwd\n", issue->name);
         break;
     case CLI_ERROR_NONE:
         return report(code);
@@ -201,9 +241,10 @@ int cli_uncertain(const acct_id *id)
     return 1;
 }
 
-int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *request,
-               uint64_t expected, uint64_t generation)
+static int commit(acct_domain *domain, const acct_actor *actor, const cli_request *request,
+                  uint64_t expected, uint64_t generation, cli_error_info *issue)
 {
+    ac_api_home_note note = AC_API_HOME_GENERIC;
     int defaults = request->mode == CLI_EDIT_DEFAULTS;
     acct_scope scope = {.until = actor->expires, .mask = defaults ? AC_API_DEFAULTS : 0};
     switch (request->home_op) {
@@ -253,7 +294,8 @@ int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *
         else if (defaults)
             prepared = ac_api_defaults_plan(view, request->rendered, &plan);
         else if (request->home_op == CLI_HOME_CREATE)
-            prepared = ac_api_prepare_home(domain, actor, view, &intent, request->skel, &plan);
+            prepared = ac_api_prepare_home_note(domain, actor, view, &intent, request->skel, &plan,
+                                                issue ? &note : NULL);
         else
             prepared = acct_prepare(domain, actor, view, &intent, &plan);
     }
@@ -263,13 +305,37 @@ int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *
         if (acct_cancel_op(domain, actor, &query.id, &result) != ACCT_OK ||
             result.phase != ACCT_OLD)
             return cli_uncertain(&query.id);
+        /* A detail only describes the rejected plan. Never probe the paths
+         * again or diagnose a cancellation that cannot be confirmed. */
+        if (issue && prepared == ACCT_DENIED && note != AC_API_HOME_GENERIC) {
+            acct_summary summary = {0};
+            if (acct_snapshot(domain, actor, &(acct_query){0}, &view) == ACCT_OK &&
+                acct_status(view, &summary) == ACCT_OK && summary.epoch == expected &&
+                cli_same_settings(view, generation)) {
+                if (note == AC_API_HOME_PARENT_MISSING)
+                    issue->cause = CLI_HOME_PARENT;
+                else if (note == AC_API_HOME_TEMPLATE_MISSING)
+                    issue->cause = CLI_HOME_TEMPLATE;
+                else if (note == AC_API_HOME_OCCUPIED)
+                    issue->cause = CLI_HOME_TAKEN;
+            }
+            acct_view_drop(&view);
+        }
         return request->home_op && prepared == ACCT_DENIED ? 12 : 1;
     }
     int unchanged = ac_api_plan_unchanged(plan);
     acct_rc rc = acct_apply(domain, actor, &plan, &result);
     if (rc != ACCT_OK || result.phase != (unchanged ? ACCT_OLD : ACCT_NEW))
         return cli_uncertain(&query.id);
+    if (issue && unchanged && request->count == 1 && request->changes[0].kind == AC_USER_SHELL)
+        fputs("usermod: no changes\n", stdout);
     return 0;
+}
+
+int cli_commit(acct_domain *domain, const acct_actor *actor, const cli_request *request,
+               uint64_t expected, uint64_t generation)
+{
+    return commit(domain, actor, request, expected, generation, NULL);
 }
 
 static int execute(acct_domain *domain, const acct_actor *actor, const char *tool, int prefix,
@@ -305,9 +371,16 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
         cfg.allow_no_log = useradd && !defaults && !prefix && (actor->allowed & AC_API_NO_LOG);
         if (defaults)
             code = cli_defaults(&cfg, args, n, text, &request);
-        else if (dialog)
+        else if (dialog) {
             code = cli_age_dialog(view, &index, &cfg, args[0], &request);
-        else
+            if (code == 6 && cli_allowed_operand(request.target) &&
+                request.target.size < sizeof(request.issue.name)) {
+                memcpy(request.issue.name, request.target.data, request.target.size);
+                request.issue.name[request.target.size] = '\0';
+                request.issue.cause = CLI_MISSING_AGE;
+                code = 1;
+            }
+        } else
             code = cli_parse(tool, args, n, &index, &cfg, &request);
         if (!code && request.mode == CLI_CHECK) {
             acct_issues issues;
@@ -322,10 +395,12 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     /* The prefix anchors account files, not a home-delivery parent. */
     if (!code && prefix && request.home_op)
         code = 2;
-    int detail = code && issue && !prefix && request.issue.cause != CLI_ERROR_NONE &&
-                 actor->role == ACCT_ADMIN && actor->allowed == AC_API_COMMANDS &&
+    int ordinary =
+        issue && !prefix && actor->role == ACCT_ADMIN && actor->allowed == AC_API_COMMANDS;
+    int detail = code && ordinary && request.issue.cause != CLI_ERROR_NONE &&
                  (useradd || !strcmp(tool, "groupadd") || !strcmp(tool, "groupmod") ||
-                  !strcmp(tool, "groupdel"));
+                  !strcmp(tool, "groupdel") || !strcmp(tool, "usermod") ||
+                  !strcmp(tool, "gpasswd") || dialog);
     if (detail || (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS))) {
         /* No reservation. Reconfirm the generation of both inputs and
          * authorization before returning a no-op or printing defaults. */
@@ -341,8 +416,24 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
         else if (defaults)
             code = fwrite(text, 1, request.rendered.size, stdout) != request.rendered.size ||
                    fflush(stdout);
-    } else if (!code && (request.mode == CLI_EDIT || request.mode == CLI_EDIT_DEFAULTS))
-        code = cli_commit(domain, actor, &request, summary.epoch, cfg.generation);
+    } else if (!code && (request.mode == CLI_EDIT || request.mode == CLI_EDIT_DEFAULTS)) {
+        code = commit(domain, actor, &request, summary.epoch, cfg.generation,
+                      ordinary && (useradd || !strcmp(tool, "usermod")) ? issue : NULL);
+        /* Only announce a confirmed edit from the ordinary command. The
+         * private and delegated executors never publish the request. */
+        if (!code && ordinary && !strcmp(tool, "gpasswd") && request.count == 1) {
+            const ac_change *c = &request.changes[0];
+            if ((c->kind == AC_GROUP_ADD_MEMBER || c->kind == AC_GROUP_REMOVE_MEMBER) &&
+                c->value.size < sizeof(issue->name) && request.target.size < sizeof(issue->name) &&
+                cli_allowed_operand(c->value) && cli_allowed_operand(request.target)) {
+                const char *format = c->kind == AC_GROUP_ADD_MEMBER
+                                         ? "Adding user %.*s to group %.*s\n"
+                                         : "Removing user %.*s from group %.*s\n";
+                cli_message(stdout, format, (int)c->value.size, c->value.data,
+                            (int)request.target.size, request.target.data);
+            }
+        }
+    }
     free(text);
     return code;
 }
@@ -494,8 +585,12 @@ int cli_main(int argc, char **argv)
     if (!code)
         code = execute(domain, &actor, tools[pos].tool, prefix, argv + 3, (size_t)argc - 3, &issue);
     acct_close(&domain);
-    if (code == 3 && !strcmp(tool, "useradd") && issue.cause == CLI_ERROR_NONE) {
-        fputs("Invalid defaults value.\n", stderr);
+    if (code == 3 && issue.cause == CLI_ERROR_NONE &&
+        (!strcmp(tool, "useradd") || !strcmp(tool, "usermod") || !strcmp(tool, "gpasswd"))) {
+        int defaults = !strcmp(tool, "useradd") && argc > 3 &&
+                       (!strcmp(argv[3], "-D") || !strcmp(argv[3], "--defaults"));
+        fputs(defaults ? "Invalid defaults value.\n" : "Invalid account or option value.\n",
+              stderr);
         return 3;
     }
     if (code == CLI_CHECK_UNAVAILABLE || code == CLI_CHECK_INVALID)

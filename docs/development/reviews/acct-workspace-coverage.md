@@ -4,6 +4,8 @@
 
 ## 观测口径
 
+补齐 64 个编号的 132 条原版观测后，分别按 [shadow 119 次回放](acct-shadow-pairs.md)和 [faillock 13 次回放](acct-pam-pairs.md)逐条核对。另有[分片组对照](acct-split-oracle.md)。这些专项和下表的 139 个规格编号重叠，不能相加计算通过率。
+
 [进程矩阵](../../../tests/acct_cli/matrix.py)按[冻结编号](../../../tests/acct/pre05_commands.tsv)核对 shadow 4.14.3 的 134 行和 Linux-PAM 1.5.3 的 FL01～05。每个构建使用一个新建的私有工作区，先初始化合成组与账号，再依次执行样例。后续成员、改名、排序和删除会引用前序结果。**139 行是每种构建的观测清单，不能据此计算兼容通过率。** 四种构建未重跑原版或设备镜像，未回填 PRE-05 正式差分列、签署或 CMP-05 批准。[Linux 单独对照](acct-workspace-linux.md)的 15 例组命令、24 例默认配置、[30 例期限覆盖](../../../tests/acct_cli/age_keys_4143.tsv)、30 例家目录创建和 16 例托管目录迁移与移除（另 2 个不同属主样例未测）使用独立夹具和不同判据，均另计。组命令增补的 29 例去重及重合项见同一份 Linux 记录。
 
 HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，Release 静动态库均开启。`WARD_ACCT_PREVIEW=ON`，关闭模型、安装与产品构建。命令链接私有执行对象，独立库的外部链接验证另见[交付记录](acct-workspace.md)。
@@ -17,7 +19,7 @@ HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，
 
 - 每行核对退出码、输出通道、具体变化表集合、同代兼容备份、状态文件是否应改变及工作区家目录清单。另核对改名引用、排序配对、系统编号、组标记、期限和默认配置输出等关键结果。CSV 记录可执行文件 SHA-256、退出码及输出长度，不存储输入、账号记录、诊断正文或真实身份。
 - `groupadd -f` 已有同名组经同代复核，无回执变化。`usermod -L` 面对已锁账号保留原表，有操作回执。`usermod -U` 面对仅有锁定标记的账号退出 1，保留取消回执。其余拒绝样例退出 2。FL02 清除合成空计数，标准表不变，私有状态有回执。
-- [CLI 进程测试](../../../tests/acct_cli/cli.py)每个 standard 构建 273 次、每个 core 构建 255 次。[前缀检查](../../../tests/acct_cli/prefix.py)分别为 51 和 48 次。[目录生命周期](../../../tests/acct_cli/lifecycle.py)每种构建 51 次。[失败计数管理](../../../tests/acct_cli/fail_admin.py)每个 standard 构建 85 次，core 80 次。[组分片](../../../tests/acct_cli/split_groups.py)在 standard 的 gshadow 开、关构建分别 71 和 69 次，core 两种构建各 61 次。[系统号段测试](../../../tests/acct_cli/system_ids.py)每种构建 229 次，含 995～999 全部 32 种 GID 占用组合。[期限覆盖](../../../tests/acct_cli/age_keys.py)每种构建 65 次。[只读诊断](../../../tests/acct_cli/read_checks.py)在 standard 的 gshadow 开、关构建分别 72 和 69 次，[候选表](../../../tests/acct_cli/candidate.py)各 41 次。[联合候选预检](../../../tests/acct_cli/preflight.py)在两种档位均可运行，gshadow 开启时各 64 次，关闭时各 57 次。各组补充检查均单独计数，不能加到 139 的分母。
+- [CLI 进程测试](../../../tests/acct_cli/cli.py)每个 standard 构建 276 次、每个 core 构建 258 次。[前缀检查](../../../tests/acct_cli/prefix.py)分别为 53 和 50 次。[目录生命周期](../../../tests/acct_cli/lifecycle.py)每种构建 51 次。[失败计数管理](../../../tests/acct_cli/fail_admin.py)每个 standard 构建 85 次，core 80 次。[组分片](../../../tests/acct_cli/split_groups.py)在 standard 的 gshadow 开、关构建分别 71 和 69 次，core 两种构建各 61 次。[系统号段测试](../../../tests/acct_cli/system_ids.py)每种构建 229 次，含 995～999 全部 32 种 GID 占用组合。[期限覆盖](../../../tests/acct_cli/age_keys.py)每种构建 65 次。[只读诊断](../../../tests/acct_cli/read_checks.py)在 standard 的 gshadow 开、关构建分别 72 和 69 次，[候选表](../../../tests/acct_cli/candidate.py)各 41 次。[联合候选预检](../../../tests/acct_cli/preflight.py)在两种档位均可运行，gshadow 开启时各 64 次，关闭时各 57 次。各组补充检查均单独计数，不能加到 139 的分母。
 
 ## 同编号反例与裁剪
 
@@ -25,7 +27,7 @@ HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，
 
 - standard 两种构建分别执行 139 个拒绝样例。core 两种各执行 117 个，另核实 `gpasswd`、`pwck`、`grpck` 对应 22 行均无可执行文件或同名链接。core 保留 `faillock`，FL03～05 的限制按实际调用检查。
 - 各样例共享本构建新建的合成夹具，均须退出码匹配、stdout 为空、stderr 非空，账号表、备份、目录、回执及配置与运行前一致。检查文件清单、模式、inode、链接数、修改及状态变更时间和常规文件字节。不提供真实身份或凭据，空参数拒绝不能证明已支持导入。
-- standard 在另一个工作区再测 14 个 `gpasswd` 请求。目标组缺失优先返回 6。已有组的未知账号、混合列表和两种 `-A/-M` 顺序均在发号前拒绝且不改工作区。开启 gshadow 时未知成员返回 1，关闭时涉及 `-A` 返回 2。已知非成员的删除和重复添加同为 1，仅私有状态文件变化，核对表与备份、业务代次和待投递均未改变。命令未输出操作号，不推断回执内容。另测有效增员、同时设置管理与成员列表和空列表清除，关闭 gshadow 时拒绝管理员设置。
+- standard 在另一个工作区再测 14 个 `gpasswd` 请求。目标组缺失优先返回 6。已有组的未知账号、混合列表和两种 `-A/-M` 顺序均在发号前拒绝且不改工作区。未知成员返回 3，关闭 gshadow 时涉及 `-A` 仍返回 2。普通 `-a`、`-d` 确认提交后才向标准输出报告变更。已知非成员的删除和重复添加同为 1，仅私有状态文件变化，核对表与备份、业务代次和待投递均未改变。命令未输出操作号，不推断回执内容。另测有效增员、同时设置管理与成员列表和空列表清除，关闭 gshadow 时拒绝管理员设置。
 
 ## 每个编号的结果
 

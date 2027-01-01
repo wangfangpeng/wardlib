@@ -47,7 +47,10 @@ def exercise(bindir, root, gshadow):
             run(tool, *args)
         for args in ((quiet, quiet), ("-r", "--read-only"), ("-r", "-s"), ("-s", quiet),
                      ("--badname",), ("--unknown",), ("-R", "/image")):
-            run(tool, *args, code=2)
+            if args == ("-r", "-s"):
+                run(tool, *args, code=1, diagnostic=f"{tool}: -s and -r are incompatible\n".encode())
+            else:
+                run(tool, *args, code=2)
 
     config = root / "login.defs"
     config.write_bytes(b"VENDOR " + marker + b"\n")

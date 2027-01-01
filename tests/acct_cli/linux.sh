@@ -191,7 +191,8 @@ unknown_member() {
     run_tool useradd -M -g base -u 2070 player
     run_tool useradd -M -g base -u 2071 host
     run_tool groupadd -g 2021 -U player club
-    run_tool gpasswd -A host club
+    run_tool gpasswd -A host club > out 2> err
+    [[ ! -s out && ! -s err ]]
     for table in passwd group shadow gshadow .acct.state; do
         cp "$fixture/$table" "$bin/member-$table"
     done
@@ -202,8 +203,8 @@ unknown_member() {
         esac
         code=0
         run_tool gpasswd "$flag" "$value" club > out 2> err || code=$?
-        [[ $code == 1 && ! -s out && -s err ]]
-        printf 'Workspace or transaction check failed.\n' > expected-error
+        [[ $code == 3 && ! -s out && -s err ]]
+        printf "gpasswd: user 'unknown' does not exist\n" > expected-error
         cmp err expected-error
         cmp "$bin/member-.acct.state" "$fixture/.acct.state"
         for table in passwd group shadow gshadow; do
@@ -211,8 +212,25 @@ unknown_member() {
             cmp "$bin/member-$table" "$fixture/$table-"
         done
     done
-    run_tool gpasswd -M '' club
-    run_tool gpasswd -A '' club
+    # An explicit single-member operation reports only the committed edit.
+    run_tool gpasswd -d player club > out 2> err
+    printf 'Removing user player from group club\n' > expected-output
+    cmp out expected-output
+    [[ ! -s err ]]
+    grep -qx 'club:x:2021:' "$fixture/group"
+    grep -qx 'club:!:host:' "$fixture/gshadow"
+    run_tool gpasswd -a player club > out 2> err
+    printf 'Adding user player to group club\n' > expected-output
+    cmp out expected-output
+    [[ ! -s err ]]
+    for table in group gshadow; do
+        cmp "$bin/member-$table" "$fixture/$table"
+        cmp "$bin/member-$table" "$fixture/$table-"
+    done
+    run_tool gpasswd -M '' club > out 2> err
+    [[ ! -s out && ! -s err ]]
+    run_tool gpasswd -A '' club > out 2> err
+    [[ ! -s out && ! -s err ]]
     grep -qx 'club:x:2021:' "$fixture/group"
     grep -qx 'club:!::' "$fixture/gshadow"
     echo "PASS membership prechecks, no reservation on unknown names"
@@ -529,7 +547,10 @@ for gs in 0 1; do
         for file in passwd shadow group gshadow; do cmp "$fixture/$file" "$fixture/$file-"; done
         run_tool pwck -s
         run_tool grpck -s
-        run_tool gpasswd -d beta work
+        run_tool gpasswd -d beta work > out 2> err
+        printf 'Removing user beta from group work\n' > expected-output
+        cmp out expected-output
+        [[ ! -s err ]]
         run_tool gpasswd -r work
         run_tool gpasswd -R work
     fi

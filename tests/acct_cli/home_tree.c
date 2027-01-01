@@ -560,8 +560,73 @@ static int second_template(int empty)
     return close(fd);
 }
 
+/* A note is tied to one preparation. A stale note must not survive a
+ * failed authorization, a different failure, or a later successful plan. */
+static int notes(int ordinary)
+{
+    int fd = setup(1, 1);
+    WARD_CHECK(fd >= 0);
+    acct_scope scope = {.request = 1,
+                        .until = 100,
+                        .mask = AC_API_HOME | AC_API_BIT(AC_GROUP_CREATE) |
+                                AC_API_BIT(AC_USER_CREATE) | AC_API_BIT(AC_USER_HOME)};
+    acct_actor a = actor(ACCT_ADMIN);
+    if (!ordinary)
+        a.allowed = scope.mask;
+    acct_actor monitor = a;
+    acct_config cfg = {.fd = fd,
+                       .gshadow = 1,
+                       .context = &monitor,
+                       .current = current,
+                       .retention = 120,
+                       .recipients = 1};
+    acct_domain *d = NULL;
+    acct_query q = {0};
+    acct_view *v = NULL;
+    acct_plan *p = NULL;
+    acct_result result;
+    WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK && acct_issue_op(d, &a, &scope, &q.id) == ACCT_OK);
+    WARD_CHECK(acct_snapshot(d, &a, &q, &v) == ACCT_OK);
+    const ac_change edits[] = {{.kind = AC_GROUP_CREATE, .name = NAME, .id = 1001},
+                               {.kind = AC_USER_CREATE, .name = NAME, .id = 1001, .primary = 1001},
+                               {.kind = AC_USER_HOME, .name = NAME, .value = SPAN("/home/sample")}};
+    acct_intent in = {q.id, 1, edits, 3};
+    ac_api_home_note note = AC_API_HOME_OCCUPIED;
+    ac_span selected = SPAN("/etc/skel");
+    WARD_CHECK(ac_api_prepare_home_note(d, &a, v, &in, selected, NULL, &note) == ACCT_INVALID &&
+               note == AC_API_HOME_GENERIC);
+    WARD_CHECK(!renameat(fd, "home", fd, "held"));
+    WARD_CHECK(ac_api_prepare_home_note(d, &a, v, &in, selected, &p, &note) == ACCT_DENIED && !p &&
+               note == (ordinary ? AC_API_HOME_PARENT_MISSING : AC_API_HOME_GENERIC));
+    ++monitor.grant;
+    WARD_CHECK(ac_api_prepare_home_note(d, &a, v, &in, selected, &p, &note) == ACCT_DENIED && !p &&
+               note == AC_API_HOME_GENERIC);
+    monitor = a;
+    WARD_CHECK(!renameat(fd, "held", fd, "home"));
+    WARD_CHECK(!renameat(fd, "etc/skel", fd, "held"));
+    WARD_CHECK(ac_api_prepare_home_note(d, &a, v, &in, selected, &p, &note) == ACCT_DENIED && !p &&
+               note == (ordinary ? AC_API_HOME_TEMPLATE_MISSING : AC_API_HOME_GENERIC));
+    ++in.epoch;
+    WARD_CHECK(ac_api_prepare_home_note(d, &a, v, &in, selected, &p, &note) == ACCT_CONFLICT &&
+               !p && note == AC_API_HOME_GENERIC);
+    --in.epoch;
+    WARD_CHECK(!mkdirat(fd, "home/sample", 0700));
+    WARD_CHECK(ac_api_prepare_home_note(d, &a, v, &in, selected, &p, &note) == ACCT_DENIED && !p &&
+               note == (ordinary ? AC_API_HOME_OCCUPIED : AC_API_HOME_GENERIC));
+    WARD_CHECK(!unlinkat(fd, "home/sample", AT_REMOVEDIR));
+    WARD_CHECK(!renameat(fd, "held", fd, "etc/skel"));
+    WARD_CHECK(ac_api_prepare_home_note(d, &a, v, &in, selected, &p, &note) == ACCT_OK && p &&
+               note == AC_API_HOME_GENERIC);
+    acct_plan_drop(&p);
+    acct_view_drop(&v);
+    WARD_CHECK(acct_cancel_op(d, &a, &q.id, &result) == ACCT_OK && result.phase == ACCT_OLD);
+    acct_close(&d);
+    return close(fd);
+}
+
 int main(void)
 {
+    WARD_CHECK(!notes(0) && !notes(1));
     WARD_CHECK(!second_template(0) && !second_template(1));
     WARD_CHECK(!limits() && !refused() && !legacy());
     for (enum position pos = STAGED; pos <= AFTER_SYNC; ++pos)

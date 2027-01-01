@@ -58,6 +58,7 @@ prepare_home() {
         *) return 1 ;;
     esac
     for file in passwd shadow group gshadow; do cp "$work/$file" "before-$file"; done
+    cp "$work/.acct.state" before-state
     cp "$conf" before-conf
     cp "$work/login.defs" before-defs
 }
@@ -96,6 +97,10 @@ check_home() {
 }
 
 number=0
+same_exit=0
+same_home=0
+same_size=0
+same_err=0
 while IFS=$'\t' read -r id create mask mode preset line ref_rc ref_home shape ref_nodes ref_files \
                          ref_out ref_err err_digest note ref_target; do
     if [[ $id == sample ]]; then continue; fi
@@ -115,14 +120,29 @@ while IFS=$'\t' read -r id create mask mode preset line ref_rc ref_home shape re
         printf '%s unexpected exit %d, expected %d\n' "$id" "$rc" "$expected" >&2
         exit 1
     fi
-    [[ ! -s out && $ref_out == 0 && ! -e $work/.acct.home && ! -e $work/.acct.decision ]]
+    [[ ! -s out && $ref_out == 0 && ! -e $work/.acct.home && ! -e $work/.acct.decision &&
+       ! -e $work/.acct.prepared ]]
     cmp before-conf "$conf"
     cmp before-defs "$work/login.defs"
     account=absent
     if ((rc)); then
         [[ -s err ]]
         for file in passwd shadow group gshadow; do cmp "before-$file" "$work/$file"; done
-        if [[ $id == h13 ]]; then grep -q 'duplicate SKEL' err; fi
+        case $id in
+            h12|h21|h22)
+                printf 'useradd: template missing, account not committed.\n' | cmp - err ;;
+            h14|h15|h24|h25|h26)
+                printf 'useradd: target occupied, account not committed.\n' | cmp - err ;;
+            h13)
+                # AH-04 must win over any missing-template diagnosis.
+                cmp before-state "$work/.acct.state"
+                printf '%s\n' 'default/useradd: duplicate SKEL at line 7 (related line 4)' \
+                    'Workspace or transaction check failed.' | cmp - err ;;
+            h06|h07|h08|h09|h17)
+                cmp before-state "$work/.acct.state"
+                printf 'Invalid arguments or unsupported operation.\n' | cmp - err ;;
+            *) exit 1 ;;
+        esac
     else
         [[ ! -s err ]]
         account=$(awk -F: '$1=="sample" && $3==1001 && $4==1000 {print $6}' "$work/passwd")
@@ -130,8 +150,36 @@ while IFS=$'\t' read -r id create mask mode preset line ref_rc ref_home shape re
     fi
     for file in passwd shadow group gshadow; do cmp "$work/$file" "$work/$file-"; done
     check_home
+    nerr=$(wc -c < err)
+    if [[ $rc == "$ref_rc" ]]; then same_exit=$((same_exit + 1)); fi
+    if [[ $account == "$ref_home" ]]; then same_home=$((same_home + 1)); fi
+    if [[ $nerr == "$ref_err" ]]; then
+        same_size=$((same_size + 1))
+        if [[ ( $nerr == 0 && $err_digest == - ) ||
+              $(sha256sum err | cut -d' ' -f1) == "$err_digest" ]]; then
+            same_err=$((same_err + 1))
+        fi
+    fi
     printf 'HCASE %s exit=%s/%s home=%s/%s stderr=%s/%s\n' \
-        "$id" "$ref_rc" "$rc" "$ref_home" "$account" "$ref_err" "$(wc -c < err)"
+        "$id" "$ref_rc" "$rc" "$ref_home" "$account" "$ref_err" "$nerr"
 done < "$inputs"
-[[ $number == 30 ]]
+[[ $number == 30 && $same_exit == 22 && $same_home == 21 && $same_size == 16 && $same_err == 16 ]]
 echo "PASS home 30 adapted reference cases replayed"
+echo "PASS home matches exit=$same_exit home=$same_home stderr_size=$same_size stderr=$same_err"
+
+# Separate AH-05 check. The reference set has no case with a missing parent.
+create=no mask=022 mode=- preset=empty
+prepare_home
+mv "$root" "$work/held"
+rc=0
+invoke useradd -N -g 1000 -u 1001 -m sample > out 2> err || rc=$?
+[[ $rc == 12 && ! -s out && ! -e $root && ! -L $root && ! -e $work/.acct.home &&
+   ! -e $work/.acct.decision && ! -e $work/.acct.prepared ]]
+printf 'useradd: home parent missing, account not committed.\n' | cmp - err
+cmp before-conf "$conf"
+cmp before-defs "$work/login.defs"
+for file in passwd shadow group gshadow; do
+    cmp "before-$file" "$work/$file"
+    cmp "$work/$file" "$work/$file-"
+done
+echo "PASS home separate AH-05 missing parent"

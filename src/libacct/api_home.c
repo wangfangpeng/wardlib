@@ -92,9 +92,11 @@ static int absent(int dir, const char *name)
 }
 
 static int child_mode(int dir, const char *name, uint64_t device, uint64_t *inode,
-                      unsigned installed, unsigned *observed)
+                      unsigned installed, unsigned *observed, int *missing)
 {
     int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (missing)
+        *missing = fd < 0 && errno == ENOENT;
     if (fd < 0)
         return -1;
     struct stat st;
@@ -113,28 +115,47 @@ static int child_mode(int dir, const char *name, uint64_t device, uint64_t *inod
 
 static int child(int dir, const char *name, uint64_t device, uint64_t *inode)
 {
-    return child_mode(dir, name, device, inode, 0700, NULL);
+    return child_mode(dir, name, device, inode, 0700, NULL, NULL);
 }
 
-/* Check the complete source before any destination mutation. */
-static int source(int dir, ac_api_home *h, int initial)
+/* Only an observed ENOENT from openat means missing. Rejected permissions,
+ * links, mount changes and read errors cannot identify a missing path.
+ * Never retry a path lookup just to classify the initial rejection. */
+static int source(int dir, ac_api_home *h, int initial, ac_api_home_note *note)
 {
     struct stat root;
     if (fstat(dir, &root) || (uint64_t)root.st_dev != h->device)
         return -1;
-    int home = child(dir, "home", h->device, &h->parent);
-    if (home < 0)
+    int missing;
+    int home = child_mode(dir, "home", h->device, &h->parent, 0700, NULL, &missing);
+    if (home < 0) {
+        if (note && missing)
+            *note = AC_API_HOME_PARENT_MISSING;
         return -1;
-    int ok = absent(home, h->name);
-    if (close(home) || !ok)
+    }
+    struct stat target;
+    int occupied = !fstatat(home, h->name, &target, AT_SYMLINK_NOFOLLOW);
+    int free_slot = !occupied && errno == ENOENT;
+    if (close(home))
         return -1;
-    int etc = child(dir, "etc", h->device, &h->templates);
-    if (etc < 0)
+    if (!free_slot) {
+        if (note && occupied)
+            *note = AC_API_HOME_OCCUPIED;
         return -1;
-    int skel = child(etc, h->template_name, h->device, &h->skel);
-    ok = close(etc) == 0;
-    if (skel < 0)
+    }
+    int etc = child_mode(dir, "etc", h->device, &h->templates, 0700, NULL, &missing);
+    if (etc < 0) {
+        if (note && missing)
+            *note = AC_API_HOME_TEMPLATE_MISSING;
         return -1;
+    }
+    int skel = child_mode(etc, h->template_name, h->device, &h->skel, 0700, NULL, &missing);
+    int ok = close(etc) == 0;
+    if (skel < 0) {
+        if (ok && note && missing)
+            *note = AC_API_HOME_TEMPLATE_MISSING;
+        return -1;
+    }
     if (!ok || !(initial ? ad_tree_source(skel, &h->tree) : ad_tree_check(skel, &h->tree, 1))) {
         close(skel);
         return -1;
@@ -198,7 +219,8 @@ static int targets(const ac_image *image, const ac_api_home *h)
 }
 
 acct_rc ac_api_home_plan(ac_api_store *s, const acct_view *v, const ac_image *after,
-                         const acct_intent *intent, ac_span selected, ac_api_home *out)
+                         const acct_intent *intent, ac_span selected, ac_api_home *out,
+                         ac_api_home_note *note)
 {
     *out = (ac_api_home){0};
     const ac_image *before = v->image;
@@ -238,7 +260,7 @@ acct_rc ac_api_home_plan(ac_api_store *s, const acct_view *v, const ac_image *af
     memcpy(h.name, row.fields[5].data + 6, row.fields[5].size - 6);
     if (!targets(after, &h))
         return ACCT_DENIED;
-    int skel = source(s->dir, &h, 1);
+    int skel = source(s->dir, &h, 1, note);
     if (skel < 0 || close(skel))
         return ACCT_DENIED;
     *out = h;
@@ -323,7 +345,7 @@ int ad_home_binding(const unsigned char *bytes, const ac_image *image, const acc
 static int make_stage(int dir, ac_api_home *prepared)
 {
     ac_api_home h = *prepared;
-    int skel = source(dir, &h, 0);
+    int skel = source(dir, &h, 0, NULL);
     if (skel < 0)
         return 0;
     if (mkdirat(dir, stage, 0700)) {
@@ -382,7 +404,7 @@ int ad_home_prepared(int dir, const unsigned char *bytes)
         return absent(dir, stage);
     if (h.action == AD_HOME_MOVE || h.action == AD_HOME_REMOVE)
         return ad_managed_layout(dir, &h, 1, 0);
-    int skel = source(dir, &h, 0);
+    int skel = source(dir, &h, 0, NULL);
     return skel >= 0 && !close(skel) && !absent(dir, stage) && ad_home_confirm(dir, bytes, 0);
 }
 
@@ -407,7 +429,7 @@ static int verified(int parent, const char *name, ac_api_home *h, enum verificat
 {
     unsigned requested = state == PRIVATE || !h->mode ? 0700 : h->mode;
     unsigned observed = 0;
-    int fd = child_mode(parent, name, h->device, &h->staged, requested, &observed);
+    int fd = child_mode(parent, name, h->device, &h->staged, requested, &observed, NULL);
     if (fd < 0)
         return 0;
     int ok =

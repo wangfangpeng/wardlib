@@ -79,6 +79,19 @@ static int inspect(acct_domain *d, const acct_actor *a, int users, char *const *
 {
     if (n == 1 && (!strcmp(args[0], "-s") || !strcmp(args[0], "--sort")))
         return -1;
+    /* Sorting cannot be combined with a read-only check. Handle the
+     * conflict without opening either file or starting an edit. */
+    if (n == 2) {
+        int sort = 0, read_only = 0;
+        for (size_t i = 0; i < n; ++i) {
+            sort |= !strcmp(args[i], "-s") || !strcmp(args[i], "--sort");
+            read_only |= !strcmp(args[i], "-r") || !strcmp(args[i], "--read-only");
+        }
+        if (sort && read_only) {
+            cli_message(stderr, "%s: -s and -r are incompatible\n", users ? "pwck" : "grpck");
+            return CLI_CHECK_UNAVAILABLE;
+        }
+    }
     size_t pos = 0;
     int readonly = 0, quiet = 0;
     while (pos < n && args[pos][0] == '-') {

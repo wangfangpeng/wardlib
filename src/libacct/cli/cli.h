@@ -45,7 +45,18 @@ typedef enum {
     CLI_BAD_KEY_PAIR,
     CLI_BAD_HOME,
     CLI_BAD_SHELL,
-    CLI_BAD_INACTIVE
+    CLI_BAD_INACTIVE,
+    CLI_BAD_DATE,
+    CLI_BAD_FIELD,
+    CLI_MISSING_ACCOUNT,
+    CLI_DUPLICATE_USER,
+    CLI_UID_OCCUPIED,
+    CLI_MISSING_MEMBER,
+    CLI_MISSING_TARGET,
+    CLI_MISSING_AGE,
+    CLI_HOME_PARENT,
+    CLI_HOME_TEMPLATE,
+    CLI_HOME_TAKEN
 } cli_error_cause;
 typedef struct {
     uint64_t gid;
@@ -68,6 +79,7 @@ typedef struct {
     cli_error_info issue;
 } cli_request;
 
+int cli_allowed_operand(ac_span value);
 int cli_home_path(ac_span value, int skel);
 int cli_member_command(char *const *args, size_t n, ac_change *change);
 /* Consume only request-local age overrides. With days == NULL this

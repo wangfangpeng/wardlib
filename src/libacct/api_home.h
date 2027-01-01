@@ -21,10 +21,22 @@ enum {
  * No absolute path reaches the filesystem. An absent override consults
  * the snapshot's configuration. The public entry never takes an override. */
 int ac_api_home_path(ac_span value, int skel);
+/* A prepare-time observation, never a commit outcome. The normal CLI can
+ * report it only after proving OLD and rechecking the same authorization. */
+typedef enum {
+    AC_API_HOME_GENERIC,
+    AC_API_HOME_PARENT_MISSING,
+    AC_API_HOME_TEMPLATE_MISSING,
+    AC_API_HOME_OCCUPIED
+} ac_api_home_note;
+acct_rc ac_api_prepare_home_note(acct_domain *d, const acct_actor *a, const acct_view *v,
+                                 const acct_intent *in, ac_span selected, acct_plan **out,
+                                 ac_api_home_note *note);
 acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view *v,
                             const acct_intent *in, ac_span selected, acct_plan **out);
 acct_rc ac_api_home_plan(struct ac_api_store *s, const acct_view *v, const ac_image *after,
-                         const acct_intent *intent, ac_span selected, ac_api_home *out);
+                         const acct_intent *intent, ac_span selected, ac_api_home *out,
+                         ac_api_home_note *note);
 int ad_home_prepare(int dir, const ac_api_home *home, unsigned char *bytes);
 int ad_home_confirm(int dir, const unsigned char *bytes, int deliver);
 int ad_home_discard(int dir, const unsigned char *prepared);

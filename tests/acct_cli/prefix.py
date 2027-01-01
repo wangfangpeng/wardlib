@@ -31,6 +31,8 @@ def exercise(bindir, top, core, gshadow):
         require(p.returncode == code, f"{tool} case {count} expected {code}, got {p.returncode}")
         if code:
             require(p.stderr and not p.stdout, f"{tool} invalid failure streams")
+            if code == 3:
+                require(p.stderr == b"Invalid account or option value.\n", "prefix diagnostic")
         return p.stdout
 
     run("acct-init")
@@ -58,6 +60,8 @@ def exercise(bindir, top, core, gshadow):
     run("useradd", "-M", "-g", "base", "-u", "2001", "inner", root=inner)
     before = snapshot(inner)
     run("useradd", "-P", "/image", "-m", "bad", code=2)
+    run("useradd", "-P", "/image", "-c", "private:field", "bad", code=3)
+    run("usermod", "-P", "/image", "-e", "not-a-date", "inner", code=3)
     for p in (".", "..", "", str(top), "/image/..", "/image/", "/other", "image", "/"):
         run("groupadd", "-P", p, "bad", code=2)
     for args in (("-P",), ("-P", "/image"), ("-P", "/image", "-P", "/image", "bad"),

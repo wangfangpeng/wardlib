@@ -769,8 +769,10 @@ static int single_creation(const acct_view *v, const acct_intent *in)
 
 static acct_rc prepare_changes(acct_domain *d, const acct_actor *a, const acct_view *v,
                                const acct_intent *in, ac_span selected, const uint64_t *force,
-                               acct_plan **out)
+                               acct_plan **out, ac_api_home_note *note)
 {
+    if (note)
+        *note = AC_API_HOME_GENERIC;
     if (!out)
         return ACCT_INVALID;
     *out = NULL;
@@ -816,7 +818,8 @@ static acct_rc prepare_changes(acct_domain *d, const acct_actor *a, const acct_v
     if (!rc)
         rc = ac_api_config_pin(v, plan);
     if (rc == ACCT_OK && (v->scope.mask & AC_API_HOME))
-        rc = ac_api_home_plan(d->store, v, plan->image, in, selected, &plan->home);
+        rc = ac_api_home_plan(d->store, v, plan->image, in, selected, &plan->home,
+                              who.allowed == AC_API_COMMANDS ? note : NULL);
     if (rc == ACCT_OK && !(v->scope.mask & AC_API_HOME))
         rc = ac_api_managed_plan(d->store, v, plan->image, in, &plan->home);
     if (rc != ACCT_OK) {
@@ -839,13 +842,20 @@ static acct_rc prepare_changes(acct_domain *d, const acct_actor *a, const acct_v
 acct_rc ac_api_prepare_home(acct_domain *d, const acct_actor *a, const acct_view *v,
                             const acct_intent *in, ac_span selected, acct_plan **out)
 {
-    return prepare_changes(d, a, v, in, selected, NULL, out);
+    return prepare_changes(d, a, v, in, selected, NULL, out, NULL);
+}
+
+acct_rc ac_api_prepare_home_note(acct_domain *d, const acct_actor *a, const acct_view *v,
+                                 const acct_intent *in, ac_span selected, acct_plan **out,
+                                 ac_api_home_note *note)
+{
+    return prepare_changes(d, a, v, in, selected, NULL, out, note);
 }
 
 acct_rc ac_api_force_prepare(acct_domain *d, const acct_actor *a, const acct_view *v,
                              const acct_intent *in, uint64_t requested, acct_plan **out)
 {
-    return prepare_changes(d, a, v, in, (ac_span){0}, &requested, out);
+    return prepare_changes(d, a, v, in, (ac_span){0}, &requested, out, NULL);
 }
 
 int ac_api_plan_unchanged(const acct_plan *p)
