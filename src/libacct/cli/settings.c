@@ -92,7 +92,9 @@ static void defaults_issue(cli_request *out, ac_user_key key, ac_span value)
 {
     if (!value.size || value.size >= sizeof(out->issue.name))
         return;
-    if (key == AC_UD_INACTIVE) {
+    if ((key == AC_UD_EXPIRE || key == AC_UD_INACTIVE) && cli_bad_age_word(value)) {
+        out->issue.cause = key == AC_UD_EXPIRE ? CLI_BAD_DATE : CLI_BAD_INACTIVE;
+    } else if (key == AC_UD_INACTIVE) {
         if (value.size < 2 || value.size > 20 || value.data[0] != '-')
             return;
         for (size_t i = 1; i < value.size; ++i)

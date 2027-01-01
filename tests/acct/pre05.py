@@ -45,7 +45,7 @@ SOURCES = {
     "pre05_shadow": "1f1980e1c63c0b40d0185589155f6b5485aac5150fc5980c64dc97ef22b251fc",
     "pre05_pam": "6bb9d401c2dfdabf9676eafc7b135f826d87f0d9f2f720da91403ad3d3f1438d",
     "reference": "d86ab9b75fba3c5d6568c3b9df0c0945b8bf1a342b878e116401b7b76fca97d7",
-    "host": "5c47048a6a25dc4d8533108d91491b0d7899db708be140ef137a213df96e359e",
+    "host": "bf4787f0dbb1d4abdac4d38a461922a2446f0056f22ec848b180abb9709270dd",
 }
 BATCHES = {
     "AC-09b": ("groupadd", "groupmod", "groupdel"),

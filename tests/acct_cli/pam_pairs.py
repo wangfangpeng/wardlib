@@ -25,7 +25,7 @@ HEADER = ("case_id", "probe", "mapping", "ref_exit", "ref_stdout_bytes", "ref_st
 ZERO = b"count=0 locked=0 remaining=0 permanent=0 restricted=0\n"
 ALL = b"account=2 " + ZERO
 USAGE = b"Invalid arguments or unsupported operation.\n"
-UNKNOWN = b"User or group unavailable for this identity range.\n"
+UNKNOWN = b"faillock: account unavailable.\n"
 DIRECTORY = "/etc/ward/faillock"
 CONFIG = "/etc/security/faillock.conf"
 
@@ -122,7 +122,7 @@ def outcome(row, seed, core):
     if case == "FL05" or (core and case in ("FL03", "FL04")):
         return 2, b"", USAGE
     if row["probe"].endswith("-unknown"):
-        return 6, b"", UNKNOWN
+        return 1, b"", UNKNOWN
     if case == "FL01":
         return 0, ZERO, b""
     if case == "FL03" and seed:

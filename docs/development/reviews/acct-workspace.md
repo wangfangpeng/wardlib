@@ -86,11 +86,13 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 | 构建 | 命令与表 | 实测范围 |
 | --- | --- | --- |
 | 默认关闭 | core，gshadow 关 | 43/43，包含拒绝错误组合与无安装检查 |
-| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 480/480，含 39 个候选测试组，保留既有阶段一与账号模型回归 |
-| 候选单开，静态及动态 | standard，gshadow 开 | 82/82，含 39 个候选测试组及 43 个工程检查 |
-| ASan，仅静态 | core，gshadow 关 | 候选测试组 37/37 |
-| UBSan，仅动态 | standard，gshadow 关 | 候选测试组 39/39 |
-| TSan，静态和动态 | core，gshadow 开 | 候选测试组 37/37 |
+| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 485/485，含 44 个候选测试组，保留既有阶段一与账号模型回归 |
+| 候选单开，静态及动态 | standard，gshadow 开 | 87/87，含 44 个候选测试组及 43 个工程检查 |
+| ASan，仅静态 | core，gshadow 关 | 候选测试组 39/39 |
+| UBSan，仅动态 | standard，gshadow 关 | 候选测试组 41/41 |
+| TSan，静态和动态 | core，gshadow 开 | 候选测试组 39/39 |
+
+R14 使用同一版候选重新构建并跑完上表六种配置。单独用 clang-tidy 和 cppcheck 构建所选命令、家目录、受托组和管理对象，检查通过。另对 64 项汇总做 7 项反向检查，缺行、错键、退出码、文件位图、流长度、流摘要和一致性标记的单项变化均被检出。
 
 首轮 TSan 的系统号段测试在 90 秒超时。为带检测器的多进程测试单独设置 300 秒上限，保留进程数及原有断言，重跑通过。
 
@@ -110,7 +112,7 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 
 ## 原版命令回放
 
-本轮补齐的 64 个编号有 [119 次 shadow 回放](acct-shadow-pairs.md)和 [13 次 faillock 回放](acct-pam-pairs.md)。另测[组分片](acct-split-oracle.md)。[目录失败回归](../../../tests/acct_cli/home_diagnostics.py)在账号未提交且确认取消、代次、配置及授权后区分父目录缺失、模板缺失和目标占用，均保留退出 12。其他失败保留通用提示，不披露路径。
+[本轮 64 项明细](acct-pre05-pairs.csv)给出各编号的样例、所比字段和差异原因。原版观测包括 [119 次 shadow 回放](acct-shadow-pairs.md)和 [13 次 faillock 回放](acct-pam-pairs.md)。另测[组分片](acct-split-oracle.md)、[改名次序](acct-order-oracle.md)及[目录操作的流摘要](acct-home-streams.md)。[目录失败回归](../../../tests/acct_cli/home_diagnostics.py)在账号未提交且确认取消、代次、配置及授权后区分父目录缺失、模板缺失和目标占用，均保留退出 12。其他失败保留通用提示，不披露路径。
 
 ## 后续验收
 

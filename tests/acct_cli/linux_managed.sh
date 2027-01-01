@@ -149,14 +149,30 @@ while IFS=$'\t' read -r id preset command ref_rc ref_changes ref_home ref_old re
     # external path is prepared, opened or inspected.
     IFS=' ' read -r -a args <<< "$command"
     [[ ${args[0]} == usermod || ${args[0]} == userdel ]]
+    if [[ $id == mv09 || $id == rm05 ]]; then
+        cp "$work/.acct.state" before-missing
+    fi
     rc=0
     invoke "${args[@]}" > out 2> err || rc=$?
     if [[ $rc != "$expected" ]]; then
         printf '%s unexpected exit %d, expected %d\n' "$id" "$rc" "$expected" >&2
         exit 1
     fi
-    [[ ! -s out ]]
-    if ((rc)); then [[ -s err ]]; else [[ ! -s err ]]; fi
+    case $id in
+        mv10)
+            [[ $ref_out == 20 && $ref_err == 0 && ! -s err ]]
+            printf 'usermod: no changes\n' | cmp - out
+            ;;
+        mv09|rm05)
+            [[ $ref_out == 0 && $ref_err == 38 && ! -s out ]]
+            printf "%s: user 'absent' does not exist\n" "${args[0]}" | cmp - err
+            cmp before-missing "$work/.acct.state"
+            ;;
+        *)
+            [[ ! -s out ]]
+            if ((rc)); then [[ -s err ]]; else [[ ! -s err ]]; fi
+            ;;
+    esac
     verify_managed
     printf 'MCASE %s exit=%s/%s ref-home=%s home=%s stdout=%s/%s stderr=%s/%s\n' \
         "$id" "$ref_rc" "$rc" "$ref_home" "$account" "$ref_out" "$(wc -c < out)" "$ref_err" "$(wc -c < err)"

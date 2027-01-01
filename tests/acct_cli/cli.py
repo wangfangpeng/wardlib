@@ -86,7 +86,8 @@ def exercise(bindir, root, core, gshadow):
     run("chpasswd", "--unknown", code=2)
     run("chpasswd", "-e", code=2)
     run("chpasswd", code=2)
-    run("faillock", "--user", "missing", code=6)
+    run("faillock", "--user", "missing", code=1,
+        expected_err=b"faillock: account unavailable.\n")
     run("faillock", "--reset", code=2 if core else 0)
     run("faillock", "--user", "missing", "--user", "root", code=2)
     receipts = (space / ".acct.state").read_bytes()
@@ -230,8 +231,20 @@ def exercise(bindir, root, core, gshadow):
             expected_err=f"{cmd}: invalid shell\n".encode())
     require(receipt == (space / ".acct.state").read_bytes(), "invalid field reserved an operation")
     require(files() == before, "partial edit after rejection")
+    for opt in ("-l", "--login"):
+        require(run("usermod", opt, "alpha", "alpha") == b"usermod: no changes\n",
+                "same login did not report a confirmed no-op")
+    run("usermod", "-l", "absent", "absent", code=6)
+    run("usermod", "-l", "root", "root", code=2)
+    run("usermod", "-l", "alpha", "-l", "alpha", "alpha", code=2)
+    run("usermod", "-l", "alpha", "-G", "missing", "alpha", code=6)
+    require(receipt == (space / ".acct.state").read_bytes() and files() == before,
+            "same or rejected login reserved an operation")
+    require(not run("usermod", "--login=alpha", "-c", "Revised", "alpha") and
+            row("passwd", "alpha")[4] == "Revised" and row("group", "other")[3] == "alpha,beta",
+            "same login dropped a separate edit or reordered memberships")
     run("usermod", "-l", "gamma", "-u", "1250", "alpha")
-    require(row("group", "other")[3] == "gamma,beta", "rename did not follow group membership")
+    require(row("group", "other")[3] == "beta,gamma", "rename did not follow group membership")
     run("groupmod", "-g", "2300", "-n", "staff", "team")
     require(row("passwd", "gamma")[2:4] == ["1250", "2300"], "primary GID rewrite")
     run("groupmod", "-n", "staff", "staff")
@@ -417,6 +430,8 @@ def exercise(bindir, root, core, gshadow):
     for key, value, code, detail in (
             ("-g", "missing", 6, b"group 'missing' does not exist"),
             ("-f", "-2", 3, b"invalid numeric argument '-2'"),
+            ("--inactive", "no", 3, b"invalid numeric argument 'no'"),
+            ("--expiredate", "not-a-date", 3, b"invalid date 'not-a-date'"),
             ("-s", "relative", 3, b"invalid shell 'relative'"),
             ("-b", "relative", 3, b"invalid base directory 'relative'")):
         run("useradd", "-D", key, value, code=code, expected_err=b"useradd: " + detail + b"\n")
@@ -428,6 +443,11 @@ def exercise(bindir, root, core, gshadow):
         run("useradd", "-D", *args, code=code, diag=(b"Invalid defaults value",) if code == 3 else ())
     for value in ("invalid/path", "bad body", "newline\ntext", "z" * 65, "can't", "-KPASS_MIN_DAYS=4"):
         run("useradd", "-D", "-s", value, code=3, expected_err=b"Invalid defaults value.\n")
+    for key in ("-e", "-f"):
+        for value in ("word1", "private/text", "a b", "a_b", "z" * 65, "a\nb", "a'b"):
+            run("useradd", "-D", key, value, code=3, expected_err=b"Invalid defaults value.\n")
+        run("useradd", "-D", "-b", "/other", key, "no", code=3,
+            expected_err=b"Invalid defaults value.\n")
     run("useradd", "-b", "/other", "-D", code=2)
     require(user.read_bytes() == b"LOG_INIT=no\n" and (space / ".acct.state").read_bytes() == receipts,
             "invalid defaults option wrote data")

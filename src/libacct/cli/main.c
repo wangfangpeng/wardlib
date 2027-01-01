@@ -327,7 +327,9 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
     acct_rc rc = acct_apply(domain, actor, &plan, &result);
     if (rc != ACCT_OK || result.phase != (unchanged ? ACCT_OLD : ACCT_NEW))
         return cli_uncertain(&query.id);
-    if (issue && unchanged && request->count == 1 && request->changes[0].kind == AC_USER_SHELL)
+    if (issue && unchanged && request->count == 1 &&
+        (request->changes[0].kind == AC_USER_SHELL ||
+         (request->home_op == CLI_HOME_MOVE && request->changes[0].kind == AC_USER_HOME)))
         fputs("usermod: no changes\n", stdout);
     return 0;
 }
@@ -368,6 +370,8 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     if (acct_snapshot(domain, actor, &query, &view) == ACCT_OK &&
         acct_status(view, &summary) == ACCT_OK && ac_api_read_index(view, &index) == ACCT_OK &&
         !cli_settings(view, useradd ? &index : NULL, &cfg)) {
+        cfg.allow_same_login =
+            actor->role == ACCT_ADMIN && (actor->allowed & AC_API_BIT(AC_USER_NAME));
         cfg.allow_no_log = useradd && !defaults && !prefix && (actor->allowed & AC_API_NO_LOG);
         if (defaults)
             code = cli_defaults(&cfg, args, n, text, &request);
@@ -400,7 +404,7 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     int detail = code && ordinary && request.issue.cause != CLI_ERROR_NONE &&
                  (useradd || !strcmp(tool, "groupadd") || !strcmp(tool, "groupmod") ||
                   !strcmp(tool, "groupdel") || !strcmp(tool, "usermod") ||
-                  !strcmp(tool, "gpasswd") || dialog);
+                  !strcmp(tool, "gpasswd") || !strcmp(tool, "userdel") || dialog);
     if (detail || (!code && (request.mode == CLI_UNCHANGED || request.mode == CLI_SHOW_DEFAULTS))) {
         /* No reservation. Reconfirm the generation of both inputs and
          * authorization before returning a no-op or printing defaults. */
@@ -413,6 +417,8 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
             code = 1;
         else if (detail)
             *issue = request.issue;
+        else if (ordinary && request.mode == CLI_UNCHANGED && !strcmp(tool, "usermod"))
+            fputs("usermod: no changes\n", stdout);
         else if (defaults)
             code = fwrite(text, 1, request.rendered.size, stdout) != request.rendered.size ||
                    fflush(stdout);
@@ -569,6 +575,12 @@ int cli_main(int argc, char **argv)
         int code = cli_fail_admin(&cfg, &actor, argv + 3, (size_t)argc - 3);
         if (close(fd) && !code)
             code = 1;
+        /* Linux-PAM reports an unknown target as failure (1). Keep
+         * the internal lookup status distinct and the operand private. */
+        if (code == 6) {
+            fputs("faillock: account unavailable.\n", stderr);
+            return 1;
+        }
         return code ? report(code) : 0;
     }
     acct_domain *domain = NULL;

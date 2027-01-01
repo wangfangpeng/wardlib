@@ -86,7 +86,7 @@ def exercise(bindir, root, core, gshadow):
     run("groupdel", "board", code=8)
     run("usermod", "-r", "-G", "board", "member1")
     run("usermod", "-l", "renamed", "member4")
-    members = ["member0", "member2", "member3", "renamed", "member5"]
+    members = ["member0", "member2", "member3", "member5", "renamed"]
     expect("board", 2030, members, 2)
     if not core:
         run("grpck", "-r")
@@ -126,7 +126,7 @@ def exercise(bindir, root, core, gshadow):
         fragments = [line for line in previous.splitlines(True) if line.startswith(template)]
         joined = b"".join(fragments)
         for replacement, expected in (
-            (template + b"member0,member2,member3\n" + template + b"renamed,member5\n",
+            (template + b"member0,member2,member3\n" + template + b"member5,renamed\n",
              b"line unknown, field 4. Invalid list or layout."),
             (joined.replace(b"member3", b"member0"), b"line 3, field 4. Duplicate entry."),
             (joined.replace(b":2030:", b":2031:", 1), b"line 3, field 3. Unresolved reference."),

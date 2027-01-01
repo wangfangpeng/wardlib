@@ -528,6 +528,8 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
     if (!target && request->tool != AC_TOOL_GROUPADD && request->tool != AC_TOOL_USERADD) {
         if (request->tool == AC_TOOL_GROUPMOD || request->tool == AC_TOOL_GROUPDEL)
             group_name(out, CLI_GROUP_MISSING, out->target);
+        else if (out->home_op == CLI_HOME_MOVE || out->home_op == CLI_HOME_REMOVE)
+            group_name(out, CLI_MISSING_ACCOUNT, out->target);
         return 6;
     }
     for (size_t i = 0; i < request->count; ++i) {
@@ -564,6 +566,16 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
             break;
         case AC_GROUP_NAME:
         case AC_USER_NAME:
+            /* The parser validates both names and appends a rename last.
+             * A self-rename must not hide earlier UID, group or field edits. */
+            if (c.kind == AC_USER_NAME && same(c.name, c.value)) {
+                if (!cfg->allow_same_login || request->tool != AC_TOOL_USERMOD || !target ||
+                    !target->id)
+                    return 2;
+                if (request->count == 1)
+                    out->mode = CLI_UNCHANGED;
+                continue;
+            }
             if (!same(c.name, c.value) && find(index, table, c.value)) {
                 group_name(out, table == AC_GROUP ? CLI_GROUP_DUPLICATE : CLI_DUPLICATE_USER,
                            c.value);
@@ -665,6 +677,20 @@ static int physical(ac_span *argv, size_t argc, ac_cmd_request *request, ac_cmd_
     return 0;
 }
 
+/* Only bare ASCII words in a rejected date or number slot are printable.
+ * Keep calendar or range failures and arbitrary text out of the diagnostic. */
+int cli_bad_age_word(ac_span value)
+{
+    if (!ac_cmd_group_target(value))
+        return 0;
+    for (size_t i = 0; i < value.size; ++i) {
+        unsigned char ch = (unsigned char)value.data[i];
+        if (!(ch >= 'a' && ch <= 'z') && !(ch >= 'A' && ch <= 'Z') && ch != '-')
+            return 0;
+    }
+    return 1;
+}
+
 /* Classify only a rejected, unambiguous one-option edit. This cannot
  * authorize a command, change the parsed arguments, or echo a comment/path. */
 static int rejected_edit(const ac_span *argv, size_t argc, cli_request *out)
@@ -684,19 +710,7 @@ static int rejected_edit(const ac_span *argv, size_t argc, cli_request *out)
     }
     int date = same(flag, text("-e")) || same(flag, text("--expiredate"));
     int inactive = same(flag, text("-f")) || same(flag, text("--inactive"));
-    if (!date && !inactive)
-        return 2;
-    /* Keep policy rejections (malformed calendar dates, negative ranges)
-     * separate from invalid bare words in numeric/date argument slots. */
-    int word = 0;
-    for (size_t i = 0; i < value.size; ++i) {
-        unsigned char ch = (unsigned char)value.data[i];
-        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
-            word = 1;
-        else if (ch != '-')
-            return 2;
-    }
-    if (!word || !ac_cmd_group_target(value))
+    if ((!date && !inactive) || !cli_bad_age_word(value))
         return 2;
     group_name(out, date ? CLI_BAD_DATE : CLI_BAD_INACTIVE, value);
     return 3;

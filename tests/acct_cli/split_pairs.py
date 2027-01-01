@@ -163,6 +163,18 @@ def main():
         key = old[:3]
         with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix="split-") as space:
             current = preview(args.bin.resolve(), Path(space).resolve(), key, expected[key])
+        target = list(old[3:])
+        # Preserve AG-01 for groupadd/groupmod. Switching to unlimited width
+        # on an actual edit also regroups the existing logical members.
+        if key[2] == "create":
+            target[2] = "r:-,b:-,t:-,p:12345"
+        elif key[2] == "append":
+            target[2] = "r:-,b:-,p:123456,t:-"
+        elif key[2] == "collapse":
+            target[:3] = ["0", "r0:-,b2000:-,p2200:123456,t1800:-", "r:-,b:-,p:123456,t:-"]
+            target[6:] = ["0", sha256(b"").hexdigest()]
+        for field, actual, wanted in zip(FIELDS, current, target):
+            check(actual == wanted, f"{key}: unexpected {field}")
         rows.append(old + current)
         matched.update(k for k, a, b in zip(FIELDS, old[3:], current) if a == b)
     output = encode(rows)

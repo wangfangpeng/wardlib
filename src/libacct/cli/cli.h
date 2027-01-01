@@ -20,7 +20,8 @@ typedef struct {
     ac_user_source source;
     ac_user_defaults user;
     const ac_force_policy *force;
-    int allow_no_log; /* Monitor decision, never from a defaults file. */
+    int allow_no_log;     /* Monitor decision, never from a defaults file. */
+    int allow_same_login; /* A no-op login edit still requires rename authority. */
 } cli_config;
 typedef enum {
     CLI_EDIT,
@@ -80,6 +81,7 @@ typedef struct {
 } cli_request;
 
 int cli_allowed_operand(ac_span value);
+int cli_bad_age_word(ac_span value);
 int cli_home_path(ac_span value, int skel);
 int cli_member_command(char *const *args, size_t n, ac_change *change);
 /* Consume only request-local age overrides. With days == NULL this

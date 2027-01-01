@@ -19,7 +19,7 @@ HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，
 
 - 每行核对退出码、输出通道、具体变化表集合、同代兼容备份、状态文件是否应改变及工作区家目录清单。另核对改名引用、排序配对、系统编号、组标记、期限和默认配置输出等关键结果。CSV 记录可执行文件 SHA-256、退出码及输出长度，不存储输入、账号记录、诊断正文或真实身份。
 - `groupadd -f` 已有同名组经同代复核，无回执变化。`usermod -L` 面对已锁账号保留原表，有操作回执。`usermod -U` 面对仅有锁定标记的账号退出 1，保留取消回执。其余拒绝样例退出 2。FL02 清除合成空计数，标准表不变，私有状态有回执。
-- [CLI 进程测试](../../../tests/acct_cli/cli.py)每个 standard 构建 276 次、每个 core 构建 258 次。[前缀检查](../../../tests/acct_cli/prefix.py)分别为 53 和 50 次。[目录生命周期](../../../tests/acct_cli/lifecycle.py)每种构建 51 次。[失败计数管理](../../../tests/acct_cli/fail_admin.py)每个 standard 构建 85 次，core 80 次。[组分片](../../../tests/acct_cli/split_groups.py)在 standard 的 gshadow 开、关构建分别 71 和 69 次，core 两种构建各 61 次。[系统号段测试](../../../tests/acct_cli/system_ids.py)每种构建 229 次，含 995～999 全部 32 种 GID 占用组合。[期限覆盖](../../../tests/acct_cli/age_keys.py)每种构建 65 次。[只读诊断](../../../tests/acct_cli/read_checks.py)在 standard 的 gshadow 开、关构建分别 72 和 69 次，[候选表](../../../tests/acct_cli/candidate.py)各 41 次。[联合候选预检](../../../tests/acct_cli/preflight.py)在两种档位均可运行，gshadow 开启时各 64 次，关闭时各 57 次。各组补充检查均单独计数，不能加到 139 的分母。
+- [CLI 进程测试](../../../tests/acct_cli/cli.py)每个 standard 构建 301 次、每个 core 构建 283 次。[前缀检查](../../../tests/acct_cli/prefix.py)分别为 53 和 50 次。[目录生命周期](../../../tests/acct_cli/lifecycle.py)每种构建 51 次。[失败计数管理](../../../tests/acct_cli/fail_admin.py)每个 standard 构建 85 次，core 80 次。[组分片](../../../tests/acct_cli/split_groups.py)在 standard 的 gshadow 开、关构建分别 71 和 69 次，core 两种构建各 61 次。[系统号段测试](../../../tests/acct_cli/system_ids.py)每种构建 229 次，含 995～999 全部 32 种 GID 占用组合。[期限覆盖](../../../tests/acct_cli/age_keys.py)每种构建 65 次。[只读诊断](../../../tests/acct_cli/read_checks.py)在 standard 的 gshadow 开、关构建分别 72 和 69 次，[候选表](../../../tests/acct_cli/candidate.py)各 41 次。[联合候选预检](../../../tests/acct_cli/preflight.py)在两种档位均可运行，gshadow 开启时各 64 次，关闭时各 57 次。各组补充检查均单独计数，不能加到 139 的分母。
 
 ## 同编号反例与裁剪
 
@@ -54,7 +54,7 @@ HOST 为 Darwin arm64，Apple Clang 21.0.0、CMake/CTest 4.5.1、Python 3.9.6，
 
 AG-01 成员同步、AG-02 空意图、AG-03.1/2 纯分隔符与重复列表、AG-05.1 同名和冲突重选、AG-06 共享 GID 拒绝、AG-07 禁止强删及 AG-10 重复改号或改名均须保持。缺组和缺成员分列 6 与 10。另测无目标 `groupmod` 的追加与帮助参数组合。仍缺目标平台 NSS、全量原版诊断和逐案 CMP-05 终审。
 
-[组命令组合与诊断](../../../tests/acct_cli/group_diagnostics.py)在 standard 启用 gshadow 时核对 108 次进程调用，其余三组各 103 次。[12 个组合](../../../tests/acct/group_combined.tsv)原版均成功，预览仅 q04、q08、q12 的显式清空成功，其余 9 个按空意图与分隔符规则拒绝。q08 同步两张成员表，q12 保留原行序。[29 个失败样本](../../../tests/acct/group_errors.tsv)中，21 个普通样本包括 12 个按原版 stderr 字节数与摘要复核的诊断。d03 不回显从账号表发现的名称，d08 按 AG-07 返回 2，使用说明采用本地文本。另 8 个路径样本在本版均拒绝，已支持的固定 `-P /image` 另测。详细名称诊断仅用于普通入口中符合约束的参数。上述分组不与 Linux 复验次数相加。
+[组命令组合与诊断](../../../tests/acct_cli/group_diagnostics.py)在 standard 启用 gshadow 时核对 108 次进程调用，其余三组各 103 次。[12 个组合](../../../tests/acct/group_combined.tsv)原版均成功，预览仅 q04、q08、q12 的显式清空成功，其余 9 个按空意图与分隔符规则拒绝。q08 同步两张成员表，q12 将改名后的逻辑组和伴随行移至各表末尾。详见[改名专项](acct-order-oracle.md)。[29 个失败样本](../../../tests/acct/group_errors.tsv)中，21 个普通样本包括 12 个按原版 stderr 字节数与摘要复核的诊断。d03 不回显从账号表发现的名称，d08 按 AG-07 返回 2，使用说明采用本地文本。另 8 个路径样本在本版均拒绝，已支持的固定 `-P /image` 另测。详细名称诊断仅用于普通入口中符合约束的参数。上述分组不与 Linux 复验次数相加。
 
 **组分片（AC-04a、AC-09b、AC-10a）。** `MAX_MEMBERS_PER_GROUP` 在此 HOST 构建接受 0～64，0 关闭分片。CLI 在一个逻辑组上处理成员、改名和改号，存储按已选宽度写出连续的同名、同 GID、同 `x` 占位的 `group` 行，启用时 `gshadow` 仅保留一行。命令输入中的重复成员按既有规则去重。存储中跨片重复、同名异号或错误宽度必须拒绝。切换限制后，只读检查、改默认值、用户注释和同值改组号保持原物理布局。下一次真实改变 `group` 内容时按新限制重新分片。`grpck -r candidate/group ...` 在切换期间按已持久化宽度核验候选文件。
 
@@ -90,7 +90,7 @@ AG-01 成员同步、AG-02 空意图、AG-03.1/2 纯分隔符与重复列表、A
 
 **期限、批量与计数（AC-05～07、AC-09d、AC-10b）。** `chage.00` 使用六行合成输入，按最短期限、最长期限、上次修改日、警告期、失效宽限期、账号到期日一次提交。空行保留原值，全空复核同代后返回。等待输入期间不占写锁、不发号，并发变化须拒绝。遇 EOF 或截断保守退出 1，与原版保留原值有差异。UTC 查询及字段变更已有观测。另有[本人期限查询测试](../../../tests/acct_cli/self_age.c)，由受信合成身份限定到本人。`chage -l` 含 ISO 和长选项共 7 种合法拼写，另测 13 种非法组合、错误工具、前缀和空参数。采样期间期限代次变化则拒绝。另测请求间改名后旧名称失效、换号和同名同号重建后原身份凭据失效。该执行器不能读取整表或编辑，设备真实身份获取与降权尚未验证。四条 `-p` 仅测缺参，`chpasswd -e` 仅测空输入。普通入口没有获批迁移策略或比较提供方，不能据此认定带值导入、明文、历史、升级或整批提交兼容。
 
-**失败计数管理（FL01～05）。** 全部使用已初始化工作区、一次合成启动和宿主时钟。FL01/02 的定向查询与清除继续在两种档位验证。standard 的 FL03 列已经有记录的合成账号编号、次数与锁态摘要，矩阵仅有一条已清零记录。FL04 使用独立权限和操作号，逐案验证标准表、备份未变以及私有状态回执。专项另测空集合、多记录、全域事件和回执错绑。core 的无参数、全域 `--reset`、`--dir`、`--conf` 均退出 2 且不写。已有记录全为零的命令测试不能代替[库层状态测试](../../../tests/acct_cli/all_failures.c)。
+**失败计数管理（FL01～05）。** 全部使用已初始化工作区、一次合成启动和宿主时钟。FL01/02 的定向查询与清除继续在两种档位验证。确认目标缺失时均退出 1，未申请操作号且不回显账号。standard 的 FL03 列已经有记录的合成账号编号、次数与锁态摘要，矩阵仅有一条已清零记录。FL04 使用独立权限和操作号，逐案验证标准表、备份未变以及私有状态回执。专项另测空集合、多记录、全域事件和回执错绑。core 的无参数、全域 `--reset`、`--dir`、`--conf` 均退出 2 且不写。已有记录全为零的命令测试不能代替[库层状态测试](../../../tests/acct_cli/all_failures.c)。
 
 FL05 在矩阵保留 `--dir missing` 反例。standard 的同域正例另测 `--dir /etc/ward/faillock[/]` 及 `--conf /etc/security/faillock.conf`。路径是已绑定合成域的逻辑名称，状态仍在工作区。只读工作区 `etc/security/faillock.conf`，显式指定时文件必须存在，省略且缺文件沿用合成策略。`acct-status` 也复核这份配置。目录与文件分别要求 0700、0600，限制同设备、同属主、常规单链接文件和 65,535 字节上限。命令行位置和配置必须各自匹配，不能用其中之一掩盖另一项冲突。文件可显式重述 `deny=5`、`fail_interval=900`、`unlock_time=300`、`lock_persist=yes` 和同域 `dir`。拒绝重复、未知键、越界、冲突、显式 `even_deny_root` 及 `root_unlock_time`。这些数值仅为 HOST 夹具。配置写回、可变策略、临时目录、跨挂载与重启、Linux-PAM 1.5.3 的路径优先级和显示格式差分，以及 B4 真实授权和审计仍待验证。
 

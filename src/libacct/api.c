@@ -722,7 +722,7 @@ static acct_rc rewrite(const acct_view *v, const acct_intent *in, uint64_t edits
             break;
         }
         ac_image *next = (i & 1u) ? second : first;
-        rc = convert(ac_image_rewrite(src, step, next, scratch));
+        rc = convert(ac_image_rewrite_preview(src, step, next, scratch));
         src = next;
     }
     if (rc == ACCT_OK) {

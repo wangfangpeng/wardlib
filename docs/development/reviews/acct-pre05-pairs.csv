@@ -1,0 +1,65 @@
+﻿编号,批次,规格,适用条件,core 配置要求,实测预览构建,样例数,退出码同,变化文件集合同,标准输出同,标准错误同,所比字段全同,仍有差异的样例,差异原因或边界
+chage.00,AC-09d,chage <base>,–,required,standard / gshadow ON,2,2,2,2,2,2,,
+chage.01,AC-09d,"chage -d, --lastday LAST_DAY",–,required,standard / gshadow ON,3,2,2,3,1,1,rollover、invalid,拒绝无效日历日、用法与错误提示不同
+chage.02,AC-09d,"chage -E, --expiredate EXPIRE_DATE",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,用法与错误提示不同
+chage.03,AC-09d,"chage -h, --help",–,required,standard / gshadow ON,2,2,2,0,2,0,short、long,预览帮助列出工作区和受限选项
+chage.05,AC-09d,"chage -I, --inactive INACTIVE",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,用法与错误提示不同
+chage.07,AC-09d,"chage -m, --mindays MIN_DAYS",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,用法与错误提示不同
+chage.08,AC-09d,"chage -M, --maxdays MAX_DAYS",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,用法与错误提示不同
+chage.11,AC-09d,"chage -W, --warndays WARN_DAYS",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,用法与错误提示不同
+chpasswd.00,AC-09d,chpasswd <base>,–,required,standard / gshadow ON,2,0,2,2,0,0,empty、malformed,入口和提供方受限
+chpasswd.01,AC-09d,"chpasswd -c, --crypt-method METHOD",–,required,standard / gshadow ON,2,1,2,2,0,0,short、invalid,入口和提供方受限
+chpasswd.03,AC-09d,"chpasswd -h, --help",–,required,standard / gshadow ON,2,2,2,0,2,0,short、long,预览帮助列出工作区和受限选项
+chpasswd.07,AC-09d,"chpasswd -s, --sha-rounds ROUNDS",sha_crypt,required,standard / gshadow ON,2,1,2,2,0,0,short、invalid,入口和提供方受限
+gpasswd.00,AC-10a,gpasswd <base>,–,reject,standard / gshadow ON,2,1,2,2,1,1,eof,未开放组口令交互
+gpasswd.01,AC-10a,"gpasswd -a, --add user",–,reject,standard / gshadow ON,2,2,2,2,2,2,,
+gpasswd.02,AC-10a,"gpasswd -d, --delete user",–,reject,standard / gshadow ON,2,2,2,1,1,1,invalid,未提前打印移除提示，先报账号不存在
+gpasswd.03,AC-10a,"gpasswd -h, --help",–,reject,standard / gshadow ON,2,2,2,0,2,0,short、long,预览帮助列出工作区和受限选项
+gpasswd.07,AC-10a,"gpasswd -A, --administrators user,...",gshadow,reject,standard / gshadow ON,2,2,2,2,2,2,,
+gpasswd.08,AC-10a,"gpasswd -M, --members user,...",–,reject,standard / gshadow ON,2,2,2,2,2,2,,
+grpck.00,AC-10a,grpck <base>,–,reject,standard / gshadow ON,2,1,2,1,1,1,invalid,已提交表状态核验先于格式检查
+grpck.01,AC-10a,"grpck -h, --help",–,reject,standard / gshadow ON,2,2,2,0,2,0,short、long,预览帮助列出工作区和受限选项
+grpck.02,AC-10a,"grpck -r, --read-only",–,reject,standard / gshadow ON,2,1,2,1,1,1,invalid,已提交表状态核验先于格式检查
+grpck.04,AC-10a,"grpck -s, --sort",–,reject,standard / gshadow ON,2,2,2,2,2,2,,
+grpck.05,AC-10a,"grpck -S, --silence-warnings",–,reject,standard / gshadow ON,2,1,2,1,1,1,invalid,已提交表状态核验先于格式检查
+pwck.00,AC-10a,pwck <base>,–,reject,standard / gshadow ON,2,1,2,1,1,1,invalid,已提交表状态核验先于格式检查
+pwck.02,AC-10a,"pwck -h, --help",–,reject,standard / gshadow ON,2,2,2,0,2,0,short、long,预览帮助列出工作区和受限选项
+pwck.03,AC-10a,"pwck -q, --quiet",–,reject,standard / gshadow ON,2,1,2,1,1,1,invalid,已提交表状态核验先于格式检查
+pwck.04,AC-10a,"pwck -r, --read-only",–,reject,standard / gshadow ON,2,1,2,1,1,1,invalid,已提交表状态核验先于格式检查
+pwck.06,AC-10a,"pwck -s, --sort",–,reject,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.03,AC-09c,"useradd -c, --comment COMMENT",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,不回显注释或非法路径
+useradd.05,AC-09c,"useradd -D, --defaults",–,required,standard / gshadow ON,2,2,2,2,1,1,conflict,用法与错误提示不同
+useradd.06,AC-09c,"useradd -e, --expiredate EXPIRE_DATE",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.07,AC-09c,"useradd -f, --inactive INACTIVE",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.09,AC-09c,"useradd -g, --gid GROUP",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.10,AC-09c,"useradd -G, --groups GROUP1[,GROUP2,...[,GROUPN]]",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.11,AC-09c,"useradd -h, --help",–,required,standard / gshadow ON,2,2,2,0,2,0,short、long,预览帮助列出工作区和受限选项
+useradd.13,AC-09c,"useradd -K, --key KEY=VALUE",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.14,AC-09c,"useradd -l, --no-log-init",–,required,standard / gshadow ON,2,0,1,2,0,0,short、existing,跳过登录记录须另行授权、授权检查优先
+useradd.17,AC-09c,"useradd -N, --no-user-group",–,required,standard / gshadow ON,2,2,2,2,1,1,conflict,用法与错误提示不同
+useradd.20,AC-09c,"useradd -r, --system",–,required,standard / gshadow ON,2,1,1,2,1,1,short,系统账号主组范围
+useradd.23,AC-09c,"useradd -s, --shell SHELL",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,不回显注释或非法路径
+useradd.24,AC-09c,"useradd -u, --uid UID",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.25,AC-09c,"useradd -U, --user-group",–,required,standard / gshadow ON,2,2,2,2,1,1,conflict,用法与错误提示不同
+useradd.28,AC-09c,"useradd -D -b, --base-dir BASE_DIR",-D,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.29,AC-09c,"useradd -D -e, --expiredate EXPIRE_DATE",-D,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.30,AC-09c,"useradd -D -f, --inactive INACTIVE",-D,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.31,AC-09c,"useradd -D -g, --gid GROUP",-D,required,standard / gshadow ON,2,2,2,2,2,2,,
+useradd.32,AC-09c,"useradd -D -s, --shell SHELL",-D,required,standard / gshadow ON,2,2,1,2,1,0,short、invalid,默认值相同不重写文件、不回显注释或非法路径
+userdel.02,AC-09c,"userdel -h, --help",–,required,standard / gshadow ON,2,2,2,0,2,0,short、long,预览帮助列出工作区和受限选项
+usermod.00,AC-09c,usermod <base>,–,required,standard / gshadow ON,2,2,2,2,1,1,existing,用法与错误提示不同
+usermod.01,AC-09c,"usermod -a, --append",–,required,standard / gshadow ON,2,2,2,2,1,1,conflict,用法与错误提示不同
+usermod.03,AC-09c,"usermod -c, --comment COMMENT",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,不回显注释或非法路径
+usermod.05,AC-09c,"usermod -e, --expiredate EXPIRE_DATE",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+usermod.06,AC-09c,"usermod -f, --inactive INACTIVE",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+usermod.07,AC-09c,"usermod -g, --gid GROUP",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+usermod.08,AC-09c,"usermod -G, --groups GROUP1[,GROUP2,...[,GROUPN]]",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+usermod.09,AC-09c,"usermod -l, --login NEW_LOGIN",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+usermod.14,AC-09c,"usermod -r, --remove",–,required,standard / gshadow ON,2,2,2,2,1,1,conflict,用法与错误提示不同
+usermod.17,AC-09c,"usermod -s, --shell SHELL",–,required,standard / gshadow ON,2,2,2,2,1,1,invalid,不回显注释或非法路径
+usermod.18,AC-09c,"usermod -u, --uid UID",–,required,standard / gshadow ON,2,2,2,2,2,2,,
+FL01,AC-09d,faillock --user NAME,–,required,standard / gshadow ON,2,2,不比较,1,1,0,query-empty、query-unknown,状态摘要格式、缺失目标不回显名称
+FL02,AC-09d,faillock --user NAME --reset,–,required,standard / gshadow ON,2,2,不比较,2,1,1,reset-unknown,缺失目标不回显名称
+FL03,AC-10b,faillock <base>,–,reject,standard / gshadow ON,2,1,不比较,1,1,0,list-empty、list-absent,状态摘要格式、无记录与目录缺失条件不同
+FL04,AC-10b,faillock --reset,–,reject,standard / gshadow ON,2,1,不比较,2,1,1,reset-all-absent,无记录与目录缺失条件不同
+FL05,AC-10b,faillock --dir DIR / --conf FILE,–,reject,standard / gshadow ON,5,1,不比较,2,0,0,dir-empty、conf-empty、dir-conf-empty、dir-absent、conf-absent,只接受同域选择器

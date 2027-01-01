@@ -105,7 +105,7 @@ def exercise(bindir, root, core, gshadow):
             fields[3] = gid
             expected[i] = ":".join(fields)
         check(current["passwd"][1].decode("ascii").splitlines() == expected, f"{sample}: primary")
-        # q12 intentionally preserves row order. q08 synchronizes both lists (AG-01).
+        # q12 moves the renamed base to the end. q08 synchronizes both lists (AG-01).
         for t in ("group", "gshadow") if gshadow else ("group",):
             first = old[t][1].decode("ascii").splitlines()[0]
             aux = row["aux_" + t]
@@ -115,7 +115,9 @@ def exercise(bindir, root, core, gshadow):
                 if core:
                     aux = aux.replace(":dan:", "::")
             actual = current[t][1].decode("ascii").splitlines()
-            check(actual == [first, row["base_" + t], aux], f"{sample}: {t}")
+            base = row["base_" + t]
+            expected = [first, aux, base] if sample == "q12" else [first, base, aux]
+            check(actual == expected, f"{sample}: {t}")
 
     errors = table("group_errors.tsv")
     regular = ordinary()

@@ -482,8 +482,12 @@ for gs in 0 1; do
     run_tool groupadd -U alpha,beta work
     run_tool usermod -l gamma alpha
     run_tool groupmod -g 2500 -n staff team
-    grep -q '^gamma:x:1200:2500:' "$fixture/passwd"
-    grep -q '^work:x:[0-9]*:gamma,beta$' "$fixture/group"
+    # A real rename moves only the affected row and name to the end.
+    # The primary GID change must follow the same account across the move.
+    awk -F: 'END {exit !(NR==3 && $1=="gamma" && $3==1200 && $4==2500)}' "$fixture/passwd"
+    awk -F: 'END {exit !(NR==3 && $1=="gamma")}' "$fixture/shadow"
+    awk -F: 'END {exit !($1=="staff" && $3==2500)}' "$fixture/group"
+    grep -q '^work:x:[0-9]*:beta,gamma$' "$fixture/group"
     run_tool chage -d 2024-02-29 -E 2030-01-01 gamma
     run_tool chage -li gamma | grep -q '2024-02-29'
     # All six answers come from a pipe. Blank answers are a no-op, while
@@ -504,7 +508,8 @@ for gs in 0 1; do
     run_tool faillock --user gamma | grep -q '^count=0 locked=0'
     run_tool faillock --user gamma --reset
     if [[ $gs == 1 ]]; then
-        grep -q '^work:.*:gamma,beta$' "$fixture/gshadow"
+        awk -F: 'END {exit !($1=="staff")}' "$fixture/gshadow"
+        grep -q '^work:.*:beta,gamma$' "$fixture/gshadow"
         run_tool pwck -r
         run_tool grpck -r
         # Explicit read-only operands are fixed fixture names. Check that
@@ -528,14 +533,14 @@ for gs in 0 1; do
         code=0
         run_tool pwck -r candidate/passwd candidate/shadow > out 2> err || code=$?
         [[ $code == 2 && ! -s out ]]
-        printf 'Candidate table passwd, line 2, field 4. Unresolved reference.\n' > expected-error
+        printf 'Candidate table passwd, line 3, field 4. Unresolved reference.\n' > expected-error
         cmp expected-error err
         cmp "$bin/projection" "$fixture/candidate/passwd"
         sed 's/:2500:/:4444:/' "$fixture/group" > "$fixture/candidate/group"
         code=0
         run_tool grpck -S -r candidate/group candidate/gshadow > out 2> err || code=$?
         [[ $code == 2 && ! -s out ]]
-        printf 'Candidate reference to workspace table passwd, line 2, field 4. Unresolved reference.\n' > expected-error
+        printf 'Candidate reference to workspace table passwd, line 3, field 4. Unresolved reference.\n' > expected-error
         cmp expected-error err
         : > "$fixture/candidate/gshadow"
         code=0
@@ -630,7 +635,7 @@ done
 # groups, print account rows, or assume the reference tools are installed.
 bin="$run_dir/bin-1"
 check_projection() {
-    local gid=1000 base=base name=aux number=1002 members=alice extra=
+    local gid=1000 name=aux number=1002 members=alice extra=
     case $1 in
         unchanged) ;;
         new1003|new1007) extra=${1#new} ;;
@@ -638,17 +643,23 @@ check_projection() {
         rename) members=alice,bob; name=extra; number=1004 ;;
         primary) gid=1004 ;;
         empty-team) name=team; members= ;;
-        mainteam) base=mainteam; gid=1004 ;;
+        mainteam) gid=1004 ;;
         *) return 1 ;;
     esac
-    {
-        printf 'root:x:0:\n%s:x:%s:\n%s:x:%s:%s\n' "$base" "$gid" "$name" "$number" "$members"
-        if [[ -n $extra ]]; then printf 'extra:x:%s:\n' "$extra"; fi
-    } > expected-group
-    {
-        printf 'root:!::\n%s:!::\n%s:!:dan:%s\n' "$base" "$name" "$members"
-        if [[ -n $extra ]]; then printf 'extra:!::\n'; fi
-    } > expected-gshadow
+    if [[ $1 == mainteam ]]; then
+        # q12 renames the first ordinary group. Both rows follow aux.
+        printf 'root:x:0:\naux:x:1002:alice\nmainteam:x:1004:\n' > expected-group
+        printf 'root:!::\naux:!:dan:alice\nmainteam:!::\n' > expected-gshadow
+    else
+        {
+            printf 'root:x:0:\nbase:x:%s:\n%s:x:%s:%s\n' "$gid" "$name" "$number" "$members"
+            if [[ -n $extra ]]; then printf 'extra:x:%s:\n' "$extra"; fi
+        } > expected-group
+        {
+            printf 'root:!::\nbase:!::\n%s:!:dan:%s\n' "$name" "$members"
+            if [[ -n $extra ]]; then printf 'extra:!::\n'; fi
+        } > expected-gshadow
+    fi
     cmp expected-group "$fixture/group"
     cmp expected-gshadow "$fixture/gshadow"
     awk -F: 'NR>1{print $1,$4}' "$fixture/passwd" > actual-gids

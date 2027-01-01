@@ -67,6 +67,10 @@ ac_id_result ac_image_check(const ac_image *image, const ac_id_map *checkpoint,
                             ac_scratch *scratch);
 ac_id_result ac_image_rewrite(const ac_image *src, const ac_change *change, ac_image *out,
                               ac_scratch *scratch);
+/* Preview tables are logical, before physical group packing. Renaming a
+ * row or a user in a list places the replacement last, as in shadow. */
+ac_id_result ac_image_rewrite_preview(const ac_image *src, const ac_change *change, ac_image *out,
+                                      ac_scratch *scratch);
 /* Internal cause at the point of rejection. Never stores names or table data.
  * Generic API status remains unchanged. No diagnostic may be published until
  * the caller has established the outcome of the original operation. */

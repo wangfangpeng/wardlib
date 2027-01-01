@@ -44,9 +44,9 @@ static ac_span decimal_text(uint64_t n, char buffer[20])
     return (ac_span){buffer + start, 20 - start};
 }
 
-static ac_id_result members(ac_table *dest, ac_span list, const ac_change *op)
+static ac_id_result members(ac_table *dest, ac_span list, const ac_change *op, int reorder)
 {
-    int comma = 0;
+    int comma = 0, append = 0;
     for (size_t i = 0; i < list.size;) {
         size_t end = i;
         while (end < list.size && list.data[end] != ',')
@@ -56,12 +56,18 @@ static ac_id_result members(ac_table *dest, ac_span list, const ac_change *op)
         if (same(name, op->name)) {
             if (op->kind == AC_USER_DROP)
                 continue;
+            if (reorder) {
+                append = 1;
+                continue;
+            }
             name = op->value;
         }
         if ((comma && write_bytes(dest, LITERAL(","))) || write_bytes(dest, name))
             return AC_ID_LIMIT;
         comma = 1;
     }
+    if (append && ((comma && write_bytes(dest, LITERAL(","))) || write_bytes(dest, op->value)))
+        return AC_ID_LIMIT;
     return AC_ID_OK;
 }
 
@@ -200,7 +206,8 @@ static ac_id_result adjust_groups(ac_table *dest, ac_kind kind, const ac_record 
     return edit_member(dest, current, &item);
 }
 
-static ac_id_result emit(ac_table *dest, ac_kind kind, const ac_record *row, const ac_change *op)
+static ac_id_result emit(ac_table *dest, ac_kind kind, const ac_record *row, const ac_change *op,
+                         int reorder)
 {
     static const unsigned widths[AC_TABLES] = {7, 9, 4, 4};
     size_t start = dest->length;
@@ -225,7 +232,7 @@ static ac_id_result emit(ac_table *dest, ac_kind kind, const ac_record *row, con
             if (rc)
                 return rc;
         } else if (list && (op->kind == AC_USER_DROP || op->kind == AC_USER_NAME)) {
-            if (members(dest, field, op))
+            if (members(dest, field, op, reorder))
                 return AC_ID_LIMIT;
         } else if (write_bytes(dest, field))
             return AC_ID_LIMIT;
@@ -251,13 +258,14 @@ static ac_id_result append_new(ac_table *dest, ac_kind kind, const ac_change *op
     } else {
         row.fields[1] = LITERAL("!");
     }
-    ac_id_result rc = emit(dest, kind, &row, op);
+    ac_id_result rc = emit(dest, kind, &row, op, 0);
     return rc ? rc : write_bytes(dest, LITERAL("\n"));
 }
 
 static ac_id_result transform(const ac_image *src, ac_kind kind, const ac_change *op,
-                              ac_table *dest, uint64_t old_gid)
+                              ac_table *dest, uint64_t old_gid, int reorder)
 {
+    ac_record deferred = {0};
     ac_span table = ac_image_table(src, kind);
     int applies = group_op(op->kind) == (kind == AC_GROUP || kind == AC_GSHADOW);
     int create = op->kind == AC_USER_CREATE || op->kind == AC_GROUP_CREATE;
@@ -279,8 +287,17 @@ static ac_id_result transform(const ac_image *src, ac_kind kind, const ac_change
                 return AC_ID_DUPLICATE;
             if (op->kind == AC_USER_DROP || op->kind == AC_GROUP_DROP)
                 continue;
-            if (op->kind == AC_USER_NAME || op->kind == AC_GROUP_NAME)
+            if (op->kind == AC_USER_NAME || op->kind == AC_GROUP_NAME) {
                 row.fields[0] = op->value;
+                /* A logical record borrows only the immutable source and
+                 * the new name. Keep all unrelated rows in source order. */
+                if (reorder) {
+                    if (matches > 1)
+                        return AC_ID_CONFLICT;
+                    deferred = row;
+                    continue;
+                }
+            }
             if ((kind == AC_PASSWD && op->kind == AC_USER_ID) ||
                 (kind == AC_GROUP && op->kind == AC_GROUP_ID))
                 row.fields[2] = decimal_text(op->id, digits);
@@ -305,7 +322,7 @@ static ac_id_result transform(const ac_image *src, ac_kind kind, const ac_change
         }
         if (op->kind == AC_GROUP_ID && kind == AC_PASSWD && row.number[3] == old_gid)
             row.fields[3] = decimal_text(op->id, digits);
-        ac_id_result result = emit(dest, kind, &row, op);
+        ac_id_result result = emit(dest, kind, &row, op, reorder);
         if (result != AC_ID_OK)
             return result;
         /* Do not manufacture a write (or overflow a full unchanged table)
@@ -316,6 +333,10 @@ static ac_id_result transform(const ac_image *src, ac_kind kind, const ac_change
             continue;
         if (write_bytes(dest, LITERAL("\n")))
             return AC_ID_LIMIT;
+    }
+    if (applies && reorder && matches) {
+        ac_id_result rc = emit(dest, kind, &deferred, op, reorder);
+        return rc ? rc : write_bytes(dest, LITERAL("\n"));
     }
     if (applies && create)
         return append_new(dest, kind, op);
@@ -609,8 +630,8 @@ ac_id_result ac_image_rewrite(const ac_image *src, const ac_change *change, ac_i
     return ac_image_rewrite_detail(src, change, out, scratch, NULL);
 }
 
-ac_id_result ac_image_rewrite_detail(const ac_image *src, const ac_change *change, ac_image *out,
-                                     ac_scratch *scratch, ac_group_error *error)
+static ac_id_result rewrite_image(const ac_image *src, const ac_change *change, ac_image *out,
+                                  ac_scratch *scratch, ac_group_error *error, int preview)
 {
     ac_group_error ignored;
     if (!error)
@@ -645,9 +666,11 @@ ac_id_result ac_image_rewrite_detail(const ac_image *src, const ac_change *chang
     rc = update_ids(&out->ids, change);
     if (!rc)
         rc = project_history(src, out);
+    int reorder = preview && (change->kind == AC_USER_NAME || change->kind == AC_GROUP_NAME) &&
+                  !same(change->name, change->value);
     int count = src->gshadow ? AC_TABLES : AC_GSHADOW;
     for (int k = 0; !rc && k < count; ++k)
-        rc = transform(src, (ac_kind)k, change, &out->tables[k], old_gid);
+        rc = transform(src, (ac_kind)k, change, &out->tables[k], old_gid, reorder);
     if (!rc) {
         ac_issue failure = {0};
         rc = index_source(out, scratch, &failure);
@@ -661,4 +684,16 @@ ac_id_result ac_image_rewrite_detail(const ac_image *src, const ac_change *chang
     if (rc)
         ac_image_clear(out);
     return rc;
+}
+
+ac_id_result ac_image_rewrite_detail(const ac_image *src, const ac_change *change, ac_image *out,
+                                     ac_scratch *scratch, ac_group_error *error)
+{
+    return rewrite_image(src, change, out, scratch, error, 0);
+}
+
+ac_id_result ac_image_rewrite_preview(const ac_image *src, const ac_change *change, ac_image *out,
+                                      ac_scratch *scratch)
+{
+    return rewrite_image(src, change, out, scratch, NULL, 1);
 }

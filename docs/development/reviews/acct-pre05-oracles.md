@@ -9,6 +9,8 @@
 | [shadow 4.14.3](../../../tests/acct/pre05_shadow.tsv) | 59 | 119 | 65 | 54 | 39 次改变至少一个被观察文件，54 个非零退出样例均未改变这些文件 |
 | [Linux-PAM 1.5.3](../../../tests/acct/pre05_pam.tsv) | 5 | 13 | 7 | 6 | 空计数文件及去向、配置与选择器优先级。未验证非空账本、实际授权或认证链路 |
 
+这批原版实测已补 [64 个编号的预览回放汇总](acct-pre05-pairs.csv)。[shadow](acct-shadow-pairs.md) 核对退出、文件集合及两路输出，[faillock](acct-pam-pairs.md) 核对退出和两路输出。逐项结果只适用于已登记的合成环境。
+
 ## shadow 4.14.3
 
 复用 ARM64 离线内存客体、原先固定的 shadowgrp 工具及补充命令。上游归档未打补丁。核心工具编译选项为 `--prefix=/usr --sysconfdir=/etc --without-libpam --disable-nls --without-selinux --without-audit --without-acl --without-attr --without-nscd --without-sssd --disable-logind --enable-shadowgrp`。Linux 6.12.115-0-virt、glibc 2.36、GCC 12.2.0、C 语言环境、UTC。命令以临时客体 UID 0 运行。无联网、宿主目录或持久盘。

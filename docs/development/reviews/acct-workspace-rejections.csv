@@ -133,8 +133,8 @@ usermod.22,AC-09c,usermod,"-w, --add-subgids FIRST-LAST",subids,拒绝,未开放
 usermod.23,AC-09c,usermod,"-W, --del-subgids FIRST-LAST",subids,拒绝,未开放共享 ID、特殊命名、子 ID 或安全标签,无子 ID 后端,2,2,2,2,同一反例
 usermod.24,AC-09c,usermod,"-Z, --selinux-user SEUSER",–,拒绝,未开放共享 ID、特殊命名、子 ID 或安全标签,无标签后端,2,2,2,2,同一反例
 usermod.25,AC-09c,usermod,--selinux-range SERANGE,–,拒绝,未开放共享 ID、特殊命名、子 ID 或安全标签,无标签后端,2,2,2,2,同一反例
-FL01,AC-09d,faillock,--user NAME,–,只读,定向状态摘要,查询对象缺失,6,6,6,6,同一反例
-FL02,AC-09d,faillock,--user NAME --reset,–,定向清除,空计数、核回执,定向清除对象缺失,6,6,6,6,同一反例
+FL01,AC-09d,faillock,--user NAME,–,只读,定向状态摘要,查询对象缺失,1,1,1,1,同一反例
+FL02,AC-09d,faillock,--user NAME --reset,–,定向清除,空计数、核回执,定向清除对象缺失,1,1,1,1,同一反例
 FL03,AC-10b,faillock,<base>,–,只读,全域列出一条合成记录,位置参数非法或核心版不列举,2,2,2,2,core 保留工具但拒绝扩展
 FL04,AC-10b,faillock,--reset,–,全域清除,独立授权，核回执及标准表不变,重复重置或核心版未开放,2,2,2,2,core 保留工具但拒绝扩展
 FL05,AC-10b,faillock,--dir DIR / --conf FILE,–,拒绝,未授权目录，另测固定同域 --dir 与 --conf，core 均拒绝,非绑定来源或核心版未开放,2,2,2,2,core 保留工具但拒绝扩展

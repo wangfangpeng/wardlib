@@ -26,19 +26,21 @@ def exercise(bindir, root, gshadow):
         return [r.split(":") for r in (folder / table).read_text().splitlines()
                 if r.startswith(name + ":")]
 
-    def run(tool, *args, code=0, space=folder):
+    def run(tool, *args, code=0, space=folder, output=b"", diagnostic=None):
         nonlocal count
         count += 1
         before = state() if code else None
         p = subprocess.run([bindir / tool, "--workspace", space, *args], input=b"", cwd=root,
                            capture_output=True, timeout=10)
         require(p.returncode == code, f"case {count} {tool} expected {code}, got {p.returncode}")
+        if diagnostic is not None:
+            require(p.stderr == diagnostic, f"bad diagnostic {count}")
         if code:
             require(p.stderr and not p.stdout and before == state(), f"refusal {count}")
             if code == 12:
                 require(b"not committed" in p.stderr, f"unclear outcome {count}")
         elif tool not in ("acct-init", "acct-fsck"):
-            require(not p.stderr and not p.stdout, f"unexpected output {count}")
+            require(not p.stderr and p.stdout == output, f"unexpected output {count}")
 
     folder.mkdir(mode=0o700)
     run("acct-init")
@@ -71,8 +73,10 @@ def exercise(bindir, root, gshadow):
         run("usermod", *args, "outer", code=2)
     for args in (("-f", "-r"), ("-r", "--remove"), ("-r", "--unknown")):
         run("userdel", *args, "outer", code=2)
-    run("usermod", "--move-home", "-d", "/home/moved", "absent", code=6)
-    run("userdel", "--remove", "absent", code=6)
+    run("usermod", "--move-home", "-d", "/home/moved", "absent", code=6,
+        diagnostic=b"usermod: user 'absent' does not exist\n")
+    run("userdel", "--remove", "absent", code=6,
+        diagnostic=b"userdel: user 'absent' does not exist\n")
     require((folder / ".acct.state").read_bytes() == receipt, "issued for invalid options")
 
     moved.mkdir(mode=0o700)
@@ -85,7 +89,7 @@ def exercise(bindir, root, gshadow):
     require(moved.is_symlink() and intact(source), "replaced existing link")
     moved.unlink()
     previous = state()
-    run("usermod", "--move-home", "-d", "/home/outer", "outer")
+    run("usermod", "--move-home", "-d", "/home/outer", "outer", output=b"usermod: no changes\n")
     require(previous == state() and intact(source), "same path changed account or tree")
     run("usermod", "--home", "/home/moved", "--move-home", "outer")
     require(not source.exists() and intact(moved) and
