@@ -1,0 +1,3 @@
+﻿version,case_id,probe,original_exit,original_changed,preview_exit,preview_changed,stdout_equal,stderr_equal,preview_stdout_bytes,preview_stdout_sha256,preview_stderr_bytes,preview_stderr_sha256
+R15,useradd.32,short,0,16,0,0,1,1,0,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,0,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+R17,useradd.32,short,0,16,0,16,1,1,0,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,0,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

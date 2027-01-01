@@ -111,7 +111,7 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
                 done
                 ;;
             u14) grep -qx 'HOME=/next' "$settings" ;;
-            u15|u16|u18) [[ $(digest "$settings") == "$start" ]] ;;
+            u15|u16|u18) grep -qx 'USRSKEL=/usr/etc/skel' "$settings" ;;
             u17) grep -qx 'SHELL=' "$settings" ;;
             u19)
                 grep -qx 'KEEP_TOKEN=1' "$settings"
@@ -137,7 +137,7 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
     if [[ $(digest "$settings") == "$ref_file" ]]; then same_file=1; fi
     if [[ $(digest "$settings-") == "$ref_backup" ]]; then same_backup=1; fi
     case $id in
-        u03|u04|u05|u06|u07|u08|u14|u17|u24)
+        u03|u04|u05|u06|u07|u08|u14|u15|u16|u17|u18|u24)
             [[ $same_file == 1 && $same_backup == 1 && $same_out == 1 && $same_err == 1 ]]
             ;;
     esac

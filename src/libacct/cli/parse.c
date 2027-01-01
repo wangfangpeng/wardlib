@@ -804,9 +804,15 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
     int rc = translate(&request, &binding, &list, index, cfg, out);
     if (rc || (out->home_op != CLI_HOME_CREATE && out->home_op != CLI_HOME_MOVE))
         return rc;
-    for (size_t i = 0; i < out->count; ++i)
-        if (out->changes[i].kind == AC_USER_HOME)
-            return cli_home_path(out->changes[i].value, 0) ? 0 : 2;
+    for (size_t i = 0; i < out->count; ++i) {
+        if (out->changes[i].kind != AC_USER_HOME)
+            continue;
+        if (cli_home_path(out->changes[i].value, 0))
+            return 0;
+        if (out->home_op == CLI_HOME_CREATE)
+            out->rejected_home = out->changes[i].value;
+        break;
+    }
     return 2;
 }
 

@@ -165,8 +165,17 @@ static acct_rc allowed(const acct_view *v, ac_span candidate, int *complete)
     other.file = candidate;
     if (ac_user_defaults_read(&other, &next, NULL))
         return ACCT_FORMAT;
-    if (same(src.file, candidate))
+    int full = !old.lines[AC_UD_USRSKEL] && !old.warnings;
+    for (size_t i = 0; i < AC_UD_KEYS; ++i)
+        if (i != AC_UD_USRSKEL && !old.lines[i])
+            full = 0;
+    if (same(src.file, candidate)) {
+        /* An explicit edit may still add a missing built-in line. A
+         * read-only -D never enters the planner. A fully rendered file
+         * remains a no-op, including its backup and generation. */
+        *complete = full && candidate.size && candidate.data[candidate.size - 1] == '\n';
         return ACCT_OK;
+    }
     static const char *const flags[AC_UD_KEYS] = {[AC_UD_HOME] = "-b",
                                                   [AC_UD_EXPIRE] = "-e",
                                                   [AC_UD_INACTIVE] = "-f",
@@ -174,11 +183,8 @@ static acct_rc allowed(const acct_view *v, ac_span candidate, int *complete)
                                                   [AC_UD_SHELL] = "-s"};
     ac_span argv[2 + 2 * AC_UD_KEYS] = {{"useradd", 7}, {"-D", 2}};
     size_t argc = 2;
-    int full = !old.lines[AC_UD_USRSKEL] && !old.warnings;
     int changed = 0;
     for (size_t i = 0; i < AC_UD_KEYS; ++i) {
-        if (i != AC_UD_USRSKEL && !old.lines[i])
-            full = 0;
         if (!!old.lines[i] == !!next.lines[i] && same(old.values[i], next.values[i]))
             continue;
         if (!flags[i] || !next.lines[i])
@@ -252,7 +258,7 @@ static acct_rc defaults_plan(const acct_view *v, ac_span candidate, int normaliz
         if (candidate.size > AC_LINE_BYTES - extra)
             rc = ACCT_LIMIT;
     }
-    if (!rc && !same(candidate, span(&v->sources->user))) {
+    if (!rc && (extra || !same(candidate, span(&v->sources->user)))) {
         p->config.next = malloc(candidate.size + extra);
         if (!p->config.next)
             rc = ACCT_LIMIT;

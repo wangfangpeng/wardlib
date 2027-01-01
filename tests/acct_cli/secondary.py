@@ -11,7 +11,7 @@ import tempfile
 FULL = (b"# synthetic settings\nGROUP=1000\nGROUPS=\nHOME=/home\nINACTIVE=-1\nEXPIRE=\n"
         b"SHELL=/bin/sh\nSKEL=/etc/skel\nCREATE_MAIL_SPOOL=no\nLOG_INIT=no\n")
 LINE = b"USRSKEL=/usr/etc/skel\n"
-KEYS = {"u03", "u04", "u05", "u06", "u07", "u08", "u14", "u17", "u24"}
+KEYS = {"u03", "u04", "u05", "u06", "u07", "u08", "u14", "u15", "u16", "u17", "u18", "u24"}
 
 
 def check(ok, label):
@@ -55,14 +55,32 @@ def exercise(bindir, space):
                 check(hashlib.sha256(data).hexdigest() == row[key + "_sha256"], f"{case} {key}")
     check(observed == KEYS, "reference coverage")
 
-    # No addition for a same-value assignment, an incomplete or unknown
-    # source, or an explicit value. Retain exact unrelated bytes and backups.
+    # Query does not normalize. The first explicit edit completes a missing
+    # default, including on a same-value assignment. Retrying is idempotent.
+    def versions():
+        return (user.stat().st_ino, user.read_bytes(), backup.stat().st_ino, backup.read_bytes(),
+                run("acct-fsck").stdout, run("acct-events").stdout)
+
     write(user, FULL)
-    before = (user.stat().st_ino, backup.stat().st_ino, backup.read_bytes())
+    before = versions()
+    run("useradd", "-D")
+    run("useradd", "-D", "-K", "PASS_MAX_DAYS=5")
+    check(versions() == before, "query changed defaults")
+    run("useradd", "-D", "-g", "base")
+    check(user.read_bytes() == FULL + LINE and backup.read_bytes() == FULL, "group edit")
+    write(user, FULL)
+    run("useradd", "-D", "-s", "/bin/sh")
+    check(user.read_bytes() == FULL + LINE and backup.read_bytes() == FULL, "normalized edit")
+    before = versions()
     for option, value in (("-f", "-1"), ("-e", ""), ("-s", "/bin/sh"), ("-g", "base")):
         run("useradd", "-D", option, value)
-        check(user.read_bytes() == FULL and
-              before == (user.stat().st_ino, backup.stat().st_ino, backup.read_bytes()), option)
+        check(versions() == before, option)
+    for src in (FULL.replace(b"GROUPS=\n", b""), FULL + b"UNRECOGNIZED=42\n",
+                FULL + b"USRSKEL=\n", FULL + b"USRSKEL=/usr/etc/other\n"):
+        write(user, src)
+        before = versions()
+        run("useradd", "-D", "-s", "/bin/sh")
+        check(versions() == before, "unexpected normalization")
 
     def edit(source, suffix=b""):
         write(user, source)
@@ -92,6 +110,10 @@ def exercise(bindir, space):
     frozen = files()
     run("useradd", "-D", "-s", "/bin/false", code=1)
     check(files() == frozen, "overflow must preserve source and backup")
+    write(user, edge + b"    \n")
+    frozen = files()
+    run("useradd", "-D", "-s", "/bin/sh", code=1)
+    check(files() == frozen, "same-value edit exceeded the file limit")
     run("useradd", "-D")
     edit(FULL, LINE)
 
@@ -145,6 +167,10 @@ def exercise(bindir, space):
     second.unlink()
     second.mkdir(mode=0o700)
     reject()
+    write(user, FULL)
+    before = versions()
+    run("useradd", "-D", "-s", "/bin/sh")
+    check(versions() == before, "existing secondary tree must inhibit completion")
     edit(FULL)
     write(second / "item", b"second tree")
     reject()
@@ -179,7 +205,7 @@ def exercise(bindir, space):
           not (inner / "home").exists(), "prefix permitted directory delivery")
     check(before == (user.read_bytes(), backup.read_bytes(), state.read_bytes()) and
           (second / "item").read_bytes() == b"second tree", "outer workspace changed")
-    print("PASS defaults 9 exact edits, no-op/sparse sources and fixed secondary tree controls")
+    print("PASS defaults 12 exact edits, no-op/sparse sources and fixed secondary tree controls")
 
 
 if __name__ == "__main__":

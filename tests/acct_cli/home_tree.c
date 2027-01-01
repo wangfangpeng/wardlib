@@ -657,8 +657,102 @@ static int notes(int ordinary)
     return close(fd);
 }
 
+/* AH-05 is only a refinement of a rejected command. A final callback
+ * must not turn a now-stale observation into a directory diagnostic. */
+enum parent_cut {
+    PARENT_STATIC,
+    PARENT_REVOKED,
+    PARENT_REPLACED,
+    PARENT_PERMISSIONS,
+    PARENT_APPEARED,
+    PARENT_SECONDARY,
+    PARENT_CONFIG,
+    PARENT_STALE,
+    PARENT_LIMITED
+};
+typedef struct {
+    acct_actor who;
+    int fd, calls, changed;
+    enum parent_cut cut;
+} parent_monitor;
+
+static acct_rc parent_current(void *ctx, acct_actor *out)
+{
+    parent_monitor *m = ctx;
+    *out = m->who;
+    if (!m->calls || --m->calls)
+        return ACCT_OK;
+    int fd = m->fd;
+    int rc = 0;
+    switch (m->cut) {
+    case PARENT_REVOKED:
+        ++out->grant;
+        break;
+    case PARENT_REPLACED:
+        rc = renameat(fd, "home/projects", fd, "held") || mkdirat(fd, "home/projects", 0700);
+        break;
+    case PARENT_PERMISSIONS:
+        rc = fchmodat(fd, "home/projects", 0750, 0);
+        break;
+    case PARENT_APPEARED:
+        rc = write_item(fd, "home/projects/group", 0600, "", 0);
+        break;
+    case PARENT_SECONDARY:
+        rc = mkdirat(fd, "usr/etc/skel", 0700);
+        break;
+    case PARENT_CONFIG:
+        rc = write_item(fd, "login.defs", 0600, "UMASK 027\n", 10);
+        break;
+    default:
+        break;
+    }
+    m->changed = !rc;
+    return rc ? ACCT_IO : ACCT_OK;
+}
+
+static int parent_note(enum parent_cut cut)
+{
+    static const char defaults[] = "LOG_INIT=no\nUSRSKEL=/usr/etc/skel\n";
+    int fd = setup(0, 1);
+    WARD_CHECK(fd >= 0 && !mkdirat(fd, "default", 0700) && !mkdirat(fd, "usr", 0700) &&
+               !mkdirat(fd, "usr/etc", 0700) && !mkdirat(fd, "home/projects", 0700));
+    WARD_CHECK(!write_item(fd, "default/useradd", 0600, defaults, sizeof(defaults) - 1));
+    acct_actor a = actor(ACCT_ADMIN);
+    if (cut == PARENT_LIMITED)
+        a.allowed = AC_API_LEGACY;
+    parent_monitor m = {.who = a, .fd = fd, .cut = cut};
+    acct_config cfg = {
+        .fd = fd, .context = &m, .current = parent_current, .retention = 120, .recipients = 1};
+    acct_domain *d = NULL;
+    acct_view *v = NULL;
+    WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK &&
+               acct_snapshot(d, &a, &(acct_query){0}, &v) == ACCT_OK);
+    if (cut == PARENT_STALE) {
+        acct_id id;
+        acct_scope scope = {.request = 53,
+                            .until = 100,
+                            .mask = AC_API_HOME | AC_API_BIT(AC_GROUP_CREATE) |
+                                    AC_API_BIT(AC_USER_CREATE) | AC_API_BIT(AC_USER_HOME)};
+        WARD_CHECK(acct_issue_op(d, &a, &scope, &id) == ACCT_OK && !apply(d, &a, id, -1, 0));
+    }
+    m.calls = 2;
+    ac_api_home_note expected =
+        cut == PARENT_STATIC ? AC_API_HOME_PARENT_MISSING : AC_API_HOME_GENERIC;
+    WARD_CHECK(ac_api_home_parent_check(v, SPAN("fresh"), SPAN("/home/projects/group/fresh"),
+                                        (ac_span){0}) == expected);
+    WARD_CHECK(m.changed == (cut != PARENT_STALE && cut != PARENT_LIMITED));
+    acct_view_drop(&v);
+    acct_close(&d);
+    acct_summary summary;
+    WARD_CHECK(acct_workspace_status(fd, &summary) == ACCT_OK &&
+               summary.epoch == (cut == PARENT_STALE ? 4 : 1));
+    return close(fd);
+}
+
 int main(void)
 {
+    for (enum parent_cut c = PARENT_STATIC; c <= PARENT_LIMITED; ++c)
+        WARD_CHECK(!parent_note(c));
     WARD_CHECK(!notes(0) && !notes(1));
     for (enum second_source k = EMPTY; k <= ABSENT; ++k)
         WARD_CHECK(!second_template(k));

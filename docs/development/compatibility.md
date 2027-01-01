@@ -67,6 +67,8 @@ R15 使用 standard、gshadow 开启、合成工作区。对照 shadow 4.14.3 �
 
 R16 [原版台账](reviews/acct-pre05.md)共 803 条，122 个编号已有两类退出，剩余 17 个按入口及构建条件列出。[补测的 14 条](reviews/acct-branch-pairs.md)均按原版退出。[组命令](reviews/acct-group-pairs.md)保留 AG-01 双表同步、权限边界和严格校验。[默认配置](reviews/acct-workspace-coverage.md)仅在完整九键真实改值且工作区内确认第二模板不存在时补写缺省行，不授予第二模板交付权限。同值写回与原版的备份差异保留。
 
+R17 [同值编辑增量](reviews/acct-pre05-r17.md)消除了 `useradd.32/short` 的文件集合差异。上述 132 条配对现有 54 条差异，涉及 40 个编号。只有实际文件内容变化才写备份。按[全部观测与预览对应关系](reviews/acct-option-pairs.md)，18 个编号还没有可等价执行的原版回放。多层创建仍受[版本回退选择](reviews/acct-parent-format.md)约束。
+
 ### 阶段二组命令
 
 构建范围为 [A3 原版](./templates/a3-environments.csv) 无 PAM、启用 shadowgrp 与私有 HOST 模型。原版 `groupadd`、`groupmod`、`groupdel` 的退出状态、参数与集合见[94 条向量](../../tests/acct/group_vectors.inc)，另列[20 条路径观察](../../tests/acct/group_paths.tsv)、[20 条数字组名观察](../../tests/acct/group_numeric.tsv)、[16 条改名与创建观察](../../tests/acct/group_rename.tsv)、[24 条号段观察](../../tests/acct/group_ranges.tsv)、[56 条系统组观察](../../tests/acct/group_sysgid.tsv)、[36 条成员观察](../../tests/acct/group_lists.tsv)、[12 条组合编辑](../../tests/acct/group_combined.tsv)、[15 条帮助参数](../../tests/acct/group_help.tsv)、[48 条建组和 24 条改号](../../tests/acct/group_edits.tsv)及[24 条重复身份选项](../../tests/acct/group_keys.tsv)。各套含复现项，分别统计。回放入口为 [acct.groups](../../tests/acct/groups.c)、[帮助](../../tests/acct/usage.c)和[调度](../../tests/acct/dispatch.c)。[实测记录](./reviews/acct-shadow-groups.md)给出环境、受影响样例和处理建议。2026-12-27 产品负责人对 AG-01 [选定方案 A](../architecture_decisions.md)，保持双表同步并将差异送审。各项仍待测试团队独立复核及产品负责人按构建逐项终审。设备分支另记。
@@ -178,6 +180,8 @@ AH-01、AH-02、AH-05 选定的目录准备失败码 12 取自[原版手册](htt
 h13 与 c03 先写 `SKEL=/etc/skel`，再写 `SKEL=/etc/absent`。c16 有重复 SKEL，且命令行指定的模板缺失。现有 HOST 先报告配置重复，覆盖参数或 `-M` 也不跳过配置校验。c04 有三处定义，只报告首次和第一次重复的位置。消歧并复验通过后，若要求创建且所选模板仍缺失，才进入 AH-02 的缺失模板拒绝。h21 和 h22 是无重复键的对照。AH-01、AH-02 已定的提交前保护不因本项改变。命令行 `-k` 重复不属于配置文件重复。c01～16 单列，不重复计入 h01～30。迁移工具、旧脚本影响核查、逐构建设备复测和具名终审仍待完成。
 
 ### AH-05　缺失的家目录父目录（已选 A）
+
+[预览进展](reviews/acct-home-pairs.md)已在固定工作区父链上复验 b01～05、07、11、13，均在建号前拒绝并退出 12。b06、b14 的父层合法，旧格式尚不能在恢复时核实全部父层，当前保持拒绝。
 
 2026-12-27 [产品负责人确认方案 A](../architecture_decisions.md)。部署提供完整受信父目录，建号流程不补建路径。
 

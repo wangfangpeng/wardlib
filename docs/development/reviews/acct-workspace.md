@@ -67,12 +67,12 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 - [普通成员命令](../../../src/libacct/cli/parse.c) 在校验目标组与构建限制后，按同代账号索引核对 `gpasswd -a/-d/-M/-A` 的成员。未知账号返回 3，不发号、不创建取消回执。一般入口的 `-a` 和 `-d` 确认提交后才输出成员和组名。空列表仍可清空。已知用户与组之间的业务冲突保留计划环节复验。
 - [成员委托](../../../src/libacct/api_delegate.c) 只在 standard 且有 gshadow 时启用。受信监控端指定一次操作的域、代次、组、成员及管理员身份，只接受 `gpasswd -a` 或 `-d`。普通用户不能通过参数自授管理员资格。复核当前管理员名单，成员变更须与保护表同步。见[委托测试](../../../tests/acct_cli/delegate.c)。
 - [投递](../../../src/libacct/api_delivery.c) 只在已提交后向指定接收者调用一次受信回调，期间释放存储锁。回调须将本地效果与去重标记一起持久化，成功后发送端按原事件确认。恢复时可能再次投递同一事件。[两接收者测试](../../../tests/acct_cli/delivery.c)以创建独立目录表示一次本地效果，键包含域、操作号、提交代次和接收者。覆盖模拟容量不足、错域、授权撤销、接收端落盘前后及确认阶段三个中断点。该夹具没有接入真实业务后端。
-- [建号默认值](../../../src/libacct/user_defaults.c) 查询显示 `USRSKEL`，缺键或空值显示 `/usr/etc/skel`。[CLI 真实改值](../../../tests/acct_cli/secondary.py)时，若原九键齐全、没有未知项、缺少此键且确认私有域内第二模板不存在，则补写 `USRSKEL=/usr/etc/skel`。保留既有行和注释。只有该规范行且已核实第二模板缺失时才允许按单模板建家。空值、自定义值、目录存在或状态无法确认时均拒绝，即使另给 `-k`。仅建账号元数据可使用 `-M`。
+- [建号默认值](../../../src/libacct/user_defaults.c) 查询显示 `USRSKEL`，缺键或空值显示 `/usr/etc/skel`。[CLI 显式编辑](../../../tests/acct_cli/secondary.py)时，若原九键齐全、没有未知项、缺少此键且确认私有域内第二模板不存在，则补写 `USRSKEL=/usr/etc/skel`。同值编辑仅在九键源文件已有末尾换行时适用。保留既有行和注释。只有该规范行且已核实第二模板缺失时才允许按单模板建家。空值、自定义值、目录存在或状态无法确认时均拒绝，即使另给 `-k`。仅建账号元数据可使用 `-M`。
 - [用法与诊断](acct-cli-observations.md) 将参数错误的原因与帮助分开核对。非导入 `chpasswd` 在有效工作区、已验证选项和零字节 EOF 下无操作成功。缺少分隔符的行只报行号。组口令交互与明文批量设置仍未提供。
 - [只读检查](../../../tests/acct_cli/read_checks.py) 在 standard 下允许 `pwck` 和 `grpck` 无参数核对本域。显式候选仍限 `-r` 和固定文件组合。按首错提供已知表、行、列及错误种类，隐藏原记录。活动主表损坏时只在元数据、同代备份、其他表和配置可核验、授权和错误位置重复确认后返回 2。无损坏修复或自动替换权限。
 - [配置](../../../src/libacct/api_settings.c) 在快照和提交时复核 `login.defs`、`default/useradd`、目录及组索引。建号可使用配置的号段、期限和主组。显式配置文件下创建账号须禁用当前没有提供方的邮箱与登录记录副作用。变更只作用于后续建号，不改变既有账号的失败计数策略。
 - [逐键回归](../../../tests/acct_cli/settings.py) 把读取、只校验、取值生效、拒绝和允许编辑分列在 [92 项清单](acct-workspace-settings.csv)。原版 79 个配置键中 16 个影响本次目标行为，3 个只校验、60 个当前拒绝。额外核对一个产品扩展、一个别名、一个未知键样例和十项用户默认配置。
-- [配置写回](../../../src/libacct/api_config_io.c) 须预建 0700 的 `default`，源与备份需同属主、0600、单链接，最多 65,535 字节。允许修改 HOME、EXPIRE、INACTIVE、GROUP、SHELL。保留无关行和注释。真实变更先交付前版 `useradd-`，再交付 `useradd` 和新状态，表掩码为 32，原账号表与同代备份保持原 inode。同值请求不轮换备份。非协作写入可能使恢复停在原决定，须保留现场。
+- [配置写回](../../../src/libacct/api_config_io.c) 须预建 0700 的 `default`，源与备份需同属主、0600、单链接，最多 65,535 字节。允许修改 HOME、EXPIRE、INACTIVE、GROUP、SHELL。保留无关行和注释。真实变更先交付前版 `useradd-`，再交付 `useradd` 和新状态，表掩码为 32，原账号表与同代备份保持原 inode。[同值补行](acct-pre05-r17.md)属于文件变更。最终字节完全相同则不轮换备份。非协作写入可能使恢复停在原决定，须保留现场。
 - [交互期限](../../../src/libacct/cli/interactive.c) 支持 `chage NAME` 的六项输入。空行沿用当前值，输入不完整或并发变更时不会用旧答案覆盖现值。
 - [前缀](../../../tests/acct_cli/prefix.py) 用 `--workspace OUTER -P /image`、`--prefix /image` 或 `--prefix=/image` 指向预建且独立初始化的 `OUTER/image/etc`。只支持 groupadd、groupmod、groupdel、useradd、usermod、userdel、chage。外层也须为有效工作区。仅固定值可选中内层。`groupadd` 前置单段相对名、后接一个合法新组名的情形返回 3，不访问该路径。前缀下不交付家目录，无真实切根或宿主账号操作。
 - [候选表检查](../../../tests/acct_cli/candidate.py) 在 standard 接受 `pwck -r candidate/passwd candidate/shadow` 或 `grpck -r candidate/group candidate/gshadow`。关闭 gshadow 时仅传 candidate/group。目录 0700，主表 0644，保护表 0600。只在工作区内读取本人所有的常规单链接文件，与另一对活动表做交叉核对。格式问题只报表名、行、字段与检查编号，静默选项不隐藏错误。不会分配操作号、修复、排序或导入候选文件。
@@ -87,15 +87,15 @@ cc -std=c11 -Wall -Wextra -Werror -I"$stage/include" examples/libacct-status.c \
 | 构建 | 命令与表 | 实测范围 |
 | --- | --- | --- |
 | 默认关闭 | core，gshadow 关 | 43/43，包含拒绝错误组合与无安装检查 |
-| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 495/495，含 54 个候选测试组，保留既有阶段一与账号模型回归 |
-| 候选单开，静态及动态 | standard，gshadow 开 | 97/97，含 54 个候选测试组及 43 个工程检查 |
+| 候选、模型和 DEV08 同启 | standard，gshadow 开 | 498/498，含 57 个候选测试组，保留既有阶段一与账号模型回归 |
+| 候选单开，静态及动态 | standard，gshadow 开 | 100/100，含 57 个候选测试组及 43 个工程检查 |
 | ASan，仅静态 | core，gshadow 关 | 候选测试组 41/41 |
 | UBSan，仅动态 | standard，gshadow 关 | 候选测试组 43/43 |
 | TSan，静态和动态 | core，gshadow 开 | 候选测试组 41/41 |
 
-R16 新增组命令、组双流、期限显示、退出分支和第二模板五组。各档位按适用范围启用。同一版命令逻辑完成六种构建。最后一次格式调整仅拆分一行条件，随后用四种档位组合重建并生成 4 × 139 行矩阵，分别通过 9、8、8、8 组重点复测。clang-tidy 和 cppcheck 对本轮所选命令、家目录、受托组、配置和管理对象通过。全树静态构建仍有既有测试夹具告警，涉及 `tests/acct/api.c` 与 `image.h`，未作为全树通过。
+R17 在 R16 的组命令、组双流、期限显示、退出分支和第二模板基础上，加入家目录、账号选项和[全量关联](acct-option-pairs.md)三组。各档位按适用范围启用。使用四种档位组合重建并生成 4 × 139 行矩阵，standard 开启 gshadow 时通过 10 组重点复测，其余三种组合各通过 9 组。clang-tidy 和 cppcheck 对本轮所选命令、家目录、受托组、配置和管理对象通过。全树静态构建仍有既有测试夹具告警，涉及 `tests/acct/api.c` 与 `image.h`，未作为全树通过。
 
-[Linux 客体](acct-workspace-linux.md)以同一份 186 个输入文件清单复验。每轮重新为 146 个样例创建工作区，退出、双流、适用的文件变化集合或计数状态变化与 HOST 预览一致。两轮使用同一组命令，不重复计数。与上游的差异分列在 [R15 逐项记录](acct-pre05-deltas.csv)和 [R16 退出分支](acct-branch-pairs.md)。
+[Linux 客体](acct-workspace-linux.md)以同一份 186 个输入文件清单复验。每轮重新为 146 个样例创建工作区，退出、双流、适用的文件变化集合或计数状态变化与 HOST 预览一致。两轮使用同一组命令，不重复计数。与上游的差异分列在 [R15 逐项记录](acct-pre05-deltas.csv)、[R16 退出分支](acct-branch-pairs.md)和 [R17 变更](acct-pre05-r17.md)。
 
 首轮 TSan 的系统号段测试在 90 秒超时。为带检测器的多进程测试单独设置 300 秒上限，保留进程数及原有断言，重跑通过。
 
@@ -115,7 +115,7 @@ R16 新增组命令、组双流、期限显示、退出分支和第二模板五�
 
 ## 原版命令回放
 
-[本轮 64 项明细](acct-pre05-pairs.csv)给出各编号的样例、所比字段和差异原因。24 个编号的所比项全部一致，其余 40 个编号见 [55 条逐例差异](acct-pre05-deltas.csv)。原版观测包括 [119 次 shadow 回放](acct-shadow-pairs.md)和 [13 次 faillock 回放](acct-pam-pairs.md)。另测[组分片](acct-split-oracle.md)、[改名次序](acct-order-oracle.md)及[目录操作的流摘要](acct-home-streams.md)。[目录失败回归](../../../tests/acct_cli/home_diagnostics.py)在账号未提交且确认取消、代次、配置及授权后区分父目录缺失、模板缺失和目标占用，均保留退出 12。其他失败保留通用提示，不披露路径。
+[R15 的 64 项明细](acct-pre05-pairs.csv)给出各编号的样例、所比字段和差异原因。R17 已消除[历史 55 条逐例差异](acct-pre05-deltas.csv)中的一条，剩余 54 条分属 40 个编号。[复算方法](acct-pre05-r17.md)保留两个版本的证据。原版观测包括 [119 次 shadow 回放](acct-shadow-pairs.md)和 [13 次 faillock 回放](acct-pam-pairs.md)。另测[组分片](acct-split-oracle.md)、[改名次序](acct-order-oracle.md)及[目录操作的流摘要](acct-home-streams.md)。[目录失败回归](../../../tests/acct_cli/home_diagnostics.py)区分父目录缺失或不可用、模板缺失和目标占用。单层准备失败须确认取消和代次，受限多层父路径在授权视图中只读复验、未发号即拒绝，均返回 12。详见[家目录 88 条](acct-home-pairs.md)。其他失败保留通用提示，不披露路径。
 
 ## 后续验收
 

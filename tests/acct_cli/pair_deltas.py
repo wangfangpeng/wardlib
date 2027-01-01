@@ -1,4 +1,4 @@
-"""Render the R15 HOST exceptions, without writing a controlled CMP-05 ledger."""
+"""Cross-check the R15 and R17 HOST exceptions, without writing a controlled CMP-05 ledger."""
 import argparse
 from collections import Counter
 import csv
@@ -13,7 +13,7 @@ from pam_pairs import plans as pam_plans
 from shadow_pairs import plans as shadow_plans
 
 OUT = pairs.REPORT.with_name("acct-pre05-deltas.csv")
-BUILD = "R15 HOST standard / gshadow ON"
+BUILD = "{} HOST standard / gshadow ON"
 PENDING = "未准入，待测试团队独立复核、产品负责人逐项终审"
 FORMAL = ("设备镜像及架构 设备包及补丁 候选构建及链接 适用性与实际调用方 研发影响记录 独立复核人及依据 "
           "终审结论 产品负责人签名 批准日期 批准记录 正式差分日期 设备复测结果 设备复测证据").split()
@@ -29,7 +29,6 @@ FROZEN = {
     HERE / "oracle_shadow.sh": "973fc6bb372e7f49408aece9d39def15794411b140de492f45314c10dc99ea62",
     HERE / "oracle_shadow_effects.tsv": "6fd47c817abf1e3436530b4ea943dc238f81db51f117f5126e6e3c211b487b3a",
     HERE / "usage_parts.tsv": "89b65c7f65cfdc81fc047c92abd39431d72d04c8a1dac99d348830fe661817e2",
-    HERE / "shadow_pairs.tsv": "7305f31951c72de7d240cf384660b50b1518a3d93988f1416f84e826e2cd04d0",
     HERE / "pam_pairs.tsv": "9e6430829b447e05b92306d4e69113bef79564f37ff8bf2aa60bff9687ef9d6d",
 }
 FILES = ("passwd", "shadow", "group", "gshadow", "default/useradd")
@@ -122,13 +121,13 @@ def changes(mask):
     return "、".join(f for i, f in enumerate(FILES) if bits & (1 << i)) or "五表无变化"
 
 
-def render():
+def render(r15=False):
     for path, digest in FROZEN.items():
-        require(sha256(path.read_bytes()).hexdigest() == digest, "review R15 inputs " + path.name)
+        require(sha256(path.read_bytes()).hexdigest() == digest, "review paired inputs " + path.name)
     # The summary independently checks all source/effect joins, lengths, digests
     # and equality flags. Recompute the fields again here for the individual rows.
-    summary, _ = pairs.render()
-    require(summary == pairs.REPORT.read_bytes(), "stale 64-ID summary")
+    summary, _ = pairs.checked(r15)
+    build = BUILD.format("R15" if r15 else "R17")
     ids = list(csv.DictReader(io.StringIO(summary.decode("utf-8-sig"))))
     scope = {(s["编号"], p) for s in ids for p in s["仍有差异的样例"].split("、") if p}
     specs = table(REF / "pre05_commands.tsv", 139, True)
@@ -144,7 +143,7 @@ def render():
     mismatched_exit = set()
     for family, count in (("shadow", 119), ("pam", 13)):
         ref = table(REF / f"pre05_{family}.tsv", count)
-        host = table(HERE / f"{family}_pairs.tsv", count)
+        host = table(HERE / f"{family}_pairs.tsv", count, r15=r15)
         shadow = family == "shadow"
         require(ref.keys() == (commands if shadow else pam).keys(), "missing command")
         for key, a in ref.items():
@@ -203,28 +202,48 @@ def render():
             evidence = (f"../../../tests/acct/pre05_{family}.tsv · "
                         f"../../../tests/acct_cli/{family}_pairs.tsv · {report}")
             row = [f"R15-STD-GS/{case}/{probe}", case, probe, spec["batch"], form, sample,
-                   a["upstream"], a["build"], a["actor"], BUILD, condition, a["exit"],
+                   a["upstream"], a["build"], a["actor"], build, condition, a["exit"],
                    b["preview_exit"], old, current, *sizes, "、".join(fields), policy,
                    *impact(case, probe, tool, prefixes.get(key)), tests, evidence, PENDING,
                    *hashes, *([""] * len(FORMAL))]
             require(len(row) == len(FIELDS), "wrong schema")
             writer.writerow(row)
-    require(choices == {"R15-01 A": 40, "R15-02 A": 3, "R15-03 A": 10, "既有选择": 1,
-                        "同值不轮换配置": 1}, "R15 decision mapping changed")
-    require(emitted == scope and len(emitted) == 55 and len({c for c, _ in emitted}) == 40 and
-            prefixes.keys() <= emitted and len(mismatched_exit) == 6, "R15 exception set changed")
-    require(totals == {"shadow": 45, "pam": 10, "退出码": 10, "变化文件": 4, "stdout": 25, "stderr": 38},
-            "R15 field totals changed")
+    policies = {"R15-01 A": 40, "R15-02 A": 3, "R15-03 A": 10, "既有选择": 1}
+    if r15:
+        policies["同值不轮换配置"] = 1
+    require(choices == policies, "decision mapping changed")
+    require(emitted == scope and len(emitted) == 54 + int(r15) and len({c for c, _ in emitted}) == 40 and
+            prefixes.keys() <= emitted and len(mismatched_exit) == 6, "exception set changed")
+    require(totals == {"shadow": 44 + int(r15), "pam": 10, "退出码": 10,
+                       "变化文件": 3 + int(r15), "stdout": 25, "stderr": 38}, "field totals changed")
     return output.getvalue().encode("utf-8-sig")
+
+
+def checked(r15=False):
+    archive = render(True)
+    require(archive == OUT.read_bytes(), "stale, missing or annotated R15 exceptions")
+    current = render(False)
+    # Preserve the original exception IDs for audit. Only the measurement
+    # version changes on surviving rows, including all empty approval fields.
+    rows = list(csv.reader(io.StringIO(archive.decode("utf-8-sig"))))
+    expected = [rows[0]]
+    for row in rows[1:]:
+        if tuple(row[1:3]) != pairs.OLD_ID:
+            row[FIELDS.index("HOST候选版本")] = BUILD.format("R17")
+            expected.append(row)
+    require(list(csv.reader(io.StringIO(current.decode("utf-8-sig")))) == expected,
+            "R17 changed another exception or disposition")
+    return archive if r15 else current
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", action="store_true")
+    parser.add_argument("--r15", action="store_true", help="select the archived R15 comparison")
     args = parser.parse_args()
-    data = render()
+    data = checked(args.r15)
     if args.csv:
         sys.stdout.buffer.write(data)
     else:
-        require(data == OUT.read_bytes(), "stale, missing or annotated HOST exceptions")
-        print("R15 standard with gshadow: 55 differences on 40 IDs, 10 different exits on 6 IDs, no signoff")
+        print("R15" if args.r15 else "R17", "standard with gshadow,", 55 if args.r15 else 54,
+              "differences on 40 IDs, 10 different exits on 6 IDs, no signoff")

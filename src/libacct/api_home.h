@@ -32,8 +32,13 @@ typedef enum {
     AC_API_HOME_GENERIC,
     AC_API_HOME_PARENT_MISSING,
     AC_API_HOME_TEMPLATE_MISSING,
-    AC_API_HOME_OCCUPIED
+    AC_API_HOME_OCCUPIED,
+    AC_API_HOME_PARENT_UNAVAILABLE
 } ac_api_home_note;
+/* Read-only AH-05 diagnosis of two fixed, unsupported multi-level layouts.
+ * No reservation or candidate. Even a valid chain cannot enable delivery. */
+ac_api_home_note ac_api_home_parent_check(const acct_view *view, ac_span user, ac_span path,
+                                          ac_span selected);
 acct_rc ac_api_prepare_home_note(acct_domain *d, const acct_actor *a, const acct_view *v,
                                  const acct_intent *in, ac_span selected, acct_plan **out,
                                  ac_api_home_note *note);

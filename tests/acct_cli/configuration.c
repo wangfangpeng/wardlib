@@ -270,7 +270,7 @@ static int plans(int gs, int change)
 }
 
 /* Only the CLI normalizes; neither caller can supply a tenth assignment. */
-enum edit { EXACT, NORMALIZE, BEFORE_APPLY, AFTER_STAGING };
+enum edit { EXACT, NORMALIZE, SAME_RAW, SAME_CLI, BEFORE_APPLY, AFTER_STAGING };
 static int complete(int gs, enum edit mode)
 {
     acct_actor a = actor(ACCT_ADMIN);
@@ -287,7 +287,11 @@ static int complete(int gs, enum edit mode)
     WARD_CHECK(acct_snapshot(d, &a, &q, &v) == ACCT_OK);
     WARD_CHECK(ac_api_defaults_plan(v, TEXT(NORMALIZED), &p) == ACCT_DENIED && !p);
     WARD_CHECK(ac_api_cli_defaults_plan(v, TEXT(NORMALIZED), &p) == ACCT_DENIED && !p);
-    if (mode == EXACT)
+    if (mode == SAME_RAW)
+        WARD_CHECK(ac_api_defaults_plan(v, TEXT(ORIGINAL), &p) == ACCT_OK);
+    else if (mode == SAME_CLI)
+        WARD_CHECK(ac_api_cli_defaults_plan(v, TEXT(ORIGINAL), &p) == ACCT_OK);
+    else if (mode == EXACT)
         WARD_CHECK(ac_api_defaults_plan(v, TEXT(AMENDED), &p) == ACCT_OK);
     else
         WARD_CHECK(ac_api_cli_defaults_plan(v, TEXT(AMENDED), &p) == ACCT_OK);
@@ -299,7 +303,14 @@ static int complete(int gs, enum edit mode)
     acct_result result;
     acct_rc rc = acct_apply(d, &a, &p, &result);
     add_tree = -1;
-    if (mode == EXACT || mode == NORMALIZE) {
+    if (mode == SAME_RAW) {
+        WARD_CHECK(rc == ACCT_OK && result.phase == ACCT_OLD && result.epoch == 1);
+        WARD_CHECK(!expect(fd, USER, ORIGINAL) && !expect(fd, SAVE, NULL));
+    } else if (mode == SAME_CLI) {
+        WARD_CHECK(rc == ACCT_OK && result.phase == ACCT_NEW && result.epoch == 2);
+        WARD_CHECK(!expect(fd, USER, ORIGINAL "USRSKEL=/usr/etc/skel\n") &&
+                   !expect(fd, SAVE, ORIGINAL));
+    } else if (mode == EXACT || mode == NORMALIZE) {
         WARD_CHECK(rc == ACCT_OK && result.phase == ACCT_NEW && result.epoch == 2);
         WARD_CHECK(!expect(fd, USER, mode == EXACT ? AMENDED : NORMALIZED) &&
                    !expect(fd, SAVE, ORIGINAL));

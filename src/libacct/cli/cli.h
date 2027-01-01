@@ -66,7 +66,8 @@ typedef enum {
     CLI_MISSING_AGE,
     CLI_HOME_PARENT,
     CLI_HOME_TEMPLATE,
-    CLI_HOME_TAKEN
+    CLI_HOME_TAKEN,
+    CLI_HOME_UNAVAILABLE
 } cli_error_cause;
 typedef struct {
     uint64_t gid;
@@ -79,7 +80,7 @@ typedef struct {
     cli_mode mode;
     cli_home_op home_op;
     int iso;
-    ac_span target, rendered, skel;
+    ac_span target, rendered, skel, rejected_home;
     size_t count;
     ac_change changes[CLI_BATCH];
     char days[6][20];
@@ -106,8 +107,10 @@ int cli_user_options(ac_span *argv, size_t *count, const cli_config *cfg, cli_re
 
 /* Parse against one read snapshot (NULL only for targeted failure operations).
  * On success keep argv and out alive
- * and fixed in memory through preparation. Only issue is meaningful on
- * failure and must be reauthorized before issuing a diagnostic. */
+ * and fixed in memory through preparation. Errors never become edits.
+ * Nonempty rejected_home identifies a fully translated but unsupported
+ * creation path, valid only for a read-only check before dropping the view.
+ * All diagnostics require renewed authorization. */
 int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *index,
               const cli_config *config, cli_request *out);
 #endif

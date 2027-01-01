@@ -4,6 +4,8 @@
 
 依据 [R1](../../architecture_decisions.md) 登记首发 standard 的全部 139 项及 core 的取舍。原版观测、HOST 夹具、候选进程、设备镜像分列。**截至 2027-01-01，139 个编号均有原版观测，122 个同时有零和非零退出。** [工作区候选验证](acct-workspace-coverage.md)单独记录。139 项正式候选、设备和原始双流对照列仍待验，已知兼容差异仍按 CMP-05 逐项评审。
 
+[R17 预览覆盖](acct-option-pairs.md)将每条原版记录关联到 7 张回放表之一。711 条有独立预览执行，10 条复用相同参数的执行，82 条缺少等价执行条件。运行 `python3 -B tests/acct_cli/pair_inventory.py --tsv` 可逐条核对。全部 139 个编号都有原版观察，121 个编号在上述范围有独立预览执行。
+
 ## 1. 命令
 
 [逐项台账](../../../tests/acct/pre05_commands.tsv)由[校验与展开程序](../../../tests/acct/pre05.py)对照[命令基线](../../design/libacct/commands.tsv)核实。shadow 4.14.3 的 38 个命令中，阶段二取 11 个，合计 11 行基础行为和 123 行选项。Linux-PAM 1.5.3 的 `faillock` 单列。

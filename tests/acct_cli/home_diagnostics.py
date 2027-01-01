@@ -6,6 +6,7 @@ import tempfile
 
 
 PARENT = b"useradd: home parent missing, account not committed.\n"
+UNAVAILABLE = b"useradd: home parent unavailable, account not committed.\n"
 TEMPLATE = b"useradd: template missing, account not committed.\n"
 OCCUPIED = b"useradd: target occupied, account not committed.\n"
 GENERIC = b"Account not committed. Home directory checks or authorization failed.\n"
@@ -29,7 +30,7 @@ def exercise(bindir, space):
         if reason is not None:
             check(not p.stdout and p.stderr == reason, f"case {commands}: diagnostic")
         elif code:
-            check(not p.stdout and p.stderr and p.stderr not in (PARENT, TEMPLATE, OCCUPIED),
+            check(not p.stdout and p.stderr and p.stderr not in (PARENT, UNAVAILABLE, TEMPLATE, OCCUPIED),
                   f"case {commands}: classified before directory checks")
 
     def files():
@@ -97,6 +98,67 @@ def exercise(bindir, space):
     (template / "alias").unlink()
     run("useradd", "-m", "-d", "/home/chosen", "-k", "/etc/variant", NAME, reason=b"")
     check(leaf.is_dir() and not leaf.is_symlink(), "valid delivery missing")
+    run("acct-fsck")
+
+    # The preview cannot commit a multi-level delivery. Check only the
+    # parents of the two fixed AH-05 layouts. Nothing may be reserved.
+    projects = home / "projects"
+    group = projects / "group"
+    nested = "/home/projects/group/fresh"
+
+    def reject(path=nested, reason=None, *, code=None, target="fresh", extra=()):
+        prior = files()
+        state = (space / ".acct.state").read_bytes()
+        run("useradd", "-m", "-d", path, *extra, target,
+            code=code if code is not None else (12 if reason else 2), reason=reason)
+        check(prior == files() and state == (space / ".acct.state").read_bytes(),
+              f"case {commands}: parent diagnosis reserved or committed")
+        check(not any((space / n).exists() for n in
+                      (".acct.home", ".acct.prepared", ".acct.decision")),
+              f"case {commands}: incomplete parent operation")
+
+    reject(reason=PARENT)
+    reject("/home/projects/fresh", PARENT)
+    for path in ("/home/projects/../fresh", "/home/projects/.leaf", "/home/projects//fresh",
+                 "/home/other/fresh", "/home/projects/groups/fresh",
+                 "/home/projects/group/foo/fresh", "/home/projects/group/", "/home/Projects/foo"):
+        reject(path)
+    reject(target=NAME, code=9)
+    reject(extra=("-M",))
+    reject(extra=("-k", "/etc/../other"))
+    reject(extra=("-K", "PASS_MIN_DAYS=9", "-K", "PASS_MAX_DAYS=8"))
+    check(not projects.exists(), "created a rejected ancestor")
+    projects.symlink_to("chosen", target_is_directory=True)
+    reject(reason=UNAVAILABLE)
+    check(projects.is_symlink(), "followed or replaced ancestor link")
+    projects.unlink()
+    projects.write_bytes(b"untouched")
+    reject(reason=UNAVAILABLE)
+    check(projects.read_bytes() == b"untouched", "replaced non-directory")
+    projects.unlink()
+    projects.mkdir(mode=0o700)
+    projects.chmod(0o777)
+    reject(reason=UNAVAILABLE)
+    projects.chmod(0o711)
+    reject(reason=PARENT)
+    reject("/home/projects/fresh")
+    group.symlink_to("../chosen", target_is_directory=True)
+    reject(reason=UNAVAILABLE)
+    group.unlink()
+    group.mkdir(mode=0o700)
+    group.chmod(0o750)
+    reject()
+    (group / "fresh").symlink_to("missing")
+    reject()  # No check of the final leaf.
+    check((group / "fresh").is_symlink(), "unexpected leaf change")
+    (group / "fresh").unlink()
+    group.rmdir()
+    projects.rmdir()
+    # -M does not require or create parents. Once another account has
+    # claimed this namespace, the read-only classifier cannot inspect it.
+    run("useradd", "-M", "-d", "/home/projects", "assigned", reason=b"")
+    check(not projects.exists(), "metadata update created parent")
+    reject()
     run("acct-fsck")
     print(f"home diagnostics: {commands} private workspace processes")
 

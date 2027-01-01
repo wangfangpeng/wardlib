@@ -143,6 +143,9 @@ static int detail_report(const char *tool, const cli_error_info *issue, int code
     case CLI_HOME_PARENT:
         fputs("useradd: home parent missing, account not committed.\n", stderr);
         break;
+    case CLI_HOME_UNAVAILABLE:
+        fputs("useradd: home parent unavailable, account not committed.\n", stderr);
+        break;
     case CLI_HOME_TEMPLATE:
         fputs("useradd: template missing, account not committed.\n", stderr);
         break;
@@ -475,6 +478,21 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
             code = cli_age_dialog(view, &index, &cfg, args[0], &request);
         else
             code = cli_parse(tool, args, n, &index, &cfg, &request);
+        /* Unlike request.issue below, the read-only classifier rechecks
+         * the caller, deadline, epoch, configuration and second source
+         * while the parent handles are still pinned. It verifies the same
+         * observation after the final callback. Do not sample again after
+         * closing those handles or issue an operation on this path. */
+        if (ordinary && useradd && code == 2 && request.rejected_home.size &&
+            !check_age(view, &request)) {
+            ac_api_home_note reason =
+                ac_api_home_parent_check(view, request.target, request.rejected_home, request.skel);
+            if (reason == AC_API_HOME_PARENT_MISSING || reason == AC_API_HOME_PARENT_UNAVAILABLE) {
+                issue->cause =
+                    reason == AC_API_HOME_PARENT_MISSING ? CLI_HOME_PARENT : CLI_HOME_UNAVAILABLE;
+                code = 12;
+            }
+        }
         if (!code && !prefix && request.home_op == CLI_HOME_CREATE &&
             cfg.user.lines[AC_UD_USRSKEL] &&
             !ac_api_single_template(view, cfg.user.lines[AC_UD_USRSKEL])) {

@@ -50,7 +50,7 @@ static int valid_mode(unsigned mode)
 
 /* Read settings only from the same view that supplied the account rows.
  * ac_api_config_pin and publication revalidate the underlying source files. */
-static int select_template(const acct_view *v, ac_span selected, ac_api_home *h)
+static int select_template(const acct_view *v, ac_span selected, ac_api_home *h, int *secondary)
 {
     const ad_sources *sources = v->sources;
     if (!sources)
@@ -74,6 +74,8 @@ static int select_template(const acct_view *v, ac_span selected, ac_api_home *h)
     (void)ward_memzero(&index, sizeof(index));
     if (!ok || (user.lines[AC_UD_USRSKEL] && !ac_api_single_template(v, user.lines[AC_UD_USRSKEL])))
         return 0;
+    if (secondary)
+        *secondary = user.lines[AC_UD_USRSKEL] != 0;
     if (!selected.data && !selected.size)
         selected = user.values[AC_UD_SKEL];
     if (!ac_api_home_path(selected, 1))
@@ -263,6 +265,98 @@ static int targets(const ac_image *image, const ac_api_home *h)
                                        : found == 1;
 }
 
+/* The persisted delivery format protects one parent only. These two longer
+ * layouts remain unsupported even when all their parents are present. This
+ * diagnostic uses only literal names; it never examines the requested leaf. */
+static int parent_equal(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_uid == b->st_uid &&
+           a->st_gid == b->st_gid && a->st_mode == b->st_mode && b->st_nlink;
+}
+
+static ac_api_home_note parent_failure(const acct_view *v, dev_t device, int parent, unsigned depth,
+                                       unsigned last, int secondary)
+{
+    static const char *const parts[] = {"home", "projects", "group"};
+    const char *key = parts[depth];
+    struct stat first, current;
+    int missing = fstatat(parent, key, &first, AT_SYMLINK_NOFOLLOW);
+    if (missing && errno != ENOENT)
+        return AC_API_HOME_GENERIC;
+    if (missing || !S_ISDIR(first.st_mode) || first.st_dev != device || !first.st_ino ||
+        !first.st_nlink || first.st_uid != geteuid() ||
+        (depth == 0 ? (first.st_mode & 07777) != 0700 : !valid_mode(first.st_mode & 07777))) {
+        /* Recheck the same failed observation, never substitute a new
+         * reason if either the caller or the workspace changed. */
+        if (ac_api_view_epoch(v) != ACCT_OK ||
+            !ad_sources_current(v->domain->store->dir, v->sources) ||
+            (secondary && !ad_secondary_absent(v->domain->store->dir)))
+            return AC_API_HOME_GENERIC;
+        if (missing)
+            return absent(parent, key) ? AC_API_HOME_PARENT_MISSING : AC_API_HOME_GENERIC;
+        return !fstatat(parent, key, &current, AT_SYMLINK_NOFOLLOW) &&
+                       parent_equal(&first, &current)
+                   ? AC_API_HOME_PARENT_UNAVAILABLE
+                   : AC_API_HOME_GENERIC;
+    }
+    if (depth == last)
+        return AC_API_HOME_GENERIC;
+    int child_fd = openat(parent, key, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (child_fd < 0)
+        return AC_API_HOME_GENERIC;
+    ac_api_home_note result = AC_API_HOME_GENERIC;
+    if (!fstat(child_fd, &current) && parent_equal(&first, &current) &&
+        ad_tree_mount(parent, child_fd)) {
+        result = parent_failure(v, device, child_fd, depth + 1, last, secondary);
+        if (fstatat(parent, key, &current, AT_SYMLINK_NOFOLLOW) ||
+            !parent_equal(&first, &current) || !ad_tree_mount(parent, child_fd))
+            result = AC_API_HOME_GENERIC;
+    }
+    return close(child_fd) ? AC_API_HOME_GENERIC : result;
+}
+
+ac_api_home_note ac_api_home_parent_check(const acct_view *v, ac_span user, ac_span path,
+                                          ac_span selected)
+{
+    static const char base[] = "/home/projects/";
+    static const char deep[] = "/home/projects/group/";
+    size_t prefix = sizeof(base) - 1;
+    if (!v || !v->image || !v->sources || v->scope.mask || v->who.role != ACCT_ADMIN ||
+        v->who.allowed != AC_API_COMMANDS || !user.data || !safe(user) || !path.data ||
+        path.size <= prefix || memcmp(path.data, base, prefix))
+        return AC_API_HOME_GENERIC;
+    unsigned last = 1;
+    if (path.size >= sizeof(deep) - 1 && !memcmp(path.data, deep, sizeof(deep) - 1)) {
+        prefix = sizeof(deep) - 1;
+        last = 2;
+    }
+    if (!safe((ac_span){path.data + prefix, path.size - prefix}))
+        return AC_API_HOME_GENERIC;
+    /* Never inspect an existing account's own directory as a shared parent. */
+    for (size_t i = 0; i < v->image->ids.count; ++i) {
+        const ac_subject *s = v->image->ids.rows + i;
+        ac_span login = {s->name, s->size};
+        ac_record record;
+        if ((login.size == user.size && !memcmp(login.data, user.data, user.size)) ||
+            ac_image_find(v->image, AC_PASSWD, login, &record, NULL))
+            return AC_API_HOME_GENERIC;
+        ac_span owned = record.fields[5];
+        if (ad_home_overlap(owned, "projects") ||
+            ((owned.size == 5 || owned.size == 6) && same_folded(owned.data, base, owned.size)))
+            return AC_API_HOME_GENERIC;
+    }
+    ac_api_home h = {0};
+    int secondary = 0;
+    if (ac_api_view_epoch(v) != ACCT_OK || !ad_sources_current(v->domain->store->dir, v->sources) ||
+        !select_template(v, selected, &h, &secondary))
+        return AC_API_HOME_GENERIC;
+    int root = v->domain->store->dir;
+    struct stat st;
+    if (fstat(root, &st))
+        return AC_API_HOME_GENERIC;
+    return parent_failure(v, st.st_dev, root, 0, last, secondary);
+}
+
 acct_rc ac_api_home_plan(ac_api_store *s, const acct_view *v, const ac_image *after,
                          const acct_intent *intent, ac_span selected, ac_api_home *out,
                          ac_api_home_note *note)
@@ -300,7 +394,7 @@ acct_rc ac_api_home_plan(ac_api_store *s, const acct_view *v, const ac_image *af
                      .number = ad_unpack(v->id.bytes + 8)};
     ac_record row;
     if (ac_image_find(after, AC_PASSWD, name, &row, NULL) || !ac_api_home_path(row.fields[5], 0) ||
-        !select_template(v, selected, &h))
+        !select_template(v, selected, &h, NULL))
         return ACCT_DENIED;
     memcpy(h.name, row.fields[5].data + 6, row.fields[5].size - 6);
     if (!targets(after, &h))
