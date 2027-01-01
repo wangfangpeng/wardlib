@@ -101,6 +101,21 @@ def impact(case, probe, tool, prefix):
             "不能从错误消息提取原输入", "保留脱敏，核验退出 3 和无写入，按字段定位错误")
 
 
+def decision(key, fields):
+    # A development choice never changes the reference outcome or signs a row.
+    case, probe = key
+    if key == ("chage.01", "rollover"):
+        return "既有选择，严格校验日历日"
+    if key == ("useradd.32", "short"):
+        return "同值不轮换配置，现有工程行为，未单独决策"
+    if case in {"useradd.14", "useradd.20"}:
+        return "R15-02 A，跳过登录记录初始化须独立授权，系统账号主组须在系统组范围"
+    if case.startswith("FL"):
+        return "R15-03 A，保留受控计数域，按 B4 适配"
+    require(set(fields) <= {"stdout", "stderr"}, f"unexpected non-display difference {case}/{probe}")
+    return "R15-01 A，保留自研帮助、脱敏诊断和提交后提示"
+
+
 def changes(mask):
     bits = int(mask)
     require(0 <= bits < 1 << len(FILES), "bad five-file mask")
@@ -125,6 +140,7 @@ def render():
     writer.writerow(FIELDS)
     emitted = set()
     totals = Counter()
+    choices = Counter()
     mismatched_exit = set()
     for family, count in (("shadow", 119), ("pam", 13)):
         ref = table(REF / f"pre05_{family}.tsv", count)
@@ -168,8 +184,8 @@ def render():
             totals.update([family, *fields])
             form = tool + (" -D " if spec["condition"] == "-D" else " ") + spec["form"]
             sample = shlex.join([tool, *("<不合规字段>" if v == "bad:field" else v for v in args)])
-            policy = ("按用户选择保留严格日期校验，未批准此差异"
-                      if key == ("chage.01", "rollover") else "无本样例的产品终审记录")
+            policy = decision(key, fields)
+            choices[policy.split("，")[0]] += 1
             tests = f"workspace.{family}_pairs · {case}/{probe}"
             report = "acct-pam-pairs.md"
             if shadow:
@@ -193,6 +209,8 @@ def render():
                    *hashes, *([""] * len(FORMAL))]
             require(len(row) == len(FIELDS), "wrong schema")
             writer.writerow(row)
+    require(choices == {"R15-01 A": 40, "R15-02 A": 3, "R15-03 A": 10, "既有选择": 1,
+                        "同值不轮换配置": 1}, "R15 decision mapping changed")
     require(emitted == scope and len(emitted) == 55 and len({c for c, _ in emitted}) == 40 and
             prefixes.keys() <= emitted and len(mismatched_exit) == 6, "R15 exception set changed")
     require(totals == {"shadow": 45, "pam": 10, "退出码": 10, "变化文件": 4, "stdout": 25, "stderr": 38},
