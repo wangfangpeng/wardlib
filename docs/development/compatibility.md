@@ -67,7 +67,7 @@ R15 使用 standard、gshadow 开启、合成工作区。对照 shadow 4.14.3 �
 
 R16 [原版台账](reviews/acct-pre05.md)共 803 条，122 个编号已有两类退出，剩余 17 个按入口及构建条件列出。[补测的 14 条](reviews/acct-branch-pairs.md)均按原版退出。[组命令](reviews/acct-group-pairs.md)保留 AG-01 双表同步、权限边界和严格校验。[默认配置](reviews/acct-workspace-coverage.md)仅在完整九键真实改值且工作区内确认第二模板不存在时补写缺省行，不授予第二模板交付权限。同值写回与原版的备份差异保留。
 
-R17 [同值编辑增量](reviews/acct-pre05-r17.md)消除了 `useradd.32/short` 的文件集合差异。上述 132 条配对现有 54 条差异，涉及 40 个编号。只有实际文件内容变化才写备份。按[全部观测与预览对应关系](reviews/acct-option-pairs.md)，18 个编号还没有可等价执行的原版回放。多层创建仍受[版本回退选择](reviews/acct-parent-format.md)约束。
+R17 [同值编辑增量](reviews/acct-pre05-r17.md)消除了 `useradd.32/short` 的文件集合差异。上述 132 条配对现有 54 条差异，涉及 40 个编号。只有实际文件内容变化才写备份。按[全部观测与预览对应关系](reviews/acct-option-pairs.md)，18 个编号还没有可等价执行的原版回放。多层创建采用 [AH-05 A 按需升级和快照回退](reviews/acct-parent-format.md)。
 
 ### 阶段二组命令
 
@@ -181,7 +181,7 @@ h13 与 c03 先写 `SKEL=/etc/skel`，再写 `SKEL=/etc/absent`。c16 有重复 
 
 ### AH-05　缺失的家目录父目录（已选 A）
 
-[预览进展](reviews/acct-home-pairs.md)已在固定工作区父链上复验 b01～05、07、11、13，均在建号前拒绝并退出 12。b06、b14 的父层合法，旧格式尚不能在恢复时核实全部父层，当前保持拒绝。
+[预览进展](reviews/acct-home-pairs.md)已在固定工作区父链上复验 b01～05、07、11、13，均在建号前拒绝并退出 12。b06、b14 的父层合法，R17 格式不能在恢复时核实全部父层，故 R17 保持拒绝。R18 按已选 A 方案扩展建号和恢复，普通单层操作保持旧格式。
 
 2026-12-27 [产品负责人确认方案 A](../architecture_decisions.md)。部署提供完整受信父目录，建号流程不补建路径。
 
