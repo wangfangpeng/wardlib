@@ -21,6 +21,11 @@ enum {
  * No absolute path reaches the filesystem. An absent override consults
  * the snapshot's configuration. The public entry never takes an override. */
 int ac_api_home_path(ac_span value, int skel);
+/* The only explicit secondary source eligible for single-tree delivery
+ * is the exact built-in line with a proven missing workspace counterpart. */
+#define AD_SECONDARY_LINE "USRSKEL=/usr/etc/skel"
+int ac_api_single_template(const acct_view *v, size_t line);
+int ad_secondary_absent(int dir);
 /* A prepare-time observation, never a commit outcome. The normal CLI can
  * report it only after proving OLD and rechecking the same authorization. */
 typedef enum {

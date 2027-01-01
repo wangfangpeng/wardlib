@@ -307,8 +307,7 @@ static acct_rc settle(ac_api_store *s, const acct_actor *a, const acct_id *id, u
     uint64_t epoch = s->active.ids.version.epoch;
     if (a->now < s->watermark)
         return ad_leave(s, ACCT_CONFLICT);
-    if (candidate && (!cfg || !ad_sources_current(s->dir, cfg->pinned) || expected != epoch ||
-                      r->epoch != epoch))
+    if (candidate && (!ad_config_current(s->dir, cfg) || expected != epoch || r->epoch != epoch))
         return ad_leave(s, ACCT_CONFLICT);
     s->watermark = a->now;
     r->keep_until = deadline(s, a->now);

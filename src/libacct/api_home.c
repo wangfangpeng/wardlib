@@ -72,9 +72,7 @@ static int select_template(const acct_view *v, ac_span selected, ac_api_home *h)
     int ok = !ac_index_files(files, v->image->gshadow, v->image->split, &index).error &&
              !ac_user_defaults_read(&source, &user, NULL);
     (void)ward_memzero(&index, sizeof(index));
-    /* Delivery currently seals one source tree. An explicit second
-     * source, even empty or accompanied by -k, cannot be ignored. */
-    if (!ok || user.lines[AC_UD_USRSKEL])
+    if (!ok || (user.lines[AC_UD_USRSKEL] && !ac_api_single_template(v, user.lines[AC_UD_USRSKEL])))
         return 0;
     if (!selected.data && !selected.size)
         selected = user.values[AC_UD_SKEL];
@@ -116,6 +114,53 @@ static int child_mode(int dir, const char *name, uint64_t device, uint64_t *inod
 static int child(int dir, const char *name, uint64_t device, uint64_t *inode)
 {
     return child_mode(dir, name, device, inode, 0700, NULL, NULL);
+}
+
+/* No caller-provided path enters this lookup. An inaccessible parent,
+ * a link (including a dangling one), or even an empty leaf is not ENOENT. */
+int ad_secondary_absent(int dir)
+{
+    struct stat root;
+    if (fstat(dir, &root))
+        return 0;
+    uint64_t usr_id = 0, etc_id = 0;
+    int missing = 0;
+    int usr = child_mode(dir, "usr", (uint64_t)root.st_dev, &usr_id, 0700, NULL, &missing);
+    if (usr < 0)
+        return missing;
+    int etc = child_mode(usr, "etc", (uint64_t)root.st_dev, &etc_id, 0700, NULL, &missing);
+    int ok = missing;
+    if (etc >= 0) {
+        ok = absent(etc, "skel");
+        if (close(etc))
+            ok = 0;
+    }
+    return !close(usr) && ok;
+}
+
+int ac_api_single_template(const acct_view *v, size_t line)
+{
+    if (!v || !v->sources || !line || v->who.role != ACCT_ADMIN || !(v->who.allowed & AC_API_HOME))
+        return 0;
+    /* The display value alone cannot distinguish an empty assignment
+     * from the literal default. Check the parser's original source line. */
+    const ad_source *f = &v->sources->user;
+    size_t at = 0;
+    while (at < f->size) {
+        size_t start = at;
+        while (at < f->size && f->text[at] != '\n')
+            ++at;
+        if (!--line) {
+            size_t length = at - start;
+            if (length && f->text[at - 1] == '\r')
+                --length;
+            return length == sizeof(AD_SECONDARY_LINE) - 1 &&
+                   !memcmp(f->text + start, AD_SECONDARY_LINE, length) &&
+                   ad_secondary_absent(v->domain->store->dir);
+        }
+        ++at;
+    }
+    return 0;
 }
 
 /* Only an observed ENOENT from openat means missing. Rejected permissions,

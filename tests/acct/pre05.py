@@ -29,6 +29,7 @@ NEW_HEADER = ("case_id probe tool upstream build actor binary_sha256 exit "
               "stdout_bytes stdout_sha256 stderr_bytes stderr_sha256").split()
 LEGACY = 657
 LEGACY_SHA = "5eb9dd91770e604503862bfbb9c3d33eff33e3ea774bbc13e9b3eeefaafdd874"
+ENRICHED_SHA = "aa0988f4a240562ddf0c03fb41bc4437b13522991f0e825cfca363960a783c13"
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
 TARGET = "shadow-4.14.3"
 PAM = "Linux-PAM-1.5.3"
@@ -37,10 +38,18 @@ ORIGINAL = "A3-arm64-noPAM-shadowgrp-noSELinux-noNLS"
 RUNS = {
     "pre05_shadow": (TARGET, ORIGINAL + "-subid-on", "guest-uid0", 119),
     "pre05_pam": (PAM, "pam153-aarch64-gcc12-noaudit-nonls", "guest-uid1001", 13),
+    "pre05_branches": (TARGET, ORIGINAL + "-subid-on", "guest-uid0", 14),
 }
 ORACLES = HERE.parent / "acct_cli"
 EFFECTS = ORACLES / "oracle_shadow_effects.tsv"
+BRANCH_EFFECTS = ORACLES / "oracle_branch_effects.tsv"
+BRANCH_COUNTS = {"chage.04": 2, "chage.06": 2, "groupadd.04": 2, "useradd.00": 1,
+                 "useradd.04": 2, "useradd.16": 2, "userdel.00": 1, "usermod.04": 2}
 SOURCES = {
+    "group_streams": "033b010ebb75db5d8d0d50d3225f3f367b8ba6659bed96dd6c0f03ac81e1126d",
+    "pre05_branches": "fde70ae8ff453a1f1b5dfd7240dcb1e7fc649608ac2e5db272eb6200d8cb569d",
+    "branch_arguments": "9c6d45e03f19bdeab71280b93be44b357a424c72d4dd10286f008ec968a06bdb",
+    "branch_effects": "cfc21c42b5f6150ed11ab1efa7ea58628fd17d874a940740b25f5a7eeac9df7a",
     "oracle_inputs": "cc825ff34e878440f390a74be778dc0c3b2c9b525fcad6e465438452929d6253",
     "pre05_shadow": "1f1980e1c63c0b40d0185589155f6b5485aac5150fc5980c64dc97ef22b251fc",
     "pre05_pam": "6bb9d401c2dfdabf9676eafc7b135f826d87f0d9f2f720da91403ad3d3f1438d",
@@ -117,6 +126,9 @@ def fingerprints():
             digest.update(hashlib.sha256(path.read_bytes()).digest())
         return digest.hexdigest()
     result = {"reference": fingerprint(paths), "host": fingerprint(host)}
+    result["group_streams"] = hashlib.sha256((HERE / "group_streams.tsv").read_bytes()).hexdigest()
+    result["branch_arguments"] = hashlib.sha256((ORACLES / "oracle_branches.sh").read_bytes()).hexdigest()
+    result["branch_effects"] = hashlib.sha256(BRANCH_EFFECTS.read_bytes()).hexdigest()
     result["oracle_inputs"] = fingerprint([ORACLES / "oracle_shadow.sh",
                                            ORACLES / "oracle_faillock.sh", EFFECTS])
     for name in RUNS:
@@ -319,6 +331,8 @@ def added(name, data, missing):
                            exit=r["exit"], stdout=stream(r, "stdout"), stderr=stream(r, "stderr"),
                            fields="-", test="-"))
     expected = {k: {"chage.01": 3, "FL05": 5}.get(k, 2) for k in missing}
+    if name == "pre05_branches":
+        expected = BRANCH_COUNTS
     require(len(result) == count and Counter(k for k, _ in seen) == expected, "incomplete " + name)
     return result
 
@@ -333,22 +347,61 @@ def pair_effects(data, effects):
 
 
 def gaps(cases, baseline, name):
+    if name == "pre05_branches":
+        # Supplement previously one-sided IDs. Never repurpose a positive as a negative.
+        for key in BRANCH_COUNTS:
+            require({r["branch"] for r in baseline if r["case_id"] == key} == {"positive"},
+                    "unexpected existing branch " + key)
+        return {key: cases[key]["command"] for key in BRANCH_COUNTS}
     done = {r["case_id"] for r in baseline}
     return {k: c["command"] for k, c in cases.items()
             if k not in done and (k in scope.FAILL) == (RUNS[name][0] == PAM)}
 
 
+def with_group_streams(baseline):
+    # Check the unchanged legacy projection before attaching observations
+    # recovered from the same archived runs. No new observation is counted.
+    require(hashlib.sha256(encode(baseline, DETAIL).encode("ascii")).hexdigest() == LEGACY_SHA,
+            "legacy projection")
+    header = "sample exit stdout_bytes stdout_sha256 stderr_bytes stderr_sha256".split()
+    streams = index(canonical(HERE / "group_streams.tsv", header), "sample")
+    result = []
+    for row in baseline:
+        name, _, sample = row["fixture"].partition("#")
+        if name not in ("group_vectors.inc", "group_paths.tsv"):
+            result.append(row)
+            continue
+        capture = streams.pop(sample, None)
+        require(capture and capture["exit"] == row["exit"], "group stream association " + sample)
+        item = row.copy()
+        for field in ("stdout", "stderr"):
+            value = stream(capture, field)
+            require(value.endswith("+sha256") and row[field] in
+                    (PENDING, value.removesuffix("+sha256"), value), "group stream size " + sample)
+            item[field] = value
+        item["fields"] = ("group_streams.tsv" if row["fields"] == "-" else
+                          row["fields"] + ",group_streams.tsv")
+        result.append(item)
+    require(not streams, "orphan group stream")
+    return result
+
+
 def observations(cases):
     baseline = legacy(cases)
     require(len(baseline) == LEGACY, "legacy count")
-    result = baseline.copy()
+    result = with_group_streams(baseline)
     for name in RUNS:
         data = read_run(name)
         extra = added(name, data, gaps(cases, baseline, name))
-        if name == "pre05_shadow":
-            pair_effects(data, canonical(EFFECTS, ["case_id", "probe", "changed"]))
+        if name in ("pre05_shadow", "pre05_branches"):
+            effect_file = EFFECTS if name == "pre05_shadow" else BRANCH_EFFECTS
+            effects = canonical(effect_file, ["case_id", "probe", "changed"])
+            pair_effects(data, effects)
+            if name == "pre05_branches":
+                require(all(row["branch"] == "negative" for row in extra) and
+                        all(row["changed"] == "0" for row in effects), "branch outcome changed")
             for r in extra:
-                r["fields"] = "../acct_cli/" + EFFECTS.name
+                r["fields"] = "../acct_cli/" + effect_file.name
         result.extend(extra)
     return result
 
@@ -372,8 +425,10 @@ def verify_probes(probes):
             require(value == PENDING or re.fullmatch(r"bytes=(0|[1-9][0-9]*)(\+sha256)?", value),
                     "unverified stream")
     require(len(sources) == LEGACY + sum(run[-1] for run in RUNS.values()), "observation count")
-    legacy_bytes = encode(probes[:LEGACY], DETAIL).encode("ascii")
-    require(hashlib.sha256(legacy_bytes).hexdigest() == LEGACY_SHA, "legacy projection")
+    require(all(row["stdout"] != PENDING and row["stderr"] != PENDING for row in probes),
+            "missing stream metadata")
+    enriched = encode(probes[:LEGACY], DETAIL).encode("ascii")
+    require(hashlib.sha256(enriched).hexdigest() == ENRICHED_SHA, "legacy projection")
 
 
 def host(case):
@@ -486,6 +541,8 @@ def negative(cases, records, probes):
     reject("duplicate case_id", audit, records + records[:1], records)
     reject("duplicate evidence", verify_probes, probes + probes[:1])
     reject("fixture reused", verify_probes, probes + [dict(probes[0], actor="other")])
+    for channel in ("stdout", "stderr"):
+        reject("missing stream metadata", verify_probes, [dict(probes[0], **{channel: PENDING}), *probes[1:]])
     reject("branch mismatch", verify_probes, [dict(probes[0], branch="negative")])
     bad = next(r for r in probes if r["branch"] == "negative")
     reject("unknown branch", verify_probes, [dict(bad, branch="missed")])
@@ -505,7 +562,7 @@ def negative(cases, records, probes):
         def alter(reason, **columns):
             reject(reason, added, name, [dict(data[0], **columns), *data[1:]], prior)
 
-        alter("wrong case", case_id=probes[0]["case_id"])
+        alter("wrong case", case_id="absent.99")
         alter("wrong case", tool="other")
         alter("invalid probe", probe="a/b")
         alter("unexpected guest exit", exit="124")

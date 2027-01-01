@@ -109,6 +109,9 @@ acct_rc ac_api_config_pin(const acct_view *v, acct_plan *p)
         acct_rc rc = parse(v->image, s, span(&s->user), &src, &login, &index, &old);
         if (rc)
             return rc;
+        /* select_template checks this exact source line at preparation. */
+        if ((v->scope.mask & AC_API_HOME) && old.lines[AC_UD_USRSKEL])
+            p->config.single_tree = 1;
         /* A broad grant alone is not a creation. The identity high-water
          * mark advances even if the same batch also removes an account. */
         if (s->user.inode && p->image->ids.version.issued > v->image->ids.version.issued &&
@@ -147,8 +150,9 @@ static int same(ac_span a, ac_span b)
 /* Reconstruct the edit with the existing typed grammar. The executor cannot
  * smuggle a new read-only key, change an unknown line, or delete a comment
  * by handing the storage layer raw replacement bytes. */
-static acct_rc allowed(const acct_view *v, ac_span candidate)
+static acct_rc allowed(const acct_view *v, ac_span candidate, int *complete)
 {
+    *complete = 0;
     const ad_sources *s = v->sources;
     ac_user_source src;
     ac_defaults login;
@@ -170,11 +174,17 @@ static acct_rc allowed(const acct_view *v, ac_span candidate)
                                                   [AC_UD_SHELL] = "-s"};
     ac_span argv[2 + 2 * AC_UD_KEYS] = {{"useradd", 7}, {"-D", 2}};
     size_t argc = 2;
+    int full = !old.lines[AC_UD_USRSKEL] && !old.warnings;
+    int changed = 0;
     for (size_t i = 0; i < AC_UD_KEYS; ++i) {
+        if (i != AC_UD_USRSKEL && !old.lines[i])
+            full = 0;
         if (!!old.lines[i] == !!next.lines[i] && same(old.values[i], next.values[i]))
             continue;
         if (!flags[i] || !next.lines[i])
             return ACCT_DENIED;
+        if (i != AC_UD_GROUP || old.group != next.group)
+            changed = 1;
         argv[argc++] = (ac_span){flags[i], 2};
         argv[argc++] = next.values[i];
     }
@@ -196,10 +206,11 @@ static acct_rc allowed(const acct_view *v, ac_span candidate)
              info.action == AC_UD_EDIT && same((ac_span){rendered, info.length}, candidate);
     (void)ward_memzero(rendered, AC_LINE_BYTES);
     free(rendered);
+    *complete = ok && full && changed;
     return ok ? ACCT_OK : ACCT_DENIED;
 }
 
-acct_rc ac_api_defaults_plan(const acct_view *v, ac_span candidate, acct_plan **out)
+static acct_rc defaults_plan(const acct_view *v, ac_span candidate, int normalize, acct_plan **out)
 {
     if (!out)
         return ACCT_INVALID;
@@ -227,16 +238,29 @@ acct_rc ac_api_defaults_plan(const acct_view *v, ac_span candidate, acct_plan **
         return ACCT_LIMIT;
     }
     *p->image = *v->image;
-    rc = allowed(v, candidate);
+    int complete;
+    rc = allowed(v, candidate, &complete);
     if (!rc)
         rc = ac_api_config_pin(v, p);
+    /* Only the CLI may complete a nine-key source with the literal
+     * built-in line, after the five-key candidate has matched exactly. */
+    static const char line[] = AD_SECONDARY_LINE "\n";
+    size_t extra = 0;
+    if (!rc && normalize && complete && ad_secondary_absent(v->domain->store->dir)) {
+        extra = sizeof(line) - 1;
+        p->config.single_tree = 1;
+        if (candidate.size > AC_LINE_BYTES - extra)
+            rc = ACCT_LIMIT;
+    }
     if (!rc && !same(candidate, span(&v->sources->user))) {
-        p->config.next = malloc(candidate.size);
+        p->config.next = malloc(candidate.size + extra);
         if (!p->config.next)
             rc = ACCT_LIMIT;
         else {
-            p->config.length = candidate.size;
+            p->config.length = candidate.size + extra;
             memcpy(p->config.next, candidate.data, candidate.size);
+            if (extra)
+                memcpy(p->config.next + candidate.size, line, extra);
             /* Creation defaults have their own generation. Invalidate plans via
              * epoch, never change the policy version of existing accounts or
              * their failure windows for an unrelated directory/shell edit. */
@@ -267,4 +291,14 @@ acct_rc ac_api_defaults_plan(const acct_view *v, ac_span candidate, acct_plan **
     ++v->domain->children;
     *out = p;
     return ACCT_OK;
+}
+
+acct_rc ac_api_defaults_plan(const acct_view *v, ac_span candidate, acct_plan **out)
+{
+    return defaults_plan(v, candidate, 0, out);
+}
+
+acct_rc ac_api_cli_defaults_plan(const acct_view *v, ac_span candidate, acct_plan **out)
+{
+    return defaults_plan(v, candidate, 1, out);
 }

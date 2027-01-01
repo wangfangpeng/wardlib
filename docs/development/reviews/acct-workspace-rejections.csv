@@ -5,7 +5,7 @@ chage.02,AC-09d,chage,"-E, --expiredate EXPIRE_DATE",–,受限写入,合成期�
 chage.03,AC-09d,chage,"-h, --help",–,帮助,私有目录用法，未逐字对照,帮助带多余参数,2,2,2,2,同一反例
 chage.04,AC-09d,chage,"-i, --iso8601",–,只读,UTC 期限显示,缺少列表选项,2,2,2,2,同一反例
 chage.05,AC-09d,chage,"-I, --inactive INACTIVE",–,受限写入,合成期限字段,宽限期超界,2,2,2,2,同一反例
-chage.06,AC-09d,chage,"-l, --list",–,只读,UTC 期限显示,账号缺失,6,6,6,6,同一反例
+chage.06,AC-09d,chage,"-l, --list",–,只读,UTC 期限显示,账号缺失,1,1,1,1,同一反例
 chage.07,AC-09d,chage,"-m, --mindays MIN_DAYS",–,受限写入,合成期限字段,最短期限超界,2,2,2,2,同一反例
 chage.08,AC-09d,chage,"-M, --maxdays MAX_DAYS",–,受限写入,合成期限字段,最长期限超界,2,2,2,2,同一反例
 chage.09,AC-09d,chage,"-R, --root CHROOT_DIR",–,拒绝,不接受切根或外部前缀,未开放切根,2,2,2,2,同一反例
@@ -71,7 +71,7 @@ useradd.00,AC-09c,useradd,<base>,–,受限写入,合成账号与组表，目录
 useradd.01,AC-09c,useradd,--badname,–,拒绝,未开放共享 ID、特殊命名、子 ID 或安全标签,禁止名称例外,2,2,2,2,同一反例
 useradd.02,AC-09c,useradd,"-b, --base-dir BASE_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对基目录,2,2,2,2,同一反例
 useradd.03,AC-09c,useradd,"-c, --comment COMMENT",–,受限写入,合成账号与组表，目录和 shell 仅作字段,注释含分隔符,3,3,3,3,同一反例
-useradd.04,AC-09c,useradd,"-d, --home-dir HOME_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对家目录,2,2,2,2,同一反例
+useradd.04,AC-09c,useradd,"-d, --home-dir HOME_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对家目录,3,3,3,3,同一反例
 useradd.05,AC-09c,useradd,"-D, --defaults",–,只读,预置 LOG_INIT=no，另测文件缺失和显式覆盖,默认模式带账号,2,2,2,2,同一反例
 useradd.06,AC-09c,useradd,"-e, --expiredate EXPIRE_DATE",–,受限写入,合成账号与组表，目录和 shell 仅作字段,无效到期日,2,2,2,2,同一反例
 useradd.07,AC-09c,useradd,"-f, --inactive INACTIVE",–,受限写入,合成账号与组表，目录和 shell 仅作字段,宽限期超界,2,2,2,2,同一反例
@@ -111,7 +111,7 @@ usermod.00,AC-09c,usermod,<base>,–,拒绝,未指定变更,缺少账号和变�
 usermod.01,AC-09c,usermod,"-a, --append",–,受限写入,合成账号与组表，目录和 shell 仅作字段,追加未给附属组,2,2,2,2,同一反例
 usermod.02,AC-09c,usermod,"-b, --badname",–,拒绝,未开放共享 ID、特殊命名、子 ID 或安全标签,禁止名称例外,2,2,2,2,同一反例
 usermod.03,AC-09c,usermod,"-c, --comment COMMENT",–,受限写入,合成账号与组表，目录和 shell 仅作字段,注释含分隔符,3,3,3,3,同一反例
-usermod.04,AC-09c,usermod,"-d, --home HOME_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对家目录,2,2,2,2,同一反例
+usermod.04,AC-09c,usermod,"-d, --home HOME_DIR",–,受限写入,合成账号与组表，目录和 shell 仅作字段,相对家目录,3,3,3,3,同一反例
 usermod.05,AC-09c,usermod,"-e, --expiredate EXPIRE_DATE",–,受限写入,合成账号与组表，目录和 shell 仅作字段,无效到期日,2,2,2,2,同一反例
 usermod.06,AC-09c,usermod,"-f, --inactive INACTIVE",–,受限写入,合成账号与组表，目录和 shell 仅作字段,宽限期超界,2,2,2,2,同一反例
 usermod.07,AC-09c,usermod,"-g, --gid GROUP",–,受限写入,合成账号与组表，目录和 shell 仅作字段,主组缺失,6,6,6,6,同一反例

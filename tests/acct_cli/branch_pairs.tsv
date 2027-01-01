@@ -1,0 +1,15 @@
+case_id	probe	exit	changed	stdout_equal	stderr_equal	preview_stderr_bytes	preview_stderr_sha256
+chage.04	missing-short	1	0	1	1	51	c3ebc2be38dbd572eb27d2c2b7ea97bee7a643b1d1e016ae696469a40e9585c7
+chage.04	missing-long	1	0	1	1	51	c3ebc2be38dbd572eb27d2c2b7ea97bee7a643b1d1e016ae696469a40e9585c7
+chage.06	missing-short	1	0	1	1	51	c3ebc2be38dbd572eb27d2c2b7ea97bee7a643b1d1e016ae696469a40e9585c7
+chage.06	missing-long	1	0	1	1	51	c3ebc2be38dbd572eb27d2c2b7ea97bee7a643b1d1e016ae696469a40e9585c7
+groupadd.04	malformed-short	3	0	1	1	32	f9bf134ae9bf8bc411677c9b85e1da830195a9e980bbb40ec91b4676cad5f53d
+groupadd.04	malformed-long	3	0	1	1	32	f9bf134ae9bf8bc411677c9b85e1da830195a9e980bbb40ec91b4676cad5f53d
+useradd.00	duplicate	9	0	1	1	36	5974d9a68fbd3251a248cc5d8db18d728e07168e441246e742385dfe3141b94f
+useradd.04	relative-short	3	0	1	0	32	b156fe005060081811cd3513f87f30838a36d119bf65a3dc8ec7c91c1e95eb73
+useradd.04	relative-long	3	0	1	0	32	b156fe005060081811cd3513f87f30838a36d119bf65a3dc8ec7c91c1e95eb73
+useradd.16	conflict-short	2	0	1	0	1768	7fe05e316c1023e4909d03cfa5a3ba4f989e023da0ea3f3d59dadb0378ffc51d
+useradd.16	conflict-long	2	0	1	0	1768	7fe05e316c1023e4909d03cfa5a3ba4f989e023da0ea3f3d59dadb0378ffc51d
+userdel.00	missing	6	0	1	1	38	8f941a9dedf0783f117404d65f6040eb30f921f318379f715071f83c806fdcc9
+usermod.04	relative-short	3	0	1	1	42	068296cf6d972751fe68d83f7365e3db9a5d8db939230247b2320b0439f3c7a3
+usermod.04	relative-long	3	0	1	1	42	068296cf6d972751fe68d83f7365e3db9a5d8db939230247b2320b0439f3c7a3

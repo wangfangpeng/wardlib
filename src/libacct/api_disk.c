@@ -1000,9 +1000,8 @@ acct_rc ad_publish(ac_api_store *s, const ac_image *candidate, uint64_t number,
                                         : (present != 1 || value != ad_unpack(d + 48 + 16 * i)))
             return ACCT_RECOVERY;
     }
-    if (!ad_sources_current(s->dir, config->pinned) ||
-        !ad_config_check(s->dir, d + CONFIG_OFFSET, AD_CHECK) ||
-        !ad_home_prepared(s->dir, d + HOME_OFFSET))
+    if (!ad_config_check(s->dir, d + CONFIG_OFFSET, AD_CHECK) ||
+        !ad_home_prepared(s->dir, d + HOME_OFFSET) || !ad_config_current(s->dir, config))
         return ACCT_CONFLICT;
     INTERRUPT(1u);
     acct_rc publication = publish_record(s->dir, prepared, decision);

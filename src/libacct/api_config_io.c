@@ -251,9 +251,16 @@ int ad_config_clear(int dir, const unsigned char *data)
            discard_file(dir, staging, data ? data + 16 : NULL);
 }
 
+/* Recheck this plan's negative lookup through the last pre-decision
+ * validation. Recovery after publication never consults a live template. */
+int ad_config_current(int dir, const ad_config *c)
+{
+    return c && ad_sources_current(dir, c->pinned) && (!c->single_tree || ad_secondary_absent(dir));
+}
+
 int ad_config_prepare(int dir, const ad_config *c, unsigned char *data)
 {
-    if (!c || !ad_sources_current(dir, c->pinned))
+    if (!ad_config_current(dir, c))
         return 0;
     if (!c->next)
         return 1;

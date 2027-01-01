@@ -19,9 +19,12 @@
 
 static const char binary[] = "one\0two\n";
 static unsigned stop;
+static int secondary = -1;
 void ac_disk_interrupt(unsigned point);
 void ac_disk_interrupt(unsigned point)
 {
+    if (point == 50 && secondary >= 0 && mkdirat(secondary, "usr/etc/skel", 0700))
+        _exit(9);
     if (stop == point)
         _exit((int)point);
 }
@@ -521,13 +524,18 @@ static int conflict(ac_span existing)
     return close(fd);
 }
 
-/* Requesting an explicit second template must fail before any tree or
- * account is made visible, even if the first template is valid. */
-static int second_template(int empty)
+/* Missing at planning is not evidence of absence at the decision. */
+enum second_source { EMPTY, CUSTOM, PRESENT, LATE, AFTER_STAGE, ABSENT };
+static int second_template(enum second_source kind)
 {
     int fd = setup(0, 1);
-    WARD_CHECK(fd >= 0 && !mkdirat(fd, "default", 0700));
-    const char *user = empty ? "LOG_INIT=no\nUSRSKEL=\n" : "LOG_INIT=no\nUSRSKEL=/usr/etc/skel\n";
+    WARD_CHECK(fd >= 0 && !mkdirat(fd, "default", 0700) && !mkdirat(fd, "usr", 0700) &&
+               !mkdirat(fd, "usr/etc", 0700));
+    if (kind == PRESENT)
+        WARD_CHECK(!mkdirat(fd, "usr/etc/skel", 0700));
+    const char *user = kind == EMPTY    ? "LOG_INIT=no\nUSRSKEL=\n"
+                       : kind == CUSTOM ? "LOG_INIT=no\nUSRSKEL=/usr/etc/alt\n"
+                                        : "LOG_INIT=no\nUSRSKEL=/usr/etc/skel\n";
     WARD_CHECK(!write_item(fd, "default/useradd", 0600, user, strlen(user)));
     acct_actor a = actor(ACCT_ADMIN);
     acct_config cfg = {
@@ -547,9 +555,34 @@ static int second_template(int empty)
                                {.kind = AC_USER_CREATE, .name = NAME, .id = 1001, .primary = 1001},
                                {.kind = AC_USER_HOME, .name = NAME, .value = SPAN("/home/sample")}};
     acct_intent in = {q.id, 1, edits, 3};
-    WARD_CHECK(acct_prepare(d, &a, v, &in, &p) == ACCT_DENIED && !p);
-    WARD_CHECK(ac_api_prepare_home(d, &a, v, &in, SPAN("/etc/skel"), &p) == ACCT_DENIED && !p);
+    int deny = kind == EMPTY || kind == CUSTOM || kind == PRESENT;
+    acct_rc expected = deny ? ACCT_DENIED : ACCT_OK;
+    WARD_CHECK(acct_prepare(d, &a, v, &in, &p) == expected && !!p == !deny);
+    acct_plan_drop(&p);
+    WARD_CHECK(ac_api_prepare_home(d, &a, v, &in, SPAN("/etc/skel"), &p) == expected &&
+               !!p == !deny);
     acct_view_drop(&v);
+    if (!deny) {
+        if (kind == LATE)
+            WARD_CHECK(!mkdirat(fd, "usr/etc/skel", 0700));
+        if (kind == AFTER_STAGE)
+            secondary = fd;
+        acct_rc rc = acct_apply(d, &a, &p, &result);
+        secondary = -1;
+        if (kind == ABSENT) {
+            WARD_CHECK(rc == ACCT_OK && result.phase == ACCT_NEW);
+            int dir = openat(fd, "home/sample", DIR_FLAGS);
+            WARD_CHECK(dir >= 0 && !contents(dir, 0) && !close(dir));
+            acct_close(&d);
+            return close(fd);
+        }
+        WARD_CHECK(rc == ACCT_CONFLICT && !result.epoch);
+        a = actor(ACCT_MAINTAIN);
+        WARD_CHECK(acct_recover(d, &a, &result) == ACCT_OK && result.epoch == 1);
+        a = actor(ACCT_ADMIN);
+        int dir = openat(fd, "usr/etc/skel", DIR_FLAGS);
+        WARD_CHECK(dir >= 0 && !close(dir));
+    }
     WARD_CHECK(acct_cancel_op(d, &a, &q.id, &result) == ACCT_OK && result.phase == ACCT_OLD);
     struct stat st;
     acct_summary summary;
@@ -627,7 +660,8 @@ static int notes(int ordinary)
 int main(void)
 {
     WARD_CHECK(!notes(0) && !notes(1));
-    WARD_CHECK(!second_template(0) && !second_template(1));
+    for (enum second_source k = EMPTY; k <= ABSENT; ++k)
+        WARD_CHECK(!second_template(k));
     WARD_CHECK(!limits() && !refused() && !legacy());
     for (enum position pos = STAGED; pos <= AFTER_SYNC; ++pos)
         WARD_CHECK(!projected(pos));

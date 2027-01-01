@@ -528,7 +528,8 @@ static int translate(const ac_cmd_request *request, const ac_cmd_binding *bindin
     if (!target && request->tool != AC_TOOL_GROUPADD && request->tool != AC_TOOL_USERADD) {
         if (request->tool == AC_TOOL_GROUPMOD || request->tool == AC_TOOL_GROUPDEL)
             group_name(out, CLI_GROUP_MISSING, out->target);
-        else if (out->home_op == CLI_HOME_MOVE || out->home_op == CLI_HOME_REMOVE)
+        else if (request->tool == AC_TOOL_USERDEL || out->home_op == CLI_HOME_MOVE ||
+                 out->home_op == CLI_HOME_REMOVE)
             group_name(out, CLI_MISSING_ACCOUNT, out->target);
         return 6;
     }
@@ -765,9 +766,11 @@ int cli_parse(const char *tool, char *const *args, size_t n, const ac_scratch *i
             return 2;
         if (home.make_home ||
             (!home.no_home && !home.system && cfg->login.values[AC_DEF_CREATE_HOME].value)) {
-            /* An explicit secondary tree cannot be silently dropped or
-             * replaced by -k, which selects only the primary template. */
-            if (cfg->user.lines[AC_UD_USRSKEL]) {
+            /* Reject a custom source before checking the primary. Even
+             * the displayed default still needs the executor's check of
+             * its source line and workspace before reservation. */
+            if (cfg->user.lines[AC_UD_USRSKEL] &&
+                !same(cfg->user.values[AC_UD_USRSKEL], text("/usr/etc/skel"))) {
                 fputs("USRSKEL delivery is unavailable in this workspace.\n", stderr);
                 return 2;
             }

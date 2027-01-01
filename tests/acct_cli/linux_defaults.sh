@@ -136,6 +136,11 @@ while IFS=$'\t' read -r id preset extra ref_rc out_n err_n ref_out ref_err start
     esac
     if [[ $(digest "$settings") == "$ref_file" ]]; then same_file=1; fi
     if [[ $(digest "$settings-") == "$ref_backup" ]]; then same_backup=1; fi
+    case $id in
+        u03|u04|u05|u06|u07|u08|u14|u17|u24)
+            [[ $same_file == 1 && $same_backup == 1 && $same_out == 1 && $same_err == 1 ]]
+            ;;
+    esac
     printf 'DCASE %s exit=%s stdout=%s stderr=%s match=%s%s%s%s%s\n' \
         "$id" "$rc" "$(wc -c < out)" "$(wc -c < err)" "$same_rc" "$same_out" "$same_err" "$same_file" "$same_backup"
 done < "$inputs"
@@ -175,10 +180,15 @@ for preset in absent custom empty duplicate; do
     [[ ! -s out && ! -s err ]]
     cmp original "$settings-"
     sed 's|^SHELL=/bin/sh$|SHELL=/bin/false|' original > amended
+    if [[ $preset == absent ]]; then printf 'USRSKEL=/usr/etc/skel\n' >> amended; fi
     cmp amended "$settings"
-    if [[ $preset == absent ]]; then continue; fi
-    # A display value does not authorize a second template tree.
     mkdir "$work/home" "$work/etc" "$work/etc/skel"
+    if [[ $preset == absent ]]; then
+        invoke useradd -m -k /etc/skel orchard
+        [[ -d $work/home/orchard && ! -e $work/usr ]]
+        continue
+    fi
+    # A displayed default for an empty assignment is not an explicit path.
     cp "$work/.acct.state" before-tree
     rc=0
     invoke useradd -m -k /etc/skel orchard > out 2> err || rc=$?

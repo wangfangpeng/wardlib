@@ -18,14 +18,23 @@
 #define BACK "HOME=/zero\n"
 #define USER "default/useradd"
 #define SAVE "default/useradd-"
+#define NINE                                                                                       \
+    "GROUP=0\nGROUPS=\nHOME=/home\nEXPIRE=\nINACTIVE=-1\nSKEL=/etc/skel\n"                         \
+    "CREATE_MAIL_SPOOL=no\nLOG_INIT=no\nSHELL="
+#define ORIGINAL NINE "/bin/sh\n"
+#define AMENDED NINE "/bin/false\n"
+#define NORMALIZED AMENDED "USRSKEL=/usr/etc/skel\n"
 
 static unsigned interrupt;
 static int block_prepare = -1;
+static int add_tree = -1;
 void ac_disk_interrupt(unsigned step);
 void ac_disk_interrupt(unsigned step)
 {
     if (step == 50 && block_prepare >= 0 && mkdirat(block_prepare, ".acct.prepared", 0700))
         _exit(8);
+    if (step == 50 && add_tree >= 0 && mkdirat(add_tree, "usr/etc/skel", 0700))
+        _exit(9);
     if (step == interrupt)
         _exit(64 + (int)step);
 }
@@ -57,7 +66,7 @@ static int put(int fd, const char *name, const char *s)
 
 static int expect(int fd, const char *name, const char *s)
 {
-    char text[128];
+    char text[256];
     int f = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     if (!s) {
@@ -260,10 +269,61 @@ static int plans(int gs, int change)
     return close(fd);
 }
 
+/* Only the CLI normalizes; neither caller can supply a tenth assignment. */
+enum edit { EXACT, NORMALIZE, BEFORE_APPLY, AFTER_STAGING };
+static int complete(int gs, enum edit mode)
+{
+    acct_actor a = actor(ACCT_ADMIN);
+    acct_config cfg = setup(gs, &a);
+    int fd = cfg.fd;
+    WARD_CHECK(fd >= 0 && !put(fd, USER, ORIGINAL) && !mkdirat(fd, "usr", 0700) &&
+               !mkdirat(fd, "usr/etc", 0700));
+    acct_domain *d = NULL;
+    acct_query q = {0};
+    acct_scope scope = {1, 100, AC_API_DEFAULTS};
+    acct_view *v = NULL;
+    acct_plan *p = NULL;
+    WARD_CHECK(acct_open(&cfg, &d) == ACCT_OK && acct_issue_op(d, &a, &scope, &q.id) == ACCT_OK);
+    WARD_CHECK(acct_snapshot(d, &a, &q, &v) == ACCT_OK);
+    WARD_CHECK(ac_api_defaults_plan(v, TEXT(NORMALIZED), &p) == ACCT_DENIED && !p);
+    WARD_CHECK(ac_api_cli_defaults_plan(v, TEXT(NORMALIZED), &p) == ACCT_DENIED && !p);
+    if (mode == EXACT)
+        WARD_CHECK(ac_api_defaults_plan(v, TEXT(AMENDED), &p) == ACCT_OK);
+    else
+        WARD_CHECK(ac_api_cli_defaults_plan(v, TEXT(AMENDED), &p) == ACCT_OK);
+    acct_view_drop(&v);
+    if (mode == BEFORE_APPLY)
+        WARD_CHECK(!mkdirat(fd, "usr/etc/skel", 0700));
+    if (mode == AFTER_STAGING)
+        add_tree = fd;
+    acct_result result;
+    acct_rc rc = acct_apply(d, &a, &p, &result);
+    add_tree = -1;
+    if (mode == EXACT || mode == NORMALIZE) {
+        WARD_CHECK(rc == ACCT_OK && result.phase == ACCT_NEW && result.epoch == 2);
+        WARD_CHECK(!expect(fd, USER, mode == EXACT ? AMENDED : NORMALIZED) &&
+                   !expect(fd, SAVE, ORIGINAL));
+    } else {
+        WARD_CHECK(rc == ACCT_CONFLICT && !result.epoch);
+        a = actor(ACCT_MAINTAIN);
+        WARD_CHECK(acct_recover(d, &a, &result) == ACCT_OK && result.epoch == 1);
+        a = actor(ACCT_ADMIN);
+        WARD_CHECK(acct_cancel_op(d, &a, &q.id, &result) == ACCT_OK && result.phase == ACCT_OLD);
+        WARD_CHECK(!expect(fd, USER, ORIGINAL) && !expect(fd, SAVE, NULL));
+        WARD_CHECK(!expect(fd, ".acct.defaults", NULL) && !expect(fd, ".acct.defaults-old", NULL));
+        struct stat st;
+        WARD_CHECK(!fstatat(fd, "usr/etc/skel", &st, AT_SYMLINK_NOFOLLOW) && S_ISDIR(st.st_mode));
+    }
+    acct_close(&d);
+    return close(fd);
+}
+
 int main(void)
 {
     static const unsigned cuts[] = {50, 1, 3, 2, 30, 32, 31, 18, 19, 20};
     for (int gs = 0; gs <= 1; ++gs) {
+        for (enum edit mode = EXACT; mode <= AFTER_STAGING; ++mode)
+            WARD_CHECK(!complete(gs, mode));
         for (int i = 0; i <= 5; ++i)
             WARD_CHECK(!plans(gs, i));
         for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); ++i)

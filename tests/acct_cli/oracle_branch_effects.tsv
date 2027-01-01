@@ -1,0 +1,15 @@
+case_id	probe	changed
+chage.04	missing-short	0
+chage.04	missing-long	0
+chage.06	missing-short	0
+chage.06	missing-long	0
+groupadd.04	malformed-short	0
+groupadd.04	malformed-long	0
+useradd.00	duplicate	0
+useradd.04	relative-short	0
+useradd.04	relative-long	0
+useradd.16	conflict-short	0
+useradd.16	conflict-long	0
+userdel.00	missing	0
+usermod.04	relative-short	0
+usermod.04	relative-long	0

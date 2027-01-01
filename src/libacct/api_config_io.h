@@ -24,7 +24,7 @@ typedef struct {
 } ad_sources;
 
 typedef struct {
-    unsigned group_limit;
+    unsigned group_limit, single_tree;
     ad_sources *pinned;
     ad_source *previous;
     char *next;
@@ -33,6 +33,7 @@ typedef struct {
 
 acct_rc ad_sources_read(int dir, ad_sources *out);
 int ad_sources_current(int dir, const ad_sources *pinned);
+int ad_config_current(int dir, const ad_config *config);
 acct_rc ad_backup_pin(int dir, ad_config *config);
 int ad_config_prepare(int dir, const ad_config *config, unsigned char *data);
 typedef enum { AD_CHECK, AD_BACKUP, AD_INSTALL } ad_install;

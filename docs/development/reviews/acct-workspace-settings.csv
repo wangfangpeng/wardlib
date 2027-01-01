@@ -88,6 +88,6 @@ default/useradd,INACTIVE,—,6,0,显示及行为,useradd,失效宽限期,-f
 default/useradd,EXPIRE,—,2032-02-29,0,显示及行为,useradd,闰日换算为绝对日,-e
 default/useradd,SHELL,—,/bin/sh,0,显示及行为,useradd,登录程序字段,-s
 default/useradd,SKEL,—,/etc/alt,0,显示及行为,useradd,复制工作区内的主模板标记,—
-default/useradd,USRSKEL,—,/usr/etc/alt,0,显示及行为,useradd,显示逻辑路径，显式行阻止建树,—
+default/useradd,USRSKEL,—,/usr/etc/alt,0,显示及行为,useradd,显示逻辑路径，自定义路径阻止建树,—
 default/useradd,CREATE_MAIL_SPOOL,—,no,0,显示及行为,useradd,请求创建邮箱时拒绝,—
 default/useradd,LOG_INIT,—,no,0,显示及行为,useradd,请求初始化日志时普通入口拒绝,—

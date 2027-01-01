@@ -84,6 +84,42 @@ def exercise(bindir, root, core, gshadow):
     combined = table("group_combined.tsv")
     check(set(combined) == {f"q{i:02d}" for i in range(1, 13)}, "combined cases")
     common = fixture("common")
+    # AG-04: only t14/t15 add a target to the help-only forms. A value
+    # consumed by -U remains subject to the ordinary strict member parser.
+    help_cases = table("group_help.tsv")
+    check(set(help_cases) == {f"t{i:02d}" for i in range(1, 16)}, "help coverage")
+    absent = root / "not-created"
+    initial = state(common)
+    reference = None
+    for sample, row in help_cases.items():
+        tool, *args = shlex.split(row["command"])
+        check(tool == "./tools/groupmod", sample)
+        if sample in ("t11", "t12", "t13"):
+            check(row["exit"] == "10" and row["stdout_bytes"] == "0", sample)
+            run(common, sample, "groupmod", *args, code=2, diagnostic=USAGE)
+            continue
+        check(row["exit"] == "0" and row["stderr_bytes"] == "0", sample)
+        for before in ([], ["--workspace", absent], ["--workspace", common]):
+            p = subprocess.run([bindir / "groupmod", *before, *args], cwd=root, input=b"",
+                               capture_output=True, timeout=10)
+            commands += 1
+            if reference is None:
+                check(b"Private synthetic workspace only." in p.stdout, "expected local usage")
+                reference = p.stdout
+            check((p.returncode, p.stdout, p.stderr) == (0, reference, b""), sample)
+            check(not absent.exists() and initial == state(common), sample + " touched domain")
+    for args in (("-h", "aux"), ("-a", "--help", "aux"), ("--append", "-h", "aux"),
+                 ("--help", "aux", "extra"), ("--help", "-a", "aux"),
+                 ("-a", "-h", "aux", "-g", "2222"), ("--help", "-n", "extra", "aux"),
+                 ("-a", "-h", "-U", "alice", "aux"), ("-U", "--help", "alice", "aux")):
+        run(common, "mixed help", "groupmod", *args, code=2, diagnostic=USAGE)
+    for target in ("", ".", "ab/c", "--", "-h", "bad word", "a" * 256):
+        for flags in (("--help",), ("-a", "-h")):
+            run(common, "invalid help target", "groupmod", *flags, target,
+                code=2, diagnostic=USAGE)
+    for tool in ("groupadd", "groupdel", "useradd"):
+        run(common, "foreign help target", tool, "--help", "aux", code=2)
+
     for sample, row in combined.items():
         check(row["exit"] == row["stdout_bytes"] == row["stderr_bytes"] == "0", sample)
         tool, *args = shlex.split(row["command"])
@@ -143,11 +179,15 @@ def exercise(bindir, root, core, gshadow):
         else:
             check(actual == (PRIMARY if sample == "d03" else USAGE), sample)
 
-    # The executable supports only -P /image. Frozen paths and root selection
-    # stay unsupported, independently of the results from the model's adapter.
+    # Only /image can be selected. p08 rejects a simple relative selector
+    # with a value error, without disclosing the rejected operand.
     for sample, row in paths.items():
         check(row["exit"] == errors[sample]["exit"], sample)
-        run(common, sample, *shlex.split(row["command"]), code=2, diagnostic=USAGE)
+        if sample == "p08":
+            run(common, sample, *shlex.split(row["command"]), code=3,
+                diagnostic=b"Invalid account or option value.\n")
+        else:
+            run(common, sample, *shlex.split(row["command"]), code=2, diagnostic=USAGE)
     run(common, "absent prefix", "groupdel", "-P", "/image", "aux", code=6,
         diagnostic=b"Workspace prefix unavailable.\n")
     image = common / "image"
@@ -184,7 +224,7 @@ def exercise(bindir, root, core, gshadow):
     login.chmod(0o600)
     diagnostic = run(common, "invalid settings", "groupdel", "hidden", code=1)
     check(b"duplicate" in diagnostic and b"hidden" not in diagnostic, "settings leak")
-    print(f"12 combinations, 21 ordinary errors (12 exact streams), 8 unsupported paths, "
+    print(f"15 help cases, 12 combinations, 21 ordinary errors (12 exact streams), 8 unsupported paths, "
           f"{commands} process checks, core={core}, gshadow={gshadow}")
 
 

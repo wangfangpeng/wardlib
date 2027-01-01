@@ -56,7 +56,7 @@ def data(root):
     return [(root / name).read_bytes() for name in TABLES]
 
 
-def exercise(bindir, directory, tool, args, key):
+def exercise(bindir, directory, tool, args, key, *, read_only=False):
     def invoke(program, *argv, stdin=b""):
         return subprocess.run([bindir / program, "--workspace", directory, *argv],
                               env={**os.environ, "LC_ALL": "C", "TZ": "UTC"}, cwd=directory,
@@ -92,7 +92,7 @@ def exercise(bindir, directory, tool, args, key):
         with (directory / ("passwd" if tool == "pwck" else "group")).open("ab") as stream:
             stream.write(b"malformed\n")
     before = data(directory)
-    if broken:
+    if broken or read_only:
         watched = {f: (f.stat().st_ino, f.read_bytes()) for f in directory.rglob("*")
                    if f.is_file()}
     stdin = {("chage.00", "interactive"): b"\n" * 6,
@@ -101,10 +101,10 @@ def exercise(bindir, directory, tool, args, key):
     require(0 <= p.returncode < 124, "abnormal termination " + str(key))
     mask = sum(1 << i for i, (a, b) in enumerate(zip(before, data(directory))) if a != b)
     require(not p.returncode or mask == 0, "rejected change reached a table " + str(key))
-    if broken:
-        require(p.returncode != 0, "silently accepted a damaged table")
+    if broken or read_only:
+        require(p.returncode != 0, "unexpected success " + str(key))
         require(watched == {f: (f.stat().st_ino, f.read_bytes()) for f in directory.rglob("*")
-                            if f.is_file()}, "unexpected repair of damaged test domain")
+                            if f.is_file()}, "unexpected change to rejected workspace " + str(key))
     return p, mask
 
 

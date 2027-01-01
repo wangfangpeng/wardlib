@@ -126,7 +126,7 @@ static int detail_report(const char *tool, const cli_error_info *issue, int code
         fputs("groupadd: Can't get unique GID (no more available GIDs)\n", stderr);
         break;
     case CLI_BAD_KEY_PAIR:
-        fputs("useradd: -K requires KEY=VALUE\n", stderr);
+        cli_message(stderr, "%s: -K requires KEY=VALUE\n", tool);
         break;
     case CLI_BAD_INACTIVE:
         cli_message(stderr, "%s: invalid numeric argument '%s'\n", tool, issue->name);
@@ -182,6 +182,14 @@ static int detail_report(const char *tool, const cli_error_info *issue, int code
         break;
     case CLI_USAGE_GROUP:
         fputs("useradd: options -U and -N conflict\n", stderr);
+        break;
+    case CLI_USAGE_HOME:
+        fputs("useradd: options -m and -M conflict\n", stderr);
+        break;
+    case CLI_RELATIVE_HOME:
+        fputs(!strcmp(tool, "usermod") ? "usermod: homedir must be an absolute path\n"
+                                       : "useradd: invalid home directory\n",
+              stderr);
         break;
     case CLI_USAGE_NONE:
         fputs("usermod: no options\n", stderr);
@@ -313,7 +321,7 @@ static int commit(acct_domain *domain, const acct_actor *actor, const cli_reques
             prepared =
                 ac_api_force_prepare(domain, actor, view, &intent, request->requested_gid, &plan);
         else if (defaults)
-            prepared = ac_api_defaults_plan(view, request->rendered, &plan);
+            prepared = ac_api_cli_defaults_plan(view, request->rendered, &plan);
         else if (request->home_op == CLI_HOME_CREATE)
             prepared = ac_api_prepare_home_note(domain, actor, view, &intent, request->skel, &plan,
                                                 issue ? &note : NULL);
@@ -369,7 +377,7 @@ static int option_is(const char *s, const char *short_name, const char *long_nam
     return !strcmp(s, short_name) || !strcmp(s, long_name);
 }
 
-static void usage_detail(const char *tool, char *const *args, size_t n, cli_error_info *issue)
+static void rejected_detail(const char *tool, char *const *args, size_t n, cli_error_info *issue)
 {
     if (!n || n > 3 || issue->cause != CLI_ERROR_NONE)
         return;
@@ -382,6 +390,21 @@ static void usage_detail(const char *tool, char *const *args, size_t n, cli_erro
         issue->cause = CLI_HELP_ONLY;
     } else if (!cli_allowed_operand(name) || !strcmp(target, "root")) {
         return;
+    } else if (n == 3 && !strcmp(tool, "groupadd") && option_is(args[0], "-K", "--key") &&
+               *args[1] && args[1][0] != '-' && !strchr(args[1], '=')) {
+        issue->cause = CLI_BAD_KEY_PAIR;
+        return;
+    } else if (n == 3 && *args[1] && args[1][0] != '/' && args[1][0] != '-' &&
+               ((!strcmp(tool, "useradd") && option_is(args[0], "-d", "--home-dir")) ||
+                (!strcmp(tool, "usermod") && option_is(args[0], "-d", "--home")))) {
+        issue->cause = CLI_RELATIVE_HOME;
+        return;
+    } else if (!strcmp(tool, "useradd") && n == 3 &&
+               ((option_is(args[0], "-m", "--create-home") &&
+                 option_is(args[1], "-M", "--no-create-home")) ||
+                (option_is(args[1], "-m", "--create-home") &&
+                 option_is(args[0], "-M", "--no-create-home")))) {
+        issue->cause = CLI_USAGE_HOME;
     } else if (!strcmp(tool, "chage") && n == 3) {
         ac_span value = {args[1], strlen(args[1])};
         if (value.size >= sizeof(issue->name) || !cli_bad_age_word(value))
@@ -425,6 +448,8 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     int admin = cli_admin(domain, actor, tool, args, n);
     if (admin >= 0)
         return admin;
+    int ordinary =
+        issue && !prefix && actor->role == ACCT_ADMIN && actor->allowed == AC_API_COMMANDS;
     int useradd = !strcmp(tool, "useradd");
     int dialog = !strcmp(tool, "chage") && n == 1 && args[0][0] != '-';
     int defaults = useradd && n && (!strcmp(args[0], "-D") || !strcmp(args[0], "--defaults"));
@@ -446,25 +471,36 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
         cfg.allow_no_log = useradd && !defaults && !prefix && (actor->allowed & AC_API_NO_LOG);
         if (defaults)
             code = cli_defaults(&cfg, args, n, text, &request);
-        else if (dialog) {
+        else if (dialog)
             code = cli_age_dialog(view, &index, &cfg, args[0], &request);
-            if (code == 6 && cli_allowed_operand(request.target) &&
-                request.target.size < sizeof(request.issue.name)) {
-                memcpy(request.issue.name, request.target.data, request.target.size);
-                request.issue.name[request.target.size] = '\0';
-                request.issue.cause = CLI_MISSING_AGE;
-                code = 1;
-            }
-        } else
+        else
             code = cli_parse(tool, args, n, &index, &cfg, &request);
-        if (issue && !prefix && !dialog && code == 2) {
+        if (!code && !prefix && request.home_op == CLI_HOME_CREATE &&
+            cfg.user.lines[AC_UD_USRSKEL] &&
+            !ac_api_single_template(view, cfg.user.lines[AC_UD_USRSKEL])) {
+            fputs("USRSKEL delivery is unavailable in this workspace.\n", stderr);
+            code = 2;
+        }
+        if (code == 6 && (dialog || (ordinary && request.mode == CLI_AGE)) &&
+            cli_allowed_operand(request.target) &&
+            request.target.size < sizeof(request.issue.name)) {
+            memcpy(request.issue.name, request.target.data, request.target.size);
+            request.issue.name[request.target.size] = '\0';
+            request.issue.cause = CLI_MISSING_AGE;
+            code = 1;
+        }
+        if (ordinary && !dialog && code == 2) {
             if (!strcmp(tool, "gpasswd") && n == 1 && request.issue.cause == CLI_ERROR_NONE &&
                 strcmp(args[0], "root") &&
                 cli_allowed_operand((ac_span){args[0], strlen(args[0])}) && !isatty(STDIN_FILENO)) {
                 request.issue.cause = CLI_NO_TTY;
                 code = 1;
-            } else
-                usage_detail(tool, args, n, &request.issue);
+            } else {
+                rejected_detail(tool, args, n, &request.issue);
+                if (request.issue.cause == CLI_RELATIVE_HOME ||
+                    request.issue.cause == CLI_BAD_KEY_PAIR)
+                    code = 3;
+            }
         }
         if (!code && request.mode == CLI_CHECK) {
             acct_issues issues;
@@ -479,8 +515,6 @@ static int execute(acct_domain *domain, const acct_actor *actor, const char *too
     /* The prefix anchors account files, not a home-delivery parent. */
     if (!code && prefix && request.home_op)
         code = 2;
-    int ordinary =
-        issue && !prefix && actor->role == ACCT_ADMIN && actor->allowed == AC_API_COMMANDS;
     int detail = code && ordinary && request.issue.cause != CLI_ERROR_NONE &&
                  (useradd || !strcmp(tool, "groupadd") || !strcmp(tool, "groupmod") ||
                   !strcmp(tool, "groupdel") || !strcmp(tool, "usermod") ||
@@ -540,8 +574,8 @@ static int append_flag(const char *value)
     return !strcmp(value, "--append") || !strcmp(value, "-a");
 }
 
-/* Targetless groupmod accepts help with exactly one append flag. Never
- * interpret a member value such as "-h" as a help request. */
+/* AG-04. With a target, only the two observed groupmod spellings t14
+ * and t15 are help. In particular, -U consumes its own operand. */
 static int usage(const char *tool, int argc, char **argv)
 {
     if (argc >= 3 && !strcmp(argv[1], "--workspace")) {
@@ -552,9 +586,17 @@ static int usage(const char *tool, int argc, char **argv)
     }
     if (argc == 2)
         return help_flag(argv[1]);
-    return argc == 3 && !strcmp(tool, "groupmod") &&
-           ((help_flag(argv[1]) && append_flag(argv[2])) ||
-            (append_flag(argv[1]) && help_flag(argv[2])));
+    if (strcmp(tool, "groupmod"))
+        return 0;
+    if (argc == 3 && ((help_flag(argv[1]) && append_flag(argv[2])) ||
+                      (append_flag(argv[1]) && help_flag(argv[2]))))
+        return 1;
+    if ((argc == 3 && !strcmp(argv[1], "--help")) ||
+        (argc == 4 && !strcmp(argv[1], "-a") && !strcmp(argv[2], "-h"))) {
+        const char *name = argv[argc - 1];
+        return cli_allowed_operand((ac_span){name, strlen(name)});
+    }
+    return 0;
 }
 
 static int prefix_code(const char *tool)
@@ -567,6 +609,21 @@ static int prefix_code(const char *tool)
         !strcmp(tool, "usermod") || !strcmp(tool, "userdel"))
         return 6;
     return 0;
+}
+
+/* AG-09 p08 and the equivalent long spellings: a single relative leaf
+ * followed by one valid groupadd operand is a value error. This is only
+ * a diagnostic. Never resolve the rejected selector or open a workspace. */
+static int invalid_prefix(const char *tool, const char *value, int remaining, const char *target)
+{
+    if (remaining == 1 && !strcmp(tool, "groupadd") &&
+        cli_allowed_operand((ac_span){value, strlen(value)}) &&
+        cli_allowed_operand((ac_span){target, strlen(target)}) && strcmp(target, "root") &&
+        target[strspn(target, "0123456789")]) {
+        fputs("Invalid account or option value.\n", stderr);
+        return 3;
+    }
+    return report(2);
 }
 
 /* Describe only features of the selected preview. The same renderer
@@ -690,9 +747,24 @@ int cli_main(int argc, char **argv)
     for (int i = 3; i < argc; ++i)
         if (!strcmp(argv[i], "--workspace"))
             return report(2);
-    int prefix = argc > 3 && (!strcmp(argv[3], "-P") || !strcmp(argv[3], "--prefix"));
-    if (prefix && (!prefix_code(tool) || argc < 6 || strcmp(argv[4], "/image")))
+    /* Consume only the leading selector. A later option value may have
+     * exactly this spelling and must reach the ordinary parser unchanged. */
+    int prefix_args = 0;
+    const char *selector = NULL;
+    if (argc > 3 && (!strcmp(argv[3], "-P") || !strcmp(argv[3], "--prefix"))) {
+        if (argc < 5)
+            return report(2);
+        selector = argv[4];
+        prefix_args = 2;
+    } else if (argc > 3 && !strncmp(argv[3], "--prefix=", sizeof("--prefix=") - 1)) {
+        selector = argv[3] + sizeof("--prefix=") - 1;
+        prefix_args = 1;
+    }
+    int prefix = prefix_args != 0;
+    if (prefix && (!prefix_code(tool) || argc <= 3 + prefix_args))
         return report(2);
+    if (prefix && strcmp(selector, "/image"))
+        return invalid_prefix(tool, selector, argc - 3 - prefix_args, argv[3 + prefix_args]);
     /* Failure accounting, migration and maintenance each use their own
      * provider or policy. They do not read the optional creation defaults. */
     int password = !strcmp(tool, "chpasswd");
@@ -730,8 +802,8 @@ int cli_main(int argc, char **argv)
             return report(1);
         }
         fd = inner;
-        argc -= 2;
-        argv += 2;
+        argc -= prefix_args;
+        argv += prefix_args;
     }
     acct_config cfg = {.fd = fd,
                        .gshadow = ACCT_GSHADOW,

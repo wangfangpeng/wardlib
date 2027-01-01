@@ -302,6 +302,9 @@ def observe(folder, sandbox, core, gshadow):
         changes = [k for k, x in current.items() if x != original[k]]
         success = key in HELP or status in ("受限写入", "只读", "未变", "定向清除", "全域清除", "默认值写回")
         exit_code = 0 if success else (1 if key in ("usermod.19", "gpasswd.00") else 2)
+        if key == "groupadd.09":  # AG-09 p08 shape: -P missing NEW
+            exit_code = 3
+            require(p.stderr == b"Invalid account or option value.\n", key + " relative prefix")
         require(p.returncode == exit_code, key + " unexpected exit")
         if key == "chpasswd.00":
             require(not p.stdout and not p.stderr, key + " unexpected output")
